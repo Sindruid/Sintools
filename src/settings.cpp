@@ -1020,6 +1020,10 @@ HttpResp settings_api(const HttpReq &r)
 	}
 	if (p == "/settings/api/directmic" && r.method == "GET") // Direct Mic's live state (directmic/)
 		return json_resp(dm::status_json());
+	if (p == "/settings/api/directmic/mixer" && r.method == "POST") { // put it in the audio mixer
+		std::string j = dm::add_to_mixer();
+		return json_resp(j, j.rfind("{\"error\"", 0) == 0 ? 409 : 200);
+	}
 	if (p == "/settings/api/chatlook/sources" && r.method == "GET")
 		return json_resp(ov::chat_sources_json());
 	// Screen overlay (screen/screen.cpp): GET its state; POST a patch, or ?do=look|center

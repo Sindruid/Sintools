@@ -1470,31 +1470,30 @@
 
 	// Its live state, every 2 s while the page shows (directmic/directmic.cpp).
 	function bindDirectMic() {
-		const st = $('#dmStatus'), chip = $('#dmState');
+		const st = $('#dmStatus'), chip = $('#dmState'), add = $('#dmAdd');
 		if (!st) return;
 		let timer = null;
+		function show(d) {
+			const live = !!(d.connected && (d.mixer || d.sources));
+			chip.classList.toggle('live', live);
+			chip.textContent = live ? 'Live' : d.mixer || d.sources ? 'Waiting' : '';
+			add.disabled = !!d.mixer;
+			add.textContent = d.mixer ? 'In the audio mixer' : 'Add to audio mixer';
+			st.textContent = !d.connected ? 'Waiting for AudioCleaner.'
+				: `Live at ${d.rate / 1000} kHz. Your voice reaches OBS ${Math.round(d.lateMs)} ms after you speak.`;
+		}
 		async function poll() {
 			clearTimeout(timer);
 			if (!document.hidden) {
-				try {
-					const d = await api('directmic');
-					chip.classList.toggle('live', !!(d.sources && d.connected));
-					if (!d.sources) {
-						chip.textContent = '';
-						st.textContent = 'No Sintools Direct Mic source in OBS yet.';
-					} else if (!d.connected) {
-						chip.textContent = 'Waiting';
-						st.textContent = 'Waiting for AudioCleaner. Start it, and keep its mic running.';
-					} else {
-						chip.textContent = 'Live';
-						st.textContent = `Connected at ${d.rate / 1000} kHz. Your voice reaches OBS ${Math.round(d.lateMs)} ms after you speak (${Math.round(d.cleanMs)} ms of that is the cleaning), stamped with the moment you spoke.`;
-					}
-				} catch {
-					st.textContent = "Can't reach OBS.";
-				}
+				try { show(await api('directmic')); } catch { st.textContent = "Can't reach OBS."; }
 			}
 			timer = setTimeout(poll, 2000);
 		}
+		add.addEventListener('click', async () => {
+			add.disabled = true;
+			try { show(await api('directmic/mixer', { method: 'POST' })); toast('Direct Mic is in the audio mixer.'); }
+			catch (e) { add.disabled = false; toast(e.message, true); }
+		});
 		poll();
 	}
 

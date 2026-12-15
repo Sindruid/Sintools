@@ -362,11 +362,10 @@ std::string status_text()
 	Reader &r = R();
 	std::lock_guard<std::mutex> lk(r.mx);
 	if (!r.connected)
-		return "Waiting for AudioCleaner. Start it, and keep its mic running.";
+		return "Waiting for AudioCleaner.";
 	char buf[256];
 	snprintf(buf, sizeof buf,
-		 "Connected to AudioCleaner: %u Hz. Your voice reaches OBS %.0f ms after you speak (%.0f ms of it is "
-		 "the cleaning), stamped with the moment you spoke.",
+		 "Live at %u Hz. Your voice reaches OBS %.0f ms after you speak (%.0f ms of it is the cleaning).",
 		 r.st_rate, std::max(0.0, r.late_ms), r.clean_ms);
 	return buf;
 }
@@ -378,8 +377,8 @@ obs_properties_t *get_properties(void *)
 	obs_property_text_set_info_word_wrap(s, true);
 	obs_property_t *i = obs_properties_add_text(
 		p, "about",
-		"Your mic from AudioCleaner, straight into OBS, without a virtual cable. AudioCleaner isn't released "
-		"yet. Tools → Sintools: Settings → Direct Mic has the setup.",
+		"Your mic from AudioCleaner (not released yet), straight into OBS. Setup: Tools → Sintools: Settings → "
+		"Direct Mic.",
 		OBS_TEXT_INFO);
 	obs_property_text_set_info_word_wrap(i, true);
 	return p;
@@ -413,16 +412,100 @@ void unload()
 	r.running = false;
 }
 
+// ------------------------------------------------------------------ the audio mixer
+
+namespace {
+
+constexpr const char *ID = "sintools_direct_mic";
+
+// OBS's global audio slots: channels 1-2 are Desktop Audio, 3-6 Mic/Auxiliary Audio (Settings → Audio).
+// A source in one of them is in the mixer without being in any scene, and OBS saves it with the
+// scene collection (as DesktopAudioDevice1..2 / AuxAudioDevice1..4).
+constexpr int FIRST_AUX = 3, LAST_CHANNEL = 6;
+
+int find_channel() // the slot holding a Direct Mic, or 0
+{
+	for (int ch = 1; ch <= LAST_CHANNEL; ch++) {
+		obs_source_t *s = obs_get_output_source(ch);
+		bool ours = s && strcmp(obs_source_get_unversioned_id(s), ID) == 0;
+		obs_source_release(s);
+		if (ours)
+			return ch;
+	}
+	return 0;
+}
+
+struct MixerTask {
+	int channel = 0;
+	bool full = false;
+};
+
+void add_on_ui(void *p)
+{
+	auto *t = static_cast<MixerTask *>(p);
+	if ((t->channel = find_channel()))
+		return;
+	int free_ch = 0;
+	for (int ch = FIRST_AUX; ch <= LAST_CHANNEL && !free_ch; ch++) {
+		obs_source_t *s = obs_get_output_source(ch);
+		if (!s)
+			free_ch = ch;
+		obs_source_release(s);
+	}
+	if (!free_ch) {
+		t->full = true;
+		return;
+	}
+	// A Direct Mic already in a scene is reused: two sources on one feed would play the voice twice.
+	obs_source_t *src = nullptr;
+	obs_enum_sources(
+		[](void *out, obs_source_t *s) {
+			if (strcmp(obs_source_get_unversioned_id(s), ID) != 0)
+				return true;
+			*static_cast<obs_source_t **>(out) = obs_source_get_ref(s);
+			return false;
+		},
+		&src);
+	if (!src) {
+		std::string name = "Direct Mic";
+		for (int n = 2; obs_source_t *taken = obs_get_source_by_name(name.c_str()); n++) {
+			obs_source_release(taken);
+			name = "Direct Mic " + std::to_string(n);
+		}
+		src = obs_source_create(ID, name.c_str(), nullptr, nullptr);
+	}
+	if (!src)
+		return;
+	obs_set_output_source(free_ch, src);
+	obs_source_release(src);
+	t->channel = free_ch;
+	blog(LOG_INFO, "[sintools] Direct Mic: added to the audio mixer (Mic/Aux %d)", free_ch - FIRST_AUX + 1);
+}
+
+} // namespace
+
+std::string add_to_mixer()
+{
+	MixerTask t;
+	obs_queue_task(OBS_TASK_UI, add_on_ui, &t, true);
+	if (t.full)
+		return "{\"error\":\"All four Mic/Aux slots in Settings → Audio are in use. Set one to Disabled, then try again.\"}";
+	if (!t.channel)
+		return "{\"error\":\"OBS couldn't make the source.\"}";
+	return status_json();
+}
+
 std::string status_json()
 {
+	int ch = find_channel();
 	Reader &r = R();
 	std::lock_guard<std::mutex> lk(r.mx);
 	char buf[320];
 	double ppm = r.frames_in > 0 ? (double)r.frames_fixed / (double)r.frames_in * 1e6 : 0;
 	snprintf(buf, sizeof buf,
-		 "{\"sources\":%zu,\"connected\":%s,\"rate\":%u,\"cleanMs\":%.1f,\"lateMs\":%.1f,\"driftPpm\":%.0f,"
+		 "{\"sources\":%zu,\"mixer\":%d,\"connected\":%s,\"rate\":%u,\"cleanMs\":%.1f,\"lateMs\":%.1f,\"driftPpm\":%.0f,"
 		 "\"blocks\":%llu,\"restarts\":%llu}",
-		 r.sources.size(), r.connected ? "true" : "false", r.st_rate, r.clean_ms, std::max(0.0, r.late_ms), ppm,
+		 r.sources.size(), ch, r.connected ? "true" : "false", r.st_rate, r.clean_ms, std::max(0.0, r.late_ms), ppm,
 		 (unsigned long long)r.blocks, (unsigned long long)r.reanchors);
 	return buf;
 }

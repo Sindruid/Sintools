@@ -627,24 +627,12 @@
 				<span class="chip" id="dmState"></span>
 				<span class="chip">Unreleased</span>
 			</div>
-			<p class="muted small" style="margin:-6px 0 12px">Your mic from <b>AudioCleaner</b> straight into OBS, with no virtual cable in between. It comes in as the <b>Sintools Direct Mic</b> source.</p>
-			<div class="set wide">
-				<div class="set-name">AudioCleaner</div>
-				<div class="set-hint">A Windows app by Sindruid that cleans your mic as you talk: AI noise removal (DeepFilterNet 3), a room-noise cleaner, a low cut, a gate and a compressor. It plays the clean mic into a virtual cable for Discord and other apps, and hands it to OBS directly through Direct Mic. It isn't released yet.</div>
-			</div>
-			<div class="set wide">
-				<div class="set-name">About 20–35 ms less latency</div>
-				<div class="set-hint">An estimate, against recording AudioCleaner's virtual cable. Measured on one PC: the voice reached OBS 22 ms sooner, and OBS placed it 37 ms closer to the moment it was spoken (more with AudioCleaner's Full safety buffer). Direct Mic skips the cable's output buffer and a Windows audio pass, and tells OBS when you spoke instead of when the sound arrived, so your voice lines up with your game. The cable's dropouts are gone too.</div>
-			</div>
-			<div class="set wide">
-				<div class="set-name">Set it up</div>
-				<ol class="dm-steps">
-					<li>Run AudioCleaner with your mic as its input.</li>
-					<li>In OBS, add <b>Sintools Direct Mic</b> (Sources → +). For every scene, add it to one and use <i>Add Existing</i> in the rest.</li>
-					<li>Copy the filters from your old mic source (the one that records AudioCleaner's virtual cable) to Direct Mic: right-click → Copy Filters, then Paste Filters. Then remove the old source, or you'll be heard twice.</li>
-					<li>Keep the virtual cable as your mic in Discord and other apps.</li>
-				</ol>
-			</div>
+			<p class="muted small" style="margin:-6px 0 12px">Your mic from <b>AudioCleaner</b> straight into OBS: about 20–35 ms less latency than its virtual cable. AudioCleaner isn't released yet.</p>
+			<ol class="dm-steps">
+				<li>Start AudioCleaner.</li>
+				<li><button type="button" class="small" id="dmAdd">Add to audio mixer</button></li>
+				<li>Remove your old mic from OBS, so you aren't heard twice. Copy its filters over first if it has any.</li>
+			</ol>
 			<div class="note" id="dmStatus">Checking…</div>
 		</section>
 

@@ -143,7 +143,9 @@ The Onyx hex menu handoff (from Onyx2D-Small's main menu), as a transition and a
 
 ## Sintools Direct Mic (source)
 
-Your mic from **AudioCleaner** straight into OBS, with no virtual cable. AudioCleaner is Sindruid's Windows mic cleaner (AI noise removal, a room-noise cleaner, low cut, gate, compressor). It isn't released yet, so the settings page's **Direct Mic** card explains it, gives the setup and says it's unreleased, with no link. Link it there once AudioCleaner is out.
+Your mic from **AudioCleaner** straight into OBS, with no virtual cable. AudioCleaner is Sindruid's Windows mic cleaner (AI noise removal, a room-noise cleaner, low cut, gate, compressor). It isn't released yet, so the settings page's **Direct Mic** card says so, with no link. Link it there once AudioCleaner is out.
+
+- **Setup:** the card's **Add to audio mixer** button (`POST /settings/api/directmic/mixer`) puts a Direct Mic in the first free Mic/Aux slot of Settings → Audio. A source there is in the mixer without being in any scene, and OBS saves it with the scene collection. If a Direct Mic already exists (say, in a scene) that one is used, because two would play the voice twice.
 
 - **How:** AudioCleaner still plays the clean mic into its virtual cable for Discord and other apps. It also writes every cleaned 10 ms block into shared memory (`Local\AudioCleaner.DirectMic`), stamped with the moment it was spoken: the mic's own capture time, less the cleaning's delay. The source reads that on one thread that waits on AudioCleaner's event, and hands it to OBS with those timestamps.
 - **Why:** it skips the cable's output buffer and a Windows audio engine pass. And OBS places the voice when it was said, not when it arrived, because a WASAPI source with *Use device timestamps* off stamps arrival less the packet length. Measured on this PC against the cable (Safety buffer None) on the same samples: the voice gets to OBS 22 ms sooner, and OBS places it 37 ms closer to when it was spoken.
