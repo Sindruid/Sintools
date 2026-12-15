@@ -1,0 +1,1871 @@
+<!doctype html>
+<!--
+  Chat+ : Twitch and/or Kick chat for an OBS dock, with nothing around it but a slim box to type in.
+  Part of the Sintools plugin: the plugin adds the dock (Docks > Sintools > Chat+), serves
+  this page on 127.0.0.1 and writes its settings and who is signed in into it (window.CHATPLUS,
+  src/chat/chat.cpp). The settings are on the plugin's settings page (the gear button, All
+  settings); Twitch and Kick are signed in there too, through Stream Tools on sindruid.com.
+
+  Like Twitch's chat (and its mod view):
+  - timestamps, badges, name colors, Twitch/7TV/BTTV/FFZ emotes, cheermotes, links (open in your
+    browser), replies, subs, raids, colored announcements, gigantified emotes, message effects,
+    shared-chat channel avatars, mentions of you, first-time and returning chatters
+  - the last messages from before it opened (recent-messages.robotty.de, 24 h)
+  - AutoMod: held messages show up with Allow / Deny
+  - channel points: redemptions with the reward's name
+  - mod actions with who did them ("x was timed out for 10m by y"); deleted messages and timed-out
+    viewers' lines stay, struck through
+  - chat modes: a strip says which are on; the gear button (or the strip) switches them
+  - send as the channel (Enter; Up recalls the last one); Reply on a message's card; Tab completes
+    names (who chatted lately) and emotes; @names in messages open that viewer's card
+  - commands, run here and never sent: /ban, /timeout, /unban, /untimeout, /warn, /user, /clear,
+    /slow, /followers, /subscribers, /emoteonly, /uniquechat (each with an ...off), /marker, /help
+  - unban requests show up, with the request; the card has Unban
+  - optional (settings page): 24-hour clock, alternate line backgrounds, deleted messages gone
+    instead of struck through, chat holding still while the pointer is on it, highlight words, and
+    viewers and uptime on top while live
+  Twitch and Kick at once: every line shows a small Twitch or Kick mark, actions on a line go to
+  its platform, and the box to type in gets a switch: send to both, Twitch only or Kick only (a
+  reply goes where its message is). Not on Kick (no API): AutoMod, Warn, and switching chat modes
+  (the strip still shows them).
+  Chat sound: a soft tap ("Tap", or the lower "Low ping") for the first message after chat was
+  quiet for a while (30s to 10m), or for every message. Only you hear it: the plugin plays it to
+  OBS's audio monitoring device through a private source (src/ears.cpp), never to the stream.
+  The activity feed: what Twitch's Activity Feed dock shows that chat doesn't, as compact lines
+  (follows, hype trains, On-screen Celebrations and custom power-ups, emote unlocks and other
+  automatic rewards, charity, shoutouts), and a "Cheered N bits" label on cheers. Kick follows come
+  from sindruid.com, as Kick's public socket doesn't say who followed.
+  Hold Shift and point at a message for quick Delete, 10m timeout and Reply buttons on it (chat
+  holds still while Shift is down, so lines don't move under the mouse).
+  Click a message for its viewer's card: account age, follow age, sub months; Delete, timeouts,
+  Reply, Warn (with a reason), Ban (click twice), Unban; History shows only their messages here,
+  Pop out opens Twitch's own viewer card for them in a window, with their whole message history in
+  the channel (in OBS's own browser, which has its own Twitch login: "Log in to Twitch" on the card,
+  once).
+  ?test=1 on the page's address: fake messages and events, to try it without a live chat.
+
+  Light by design: one anonymous IRC socket for chat (twitch.js) and one EventSub socket for
+  AutoMod, mod actions, redemptions and the activity feed, with a 10-minute keepalive; for Kick one
+  anonymous Pusher socket (kick.js) carries all of it, apart from follows (one small ask to
+  sindruid.com every 10 s while the feed shows follows). With viewers and uptime on, one ask to each
+  platform a minute while the dock shows. No other polling and no animations apart from the emotes
+  themselves, and lines out of view (or a hidden dock) don't draw at all; new lines are added once per frame and at most `max` exist. Badges, cheermotes, reward names and
+  emote lists load once. A viewer card asks Twitch twice, once per viewer.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat+</title>
+<style>
+  :root {
+    --bg: #18181b; --hover: #26262c; --card: #1f1f23; --line: #35353b; --btn: #2f2f35; --btn-hover: #3a3a42;
+    --text: #efeff1; --muted: #adadb8; --faint: #6e6e78;
+    --accent: #a970ff; --bad: #eb0400; --good: #00c26f; --mention: rgba(235, 4, 0, .16); --highlight: rgba(169, 112, 255, .18);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+    font: 13px/20px Inter, Roobert, "Segoe UI", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; --bar: 40px; }
+  button { font: inherit; color: var(--text); background: var(--btn); border: 0; border-radius: 4px;
+    height: 26px; padding: 0 8px; cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--btn-hover); }
+  button:disabled { color: var(--faint); cursor: default; }
+  button.on { background: var(--accent); color: #000; }
+  [hidden] { display: none !important; }
+
+  #list { zoom: var(--zoom, 1); flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 0 6px; overscroll-behavior: contain; }
+  #list::-webkit-scrollbar, #card::-webkit-scrollbar { width: 6px; }
+  #list::-webkit-scrollbar-thumb, #card::-webkit-scrollbar-thumb { background: #3a3a40; border-radius: 3px; }
+  #list::-webkit-scrollbar-track { background: transparent; }
+
+  /* Lines out of view skip layout and paint, so their emotes don't animate or decode; the browser
+     remembers each line's height once it has been drawn. */
+  .l { padding: 3px 10px; overflow-wrap: anywhere; cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 22px; }
+  :where(#list > .l.alt) { background: #1d1d21; }   /* (no specificity: any other background wins) */
+  .l:hover { background: var(--hover); }
+  .l.sel { background: #33333b; }
+  .l.q { position: relative; }
+  #quick { position: absolute; top: 1px; right: 6px; display: flex; gap: 3px; padding: 2px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 6px rgba(0, 0, 0, .5); }
+  #quick button { height: 22px; padding: 0 7px; font-size: 12px; }
+  #quick .qdel:hover:not(:disabled), #quick .qto:hover:not(:disabled) { background: var(--bad); }
+  .ts { color: var(--muted); font-size: 12px; margin-right: 5px; font-variant-numeric: tabular-nums; }
+  .b, .av, .pf { height: 18px; width: 18px; vertical-align: -4px; margin-right: 3px; }
+  .pf { width: 14px; height: 14px; vertical-align: -2px; opacity: .85; }
+  .av { border-radius: 50%; }
+  .n { font-weight: 700; }
+  .act .t { font-style: italic; }
+  .t, .n { unicode-bidi: isolate; }   /* right-to-left text stays after the name */
+  .e { height: 28px; vertical-align: middle; margin: -5px 1px; }
+  .e.big { height: 84px; margin: 2px 1px; }
+  .cb { font-weight: 700; margin-right: 2px; }
+  .u { color: #bf94ff; text-decoration: none; }
+  .u:hover { text-decoration: underline; }
+  .reply { display: block; color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lab { display: block; color: var(--accent); font-size: 11px; font-weight: 600; line-height: 15px; }
+  .mention { background: var(--mention); }
+  .kw { background: rgba(255, 157, 0, .14); }
+  .at { font-weight: 600; cursor: pointer; }
+  .at:hover { text-decoration: underline; }
+  .hl { background: var(--highlight); }
+  .fx { background: linear-gradient(90deg, rgba(169, 112, 255, .22), rgba(0, 214, 214, .12)); }
+  .first, .ret { box-shadow: inset 3px 0 var(--accent); }
+  .ret { box-shadow: inset 3px 0 #1f69ff; }
+  .ret .lab { color: #5c9dff; }
+  .del .t, .del .reply { color: var(--faint); text-decoration: line-through; }
+  .del .e { opacity: .35; }
+  body.hidedel #list > .l.del { display: none; }
+  .sys { color: var(--muted); cursor: default; }
+  .sys:hover { background: none; }
+  .note { box-shadow: inset 4px 0 var(--nc, var(--accent)); background: rgba(169, 112, 255, .07); }
+  .note .sm { display: block; color: var(--text); font-weight: 600; }
+  .ann-BLUE { --nc: #1f69ff; } .ann-GREEN { --nc: #00b5ad; } .ann-ORANGE { --nc: #ff9d00; } .ann-PURPLE { --nc: #9146ff; }
+  .redeem { box-shadow: inset 4px 0 #00c8af; }
+  .redeem .lab { color: #00c8af; }
+  .held { box-shadow: inset 4px 0 #ff9d00; background: rgba(255, 157, 0, .08); cursor: default; }
+  .held .lab { color: #ffb347; }
+  .held .acts { display: flex; gap: 4px; margin-top: 3px; }
+  .held .acts button { height: 22px; flex: 1; }
+  .held .acts .allow:hover { background: var(--good); color: #000; }
+  .held .acts .deny:hover { background: var(--bad); }
+  .held.done { box-shadow: inset 4px 0 var(--faint); background: none; }
+  .held.done .lab { color: var(--muted); }
+  .unreq { --nc: #5c9dff; }
+  /* the activity feed: one compact line per event, a colored kind word and edge */
+  .ev { --ec: var(--accent); padding: 2px 10px; color: var(--muted); font-size: 12px; line-height: 18px; box-shadow: inset 3px 0 var(--ec); }
+  .ev .ts { font-size: 11px; }
+  .ev .ek { color: var(--ec); font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; margin-right: 5px; }
+  .ev .n { margin-right: 4px; }
+  .ev .e { height: 20px; margin: -3px 1px; }
+  .ev .amt { color: var(--text); font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .ev-hype { --ec: #ff6a4a; } .ev-power { --ec: #00d6d6; } .ev-unlock { --ec: #00c8af; } .ev-charity { --ec: #ff5fa2; } .ev-shoutout { --ec: #5c9dff; }
+  .lab.bitlab { color: #ffb347; }
+  body.noact .ev, body.noact .bitlab { display: none; }
+
+  #modes { flex: none; padding: 2px 10px; background: #26262c; color: var(--muted); font-size: 12px; line-height: 18px;
+    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #modes b { color: var(--text); font-weight: 600; }
+  #live { flex: none; display: flex; gap: 14px; padding: 2px 10px; background: #1f1f23; border-bottom: 1px solid #2a2a30;
+    color: var(--muted); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+  #live span::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; background: #e5484d; }
+  #live img { width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }
+  #live b { color: var(--text); font-weight: 600; }
+  #only { flex: none; display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 10px; background: #2a2140; font-size: 12px; }
+  #only span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #only button { height: 22px; }
+  #more { position: fixed; left: 50%; bottom: calc(var(--bar) + 8px); transform: translateX(-50%); height: 28px;
+    background: rgba(0, 0, 0, .85); color: var(--text); border-radius: 14px; padding: 0 14px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .5); white-space: nowrap; }
+  #more:hover { background: #000; }
+  #more.hover { pointer-events: none; }   /* paused by the pointer: the pill mustn't take it off the list */
+  #welcome { position: fixed; inset: 0 0 var(--bar) 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 18px; text-align: center; }
+  #welcome b { font-size: 16px; }
+  #welcome p { margin: 0; color: var(--muted); }
+  #welcome .row { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+  #welcome .wait { color: #ffb347; }
+  #status { position: fixed; top: 0; left: 0; right: 0; padding: 2px 10px; background: #3a1d1d; color: #ffb4b4;
+    font-size: 12px; text-align: center; }
+
+  .sheet { position: fixed; left: 0; right: 0; bottom: var(--bar); max-height: calc(80% - var(--bar)); overflow-y: auto; background: var(--card);
+    border-top: 1px solid var(--line); box-shadow: 0 -6px 18px rgba(0, 0, 0, .55); padding: 8px 10px 10px; }
+  .sheet .head { display: flex; align-items: center; gap: 6px; }
+  .sheet .x { width: 26px; padding: 0; background: none; color: var(--muted); font-size: 16px; }
+  .sheet .x:hover { background: var(--btn); color: var(--text); }
+  .sheet .row { display: flex; gap: 4px; margin-top: 4px; }
+  .sheet .row button { flex: 1; min-width: 0; padding: 0 4px; }
+  #card .av { width: 28px; height: 28px; vertical-align: middle; margin-right: 6px; }
+  #card .who { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #card .who .login { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 4px; }
+  #card .info { color: var(--muted); font-size: 12px; line-height: 16px; min-height: 16px; margin-top: 2px; }
+  #card .quote { margin: 6px 0 8px; padding: 4px 8px; background: var(--bg); border-radius: 4px; overflow-wrap: anywhere; }
+  #card .ban.armed { background: var(--bad); }
+  #card .warnrow input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; font: inherit; color: var(--text); background: #2a2a2f;
+    border: 2px solid transparent; border-radius: 4px; outline: none; }
+  #card .warnrow input:focus { border-color: #ff9d00; background: #000; }
+  #card .warnrow button { flex: none; background: #8a5600; }
+  #card .tip { color: var(--faint); font-size: 11px; line-height: 15px; margin-top: 4px; }
+  #card .tip a { font-size: 11px; }
+  #card .say { min-height: 18px; margin-top: 6px; color: var(--muted); font-size: 12px; }
+  #card .say.bad { color: #ff8080; }
+  #card .hist { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 4px; }
+  #card .hist .l { padding: 1px 0; cursor: default; }
+  #card .hist .l:hover { background: none; }
+  #card a, .lk { color: var(--accent); text-decoration: none; font-size: 12px; }
+  #card a:hover { text-decoration: underline; }
+  #menu .t { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  #menu .say { min-height: 16px; margin-top: 6px; color: #ff8080; font-size: 12px; }
+  #menu .vol { align-items: center; }
+  #menu .vol input { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
+  #menu .vol .pct { flex: none; width: 34px; color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+  #menu .vol button { flex: none; padding: 0 10px; }
+  #menu .sndnote { min-height: 0; margin-top: 4px; color: #ffb347; font-size: 12px; line-height: 16px; }
+  #menu .sndnote:empty { display: none; }
+
+  #bar { flex: none; height: var(--bar); padding: 5px 6px 6px; }
+  #replying { display: flex; gap: 6px; align-items: center; height: 20px; margin: -2px 0 2px; padding: 0 4px; color: var(--muted); font-size: 12px; }
+  #replying span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #replying button { height: 18px; width: 18px; padding: 0; background: none; color: var(--muted); }
+  body.reply { --bar: 60px; }
+  #inrow { display: flex; gap: 4px; }
+  #settingsBtn { flex: none; width: 29px; height: 29px; padding: 0; background: none; color: var(--muted); }
+  #settingsBtn:hover, #settingsBtn.open { background: var(--btn); color: var(--text); }
+  #target { flex: none; height: 29px; padding: 0 6px; display: flex; align-items: center; gap: 2px; background: none; }
+  #target:hover { background: var(--btn); }
+  #target img { width: 14px; height: 14px; }
+  #target img.off { opacity: .2; }
+  #say { flex: 1; min-width: 0; height: 29px; padding: 0 9px; font: inherit; color: var(--text); background: #2a2a2f;
+    border: 2px solid transparent; border-radius: 4px; outline: none; }
+  #say:hover { border-color: #46464d; }
+  #say:focus { border-color: var(--accent); background: #000; }
+  #say.bad { border-color: var(--bad); }
+  #say:disabled { opacity: .6; }
+  #hint { position: fixed; left: 6px; right: 6px; bottom: calc(var(--bar) - 2px); max-height: 50%; overflow-y: auto; padding: 3px 0;
+    background: var(--card); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 -4px 12px rgba(0, 0, 0, .5); font-size: 12px; line-height: 17px; }
+  #hint div { padding: 2px 8px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #hint div:hover, #hint div.on { background: var(--btn); }
+  #hint b { color: var(--text); font-weight: 600; margin-right: 6px; }
+</style>
+</head>
+<body>
+<div id="live" hidden></div>
+<div id="modes" hidden title="Chat modes (click to change)"></div>
+<div id="only" hidden><span></span><button class="pop" title="Twitch's viewer card, with their whole message history (opens in your browser)">Pop out ↗</button><button class="x" title="Show everyone (Esc)">×</button></div>
+<div id="list"></div>
+<style id="filter"></style>
+<div id="quick" hidden><button class="qdel" title="Delete this message">Delete</button><button class="qto" title="Time them out for 10 minutes">10m</button><button class="qreply" title="Reply to this message">Reply</button></div>
+<button id="more" hidden></button>
+<div id="status" hidden></div>
+<div id="welcome" hidden>
+  <b>Chat+</b>
+  <p>Sign in to see your chat here, with moderation and the activity feed. Or pick any channel in the settings.</p>
+  <div class="row"><button data-pf="twitch">Sign in with Twitch</button><button data-pf="kick">Sign in with Kick</button></div>
+  <div class="row"><button data-open>Settings ↗</button></div>
+  <p class="wait" hidden>Finish signing in with your browser. Chat+ opens by itself once you have.</p>
+</div>
+
+<div id="card" class="sheet" hidden>
+  <div class="head"><img class="av" alt="" hidden><span class="who"></span><button class="x" title="Close (Esc)">×</button></div>
+  <div class="info"></div>
+  <div class="quote"></div>
+  <div class="row"><button data-act="del">Delete</button><button data-t="60">1m</button><button data-t="600">10m</button><button data-t="3600">1h</button><button data-t="86400">24h</button></div>
+  <div class="row"><button data-act="reply">Reply</button><button data-act="warn">Warn</button><button class="ban" data-act="ban">Ban</button><button data-act="unban">Unban</button></div>
+  <div class="row warnrow" hidden><input maxlength="500" placeholder="Reason for the warning"><button data-act="warnsend">Send warning</button></div>
+  <div class="row"><button data-act="hist">History</button><button data-act="pop" title="Twitch's viewer card, with their whole message history (opens in your browser)">Pop out ↗</button></div>
+  <div class="tip">Pop-out card only shows badges? <a href="#" class="login">Log in to Twitch</a> in OBS once.</div>
+  <div class="say"></div>
+  <div class="hist"></div>
+</div>
+
+<div id="menu" class="sheet" hidden>
+  <div class="head"><b style="flex:1">Settings</b><button class="allset" title="Sintools' settings page, in your browser: channels, look, activity feed, chat sound, sign-in">All settings ↗</button><button class="x" title="Close (Esc)">×</button></div>
+  <div class="t">Chat modes</div>
+  <div class="row"><button data-m="emote">Emote-only</button><button data-m="subs">Sub-only</button><button data-m="unique">Unique chat</button></div>
+  <div class="t">Slow mode</div>
+  <div class="row"><button data-slow="0">Off</button><button data-slow="3">3s</button><button data-slow="10">10s</button><button data-slow="30">30s</button><button data-slow="60">1m</button><button data-slow="120">2m</button></div>
+  <div class="t">Followers-only</div>
+  <div class="row"><button data-fol="-1">Off</button><button data-fol="0">Any</button><button data-fol="10">10m</button><button data-fol="60">1h</button><button data-fol="1440">1d</button><button data-fol="10080">1w</button></div>
+  <div class="t kicknote" hidden>Kick's chat modes can only be switched on kick.com (Kick has no API for them).</div>
+  <div class="feed">
+    <div class="t" title="Follows, hype trains, On-screen Celebrations, emote unlocks, charity and shoutouts as short lines in chat, and cheers labeled (Twitch). Subs, gifts, raids and redemptions show either way.">Activity feed (follows, hype trains, …)</div>
+    <div class="row"><button data-feed="1">On</button><button data-feed="0">Off</button></div>
+  </div>
+  <div class="snd">
+    <div class="t" title="A soft chime when someone chats. It plays only on OBS's audio monitoring device (your headset), never on stream or in recordings.">Chat sound (only you hear it)</div>
+    <div class="row"><button data-snd="off">Off</button><button data-snd="quiet" title="Only the first message after chat was quiet for a while">After quiet</button><button data-snd="all" title="Every message (at most one chime every 3 s)">Every message</button></div>
+    <div class="t sndq">Chat quiet for at least</div>
+    <div class="row sndq"><button data-quiet="30">30s</button><button data-quiet="60">1m</button><button data-quiet="120">2m</button><button data-quiet="300">5m</button><button data-quiet="600">10m</button></div>
+    <div class="t">Sound</div>
+    <div class="row"><button data-sndfile="tap" title="One soft, muffled tap">Tap</button><button data-sndfile="low" title="Two lower, muffled taps">Low ping</button></div>
+    <div class="t">Volume</div>
+    <div class="row vol"><input type="range" min="0" max="100" step="5" aria-label="Chat sound volume"><span class="pct"></span><button data-sndtest>Test</button></div>
+    <div class="sndnote"></div>
+  </div>
+  <div class="say"></div>
+</div>
+
+<div id="hint" hidden></div>
+<div id="bar">
+  <div id="replying" hidden><span></span><button title="Cancel reply (Esc)">×</button></div>
+  <div id="inrow">
+    <button id="settingsBtn" title="Settings: chat modes, activity feed, chat sound, all settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <button id="target" hidden title="Where messages go (click to change)"></button>
+    <input id="say" maxlength="500" placeholder="Send a message" autocomplete="off" spellcheck="true" title="Tab completes names and emotes; / for commands">
+  </div>
+</div>
+
+<script src="twitch.js"></script>
+<script src="mod.js"></script>
+<script src="kick.js"></script>
+<script src="api.js"></script>
+<script>window.CHATPLUS = null;</script>
+<script>
+"use strict";
+// Chat+'s settings and who is signed in, written into the page by the plugin (src/chat/chat.cpp).
+// Settings changed later come through chatPlusSettings() (at the end).
+const CP = window.CHATPLUS || { key: "", version: "", settings: {}, accounts: {} };
+const S = { ...CP.settings };
+const own = pf => CP.accounts?.[pf]?.login || "";
+// What the URL's options used to say, from the settings now (?test=1 still works, for trying it)
+const P = (k, d) => {
+  switch (k) {
+    case "animated": return S.animatedEmotes === false ? "0" : "1";
+    case "time": return S.timestamps === false ? "0" : "1";
+    case "hide": return S.hide || "";
+    case "max": return String(S.maxLines || 150);
+    case "scroll": return String(S.scroll || 2.5);
+    case "emotes": return S.thirdPartyEmotes === false ? "0" : "1";
+    case "history": return S.history === false ? "0" : "1";
+    case "channel": return S.twitch === false ? "" : S.twitchChannel || own("twitch");
+    case "kick": return S.kick === false ? "" : S.kickChannel || own("kick");
+    case "kickfollows": return S.kickFollows === false ? "0" : d;
+  }
+  return Twitch.param(k, d);
+};
+// a setting changed here (the gear menu): the plugin keeps it, and the settings page shows it
+function saveSetting(patch) {
+  Object.assign(S, patch);
+  fetch("/chat/api/settings?k=" + encodeURIComponent(CP.key), { method: "POST", body: JSON.stringify(patch) }).catch(() => {});
+}
+function plugin(what, q = {}) {
+  return fetch("/chat/api/open?" + new URLSearchParams({ k: CP.key, what, ...q }), { method: "POST" }).catch(() => null);
+}
+const mod = TwitchMod({ key: CP.key, signedIn: !!CP.accounts?.twitch }, (...a) => console.log("[chat+]", ...a));
+const $ = s => document.querySelector(s);
+const list = $("#list"), more = $("#more"), card = $("#card"), menu = $("#menu");
+
+const testing = P("test", "0") === "1";
+const animated = P("animated", "1") === "1";
+const showTime = P("time", "1") !== "0";
+const clock24 = !!S.clock24;
+const alternate = !!S.alternate;
+const hoverPause = !!S.hoverPause;
+document.body.classList.toggle("hidedel", S.deleted === "hide");
+// Highlight words (the settings page cleans them: lower case, comma-separated): whole words only,
+// in any script, so "art" doesn't light up "start"
+const hlWords = String(S.highlights || "").split(",").map(w => w.trim()).filter(Boolean);
+const hlRe = hlWords.length ? new RegExp("(?<![\\p{L}\\p{N}_])(?:" + hlWords.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")(?![\\p{L}\\p{N}_])", "iu") : null;
+const hide = new Set(P("hide", "").toLowerCase().split(",").filter(Boolean));
+const MAX = Math.max(20, +P("max", 150) || 150);
+const scale = devicePixelRatio > 1.25 ? 2 : 1;
+let channel = P("channel", "").toLowerCase().replace(/^#/, "");
+const kickChannel = P("kick", "").toLowerCase().replace(/^@/, "");
+const twitchWanted = !!channel;
+let twitchOn = false, kickOn = false, multi = false;   // multi: both chats in one list
+let roomId = "";          // Twitch: the channel's user id
+let kickInfo = null;      // Kick: the channel (KickChat.info), kickInfo.roomId = "k<user id>"
+const kmod = KickMod({ key: CP.key, signedIn: !!CP.accounts?.kick }, (...a) => console.log("[chat+ kick]", ...a));
+const MODS = { twitch: mod, kick: kmod };
+const KICK_FOLLOWS = P("kickfollows", "https://sindruid.com/streamtools/api/kick/follows");   // (pollKickFollows)
+const NAMES = { twitch: "Twitch", kick: "Kick" };
+const plat = el => el?.dataset?.platform || "twitch";
+const modOf = el => MODS[plat(el)];
+const roomOf = el => plat(el) === "kick" ? kickInfo?.roomId || "" : roomId;
+const roomFor = p => p === "kick" ? kickInfo?.roomId || "" : roomId;
+// the small marks in front of each line when both chats are on
+const MARK = {
+  twitch: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#a970ff" d="M3 1 1.5 4v10H5v2h2l2-2h3l3-3V1zm10.5 9.3-2 2H8.3l-2 2v-2H4V2.5h9.5z"/><path fill="#a970ff" d="M10 4.5h1.5V9H10zm-3.5 0H8V9H6.5z"/></svg>'),
+  kick: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#53fc18"/><path fill="#000" d="M4 3h3v3h1V5h1V3h3v4h-1v1h-1v0h1v1h1v4H9v-2H8v-1H7v3H4z"/></svg>'),
+};
+let me = null;            // { id, login, scopes } of the token, once known
+let modFeed = false;      // EventSub channel.moderate is on: it says who did what, so IRC's lines aren't needed
+let mentionRe = null;
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+// The activity feed: on or off, and which kinds (Chat+'s settings; the switch in the gear menu too)
+const KINDS = { follow: "Follow", cheer: "Cheer", hype: "Hype train", power: "Power-up", unlock: "Unlock", charity: "Charity", shoutout: "Shoutout" };
+const actKinds = new Set(String(S.activityKinds ?? Object.keys(KINDS).join(",")).split(",").filter(k => k in KINDS));
+let activity = !!S.activity;
+const actOn = k => activity && actKinds.has(k);
+document.body.classList.toggle("noact", !activity);
+const span = (cls, text) => { const s = document.createElement("span"); s.className = cls; if (text) s.textContent = text; return s; };
+const dur = s => s < 60 ? s + "s" : s < 3600 ? Math.round(s / 60) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d";
+function age(ms) {
+  const d = Math.floor(ms / 864e5);
+  if (d < 1) return "today";
+  if (d < 31) return d + (d === 1 ? " day" : " days");
+  const m = Math.floor(d / 30.44), y = Math.floor(m / 12);
+  return y ? y + "y" + (m % 12 ? " " + (m % 12) + "mo" : "") : m + "mo";
+}
+const ensureMe = async () => me ??= testing ? { id: "1", login: channel, scopes: [] } : await mod.who();
+
+// --- Name colors: the viewer's color, lifted where it would be too dark on the dark background;
+// no color set: one of Twitch's defaults, picked by name.
+const DEFAULTS = ["#FF0000", "#0000FF", "#008000", "#B22222", "#FF7F50", "#9ACD32", "#FF4500", "#2E8B57",
+  "#DAA520", "#D2691E", "#5F9EA0", "#1E90FF", "#FF69B4", "#8A2BE2", "#00FF7F"];
+const colors = new Map();
+function nameColor(hex, login) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || "")) {
+    let h = 0; for (const c of login) h = (h * 31 + c.charCodeAt(0)) | 0;
+    hex = DEFAULTS[Math.abs(h) % DEFAULTS.length];
+  }
+  let c = colors.get(hex);
+  if (c) return c;
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+  if (.299 * r + .587 * g + .114 * b >= .45) c = hex;
+  else {
+    let h = 0, s = 0;
+    if (d) { s = d / (1 - Math.abs(2 * l - 1)); h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; }
+    c = `hsl(${Math.round(h * 60 + 360) % 360} ${Math.round(s * 100)}% ${Math.round(Math.max(l, .62) * 100)}%)`;
+  }
+  colors.set(hex, c);
+  return c;
+}
+
+// --- Things loaded once per room: badges, cheermotes, reward names, 3rd-party emotes.
+const badges = new Map();    // "set/version" -> { url, title }
+const extra = new Map();     // emote code -> url
+const cheers = new Map();    // lower-case prefix -> [{ min, color, url }] (highest first)
+const rewards = new Map();   // reward id -> title
+const seenEmotes = new Set();   // Twitch emotes seen in chat (Tab completes them)
+// who chatted lately, newest last (Tab completes them): login -> the name to type
+const chatters = new Map();
+function chatted(login, display) {
+  if (!login) return;
+  chatters.delete(login);
+  chatters.set(login, display && display.toLowerCase() === login ? display : login);
+  if (chatters.size > 500) chatters.delete(chatters.keys().next().value);
+}
+let roomLoaded = null;
+function loadRoom(id) {
+  return roomLoaded ??= (async () => {
+    const get = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
+    const tw = testing ? () => ({}) : (p) => mod.api("GET", p);
+    const [bg, bc, ch, rw] = await Promise.all([tw("chat/badges/global"), tw("chat/badges?broadcaster_id=" + id),
+      tw("bits/cheermotes?broadcaster_id=" + id), tw("channel_points/custom_rewards?broadcaster_id=" + id)]);
+    for (const set of [...(bg.data || []), ...(bc.data || [])])
+      for (const v of set.versions) badges.set(set.set_id + "/" + v.id, { url: scale > 1 ? v.image_url_2x : v.image_url_1x, title: v.title });
+    for (const c of ch.data || [])
+      cheers.set(c.prefix.toLowerCase(), c.tiers.map(t => ({ min: t.min_bits, color: t.color,
+        url: t.images?.dark?.[animated ? "animated" : "static"]?.[String(scale)] })).sort((a, b) => b.min - a.min));
+    for (const r of rw.data || []) rewards.set(r.id, r.title);
+    if (P("emotes", "1") === "0") return;
+    const [stvG, stvC, btG, btC, ffz] = await Promise.all([
+      get("https://7tv.io/v3/emote-sets/global"),
+      get("https://7tv.io/v3/users/twitch/" + id),
+      get("https://api.betterttv.net/3/cached/emotes/global"),
+      get("https://api.betterttv.net/3/cached/users/twitch/" + id),
+      get("https://api.betterttv.net/3/cached/frankerfacez/users/twitch/" + id),
+    ]);
+    for (const e of ffz || []) extra.set(e.code, e.images[scale + "x"] || e.images["1x"]);
+    for (const e of [...(btG || []), ...(btC?.channelEmotes || []), ...(btC?.sharedEmotes || [])])
+      extra.set(e.code, `https://cdn.betterttv.net/emote/${e.id}/${e.animated && !animated ? "static/" : ""}${scale}x.webp`);
+    for (const e of [...(stvG?.emotes || []), ...(stvC?.emote_set?.emotes || [])]) {
+      const host = e.data?.host;
+      if (host) extra.set(e.name, `https:${host.url}/${scale}x${e.data.animated && !animated ? "_static" : ""}.webp`);
+    }
+  })();
+}
+
+// Users looked up by id (avatar, account age), once each: shared-chat channels and viewer cards.
+const users = new Map();
+function userInfo(id) {
+  if (!users.has(id)) users.set(id, testing ? Promise.resolve({ created: Date.now() - 400 * 864e5, avatar: "" })
+    : mod.api("GET", "users?id=" + id).then(j => ({ created: Date.parse(j.data?.[0]?.created_at) || 0, avatar: j.data?.[0]?.profile_image_url || "" })));
+  return users.get(id);
+}
+
+function img(cls, src, alt) {
+  const i = document.createElement("img");
+  i.className = cls; if (src) i.src = src; i.alt = alt; i.title = alt; i.decoding = "async";
+  return i;
+}
+
+// Links open in your browser (OBS sends a dock's popups there), never in the dock.
+const LINK = /^(https?:\/\/[^\s]+|www\.[^\s]+\.[^\s]+|[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|tv|gg|io|co|me|be|ly|dev|app|xyz|uk|de|fr|jp|ca|us)(\/[^\s]*)?)$/i;
+function link(w) {
+  const a = document.createElement("a");
+  a.className = "u"; a.textContent = w;
+  a.href = /^https?:/i.test(w) ? w : "https://" + w;
+  return a;
+}
+
+function fillText(el, text, emotesTag, bits, giga) {
+  const parts = Twitch.twitchEmotes(text, emotesTag, "dark");
+  let lastEmote = null;
+  for (const part of parts) {
+    if (part.emote) {
+      let u = part.emote;
+      if (!animated) u = u.replace("/default/", "/static/");
+      if (scale === 1) u = u.replace("/2.0", "/1.0");
+      el.append(lastEmote = img("e", u, part.name)); lastEmote.dataset.tw = part.emote;
+      if (part.name) seenEmotes.add(part.name);
+      continue;
+    }
+    let buf = "";
+    for (const w of part.text.split(/( +)/)) {
+      let node = null;
+      if (w.length > 1 && w.trim()) {
+        const u = extra.get(w);
+        if (u) node = lastEmote = img("e", u, w);
+        else if (bits) {
+          const m = /^([a-z]+)(\d+)$/i.exec(w), tiers = m && cheers.get(m[1].toLowerCase());
+          if (tiers) {
+            const n = +m[2], t = tiers.find(t => n >= t.min) || tiers[tiers.length - 1];
+            node = document.createDocumentFragment();
+            if (t.url) node.append(img("e", t.url, w));
+            const c = span("cb", String(n)); c.style.color = t.color; node.append(c);
+          }
+        }
+        if (!node && LINK.test(w)) node = link(w);
+        const at = !node && /^@([\w-]{2,25})(\W*)$/u.exec(w);
+        if (at) { node = document.createDocumentFragment(); const s = span("at", "@" + at[1]); s.dataset.at = at[1].toLowerCase(); node.append(s, at[2]); }
+      }
+      if (node) { if (buf) el.append(buf); buf = ""; el.append(node); }
+      else buf += w;
+    }
+    if (buf) el.append(buf);
+  }
+  if (giga && lastEmote) {
+    lastEmote.classList.add("big");
+    if (lastEmote.dataset.tw) lastEmote.src = lastEmote.dataset.tw.replace("/2.0", "/3.0").replace("/default/", animated ? "/default/" : "/static/");
+  }
+}
+
+function stamp(t) {
+  const d = new Date(+t["tmi-sent-ts"] || +t["rm-received-ts"] || Date.now());
+  return (clock24 ? String(d.getHours()).padStart(2, "0") : d.getHours() % 12 || 12) + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+
+// One chat line: [labels] [time] [badges] Name: text. `notice` = what Twitch says above it (subs,
+// raids, announcements, redemptions).
+function build(m, notice) {
+  const t = m.tags, login = (t.login || m.nick || "").toLowerCase();
+  let text = m.text, action = false;
+  if (text.startsWith("\x01ACTION ") && text.endsWith("\x01")) { text = text.slice(8, -1); action = true; }
+  const el = document.createElement("div");
+  el.className = "l" + (action ? " act" : "");
+  el.m = m;
+  el.dataset.platform = m.platform || "twitch";
+  el.dataset.id = t.id || "";
+  el.dataset.uid = t["user-id"] || "";
+  el.dataset.login = login;
+  if (t["rm-deleted"] === "1") el.classList.add("del");   // history: deleted before we got it
+  const months = /(?:^|,)(?:subscriber|founder)\/(\d+)/.exec(t["badge-info"] || "");
+  if (months) el.dataset.months = months[1];
+  const lab = s => el.append(span("lab", s));
+  if (notice) {
+    el.classList.add("note");
+    if (t["msg-param-color"]) el.classList.add("ann-" + t["msg-param-color"]);
+    const sm = span("sm", notice);
+    if (multi) sm.prepend(img("pf", MARK[el.dataset.platform], NAMES[el.dataset.platform]));
+    el.append(sm);
+  }
+  if (t["first-msg"] === "1") { el.classList.add("first"); lab("First-time chat"); }
+  else if (t["returning-chatter"] === "1") { el.classList.add("ret"); lab("Returning chatter"); }
+  if (t["custom-reward-id"]) { el.classList.add("redeem"); lab("Redeemed " + (rewards.get(t["custom-reward-id"]) || "a reward")); }
+  if (t["msg-id"] === "highlighted-message") { el.classList.add("hl"); lab("Highlighted message"); }
+  if (+t.bits > 0 && actKinds.has("cheer")) el.append(span("lab bitlab", `Cheered ${(+t.bits).toLocaleString()} bit${+t.bits === 1 ? "" : "s"}`));   // shown with the activity feed
+  if (t["msg-id"] === "animated-message") el.classList.add("fx");
+  if (t["reply-parent-display-name"]) {
+    el.append(span("reply", "↪ Replying to @" + t["reply-parent-display-name"] + ": " + (t["reply-parent-msg-body"] || "")));
+    const at = "@" + (t["reply-parent-user-login"] || t["reply-parent-display-name"]) + " ";
+    if (text.toLowerCase().startsWith(at.toLowerCase())) text = text.slice(at.length);
+  }
+  if (!text) return el;   // a sub or redemption without a message
+  if (showTime) el.append(span("ts", stamp(t)));
+  if (multi) el.append(img("pf", MARK[el.dataset.platform], NAMES[el.dataset.platform]));
+  // shared chat: a message from another channel's chat shows that channel's avatar
+  const src = t["source-room-id"];
+  if (src && t["room-id"] && src !== t["room-id"]) {
+    const a = img("av", "", "From another channel's chat");
+    userInfo(src).then(u => { if (u.avatar) a.src = u.avatar; });
+    el.append(a);
+  }
+  if (m.platform === "kick") kickBadges(el, m);
+  else for (const b of (t["source-badges"] && src !== t["room-id"] ? t["source-badges"] : t.badges || "").split(",")) {
+    const info = b && badges.get(b);
+    if (info) el.append(img("b", info.url, info.title));
+  }
+  const name = span("n", t["display-name"] || m.nick);
+  if (t["display-name"] && t["display-name"].toLowerCase() !== login) name.textContent += ` (${login})`;
+  const col = nameColor(t.color, login);
+  name.style.color = col;
+  el.append(name, action ? " " : ": ");
+  const body = span("t");
+  if (action) body.style.color = col;
+  fillText(body, text, t.emotes, +t.bits > 0, t["msg-id"] === "gigantified-emote-message");
+  el.append(body);
+  const mine = [channel, kickChannel].filter(Boolean);
+  mentionRe ??= mine.length ? new RegExp("(^|\\W)@?(" + mine.map(c => c.replace(/[^a-z0-9_-]/g, "")).join("|") + ")\\b", "i") : null;
+  if (mentionRe && !mine.includes(login) && mentionRe.test(text)) el.classList.add("mention");
+  else if (hlRe && hlRe.test(text)) el.classList.add("kw");
+  return el;
+}
+
+// Kick's badges: its role icons (sources/kick/kick.js draws them), the channel's subscriber badge
+// for their months, and the global ones the viewer picked to show (levels, ...)
+function kickBadges(el, m) {
+  for (const b of (m.tags.badges || "").split(",")) {
+    const [type, n] = b.split("/");
+    if (!type) continue;
+    if (type === "subscriber") {
+      const sb = kickInfo?.subBadges?.find(x => x.months <= (+n || 1)) || kickInfo?.subBadges?.at(-1);
+      if (sb?.url) { el.append(img("b", sb.url, `Subscriber (${n} month${n === "1" ? "" : "s"})`)); continue; }
+    }
+    const u = KickChat.badgeIcon(type);
+    if (u) el.append(img("b", u, type.replace(/-/g, " ").replace(/^./, c => c.toUpperCase())));
+  }
+  for (const b of m.kickBadges || []) el.append(img("b", b.url, b.title));
+}
+
+// a line from the chat itself; with both chats on, `platform` puts its mark in front
+function sys(text, platform) {
+  const el = document.createElement("div");
+  el.className = "l sys";
+  el.textContent = text;
+  if (multi && platform) el.prepend(img("pf", MARK[platform], NAMES[platform]));
+  return el;
+}
+
+// An activity-feed line: [time] [platform] KIND Name what amount. With a viewer it opens their card.
+// `what` is text or nodes; `label` replaces the kind's word.
+function actLine(kind, platform, who, what, amount, label) {
+  const el = document.createElement("div");
+  el.className = "l ev ev-" + kind;
+  el.dataset.platform = platform;
+  if (who?.login) { el.dataset.login = who.login.toLowerCase(); el.dataset.uid = who.id || ""; } else el.classList.add("sys");
+  if (showTime) el.append(span("ts", stamp({})));
+  el.append(img("pf", MARK[platform], NAMES[platform]), span("ek", label || KINDS[kind]));
+  if (who) {
+    const n = span("n", who.name || who.login);
+    n.style.color = nameColor("", el.dataset.login || "");
+    el.append(n);
+  }
+  const t = span("t");
+  t.append(...[].concat(what || []));
+  if (t.childNodes.length) el.append(t);
+  if (amount) el.append(span("amt", amount));
+  return el;
+}
+const viewer = ev => ({ id: ev.user_id, login: ev.user_login, name: ev.user_name });
+const emoteImg = e => img("e", `https://static-cdn.jtvnw.net/emoticons/v2/${e.id}/${animated ? "default" : "static"}/dark/${scale}.0`, e.name || "emote");
+const many = (n, one) => `${(+n || 0).toLocaleString()} ${one}${+n === 1 ? "" : "s"}`;
+
+// --- The list. New lines are added once per frame. Following chat, it keeps the newest MAX lines
+// and stays at the bottom; scrolled up (or with a sheet open, Shift held or, with the setting, the
+// pointer on it), it holds still (up to 4x MAX).
+let pending = [], scheduled = false, follow = true, unseen = 0, wasFollowing = false, altN = 0;
+const sheetOpen = () => !card.hidden || !menu.hidden;
+function flush() {
+  scheduled = false;
+  const frag = document.createDocumentFragment();
+  frag.append(...pending);
+  const n = pending.length;
+  pending = [];
+  list.append(frag);
+  const live = follow && !shiftHeld && !hoverHeld;   // held: lines stay where they are
+  const keep = live ? MAX : MAX * 4;
+  for (let over = list.childElementCount - keep; over > 0; over--) list.firstElementChild.remove();
+  if (live) list.scrollTop = 1e9;
+  else { unseen += n; if (!follow || hoverHeld) paused(); }
+}
+function add(el) {
+  if (alternate && (altN++ & 1)) el.classList.add("alt");
+  pending.push(el);
+  if (pending.length > MAX) pending.shift();
+  if (!scheduled) { scheduled = true; requestAnimationFrame(flush); }
+}
+list.addEventListener("scroll", () => {
+  if (sheetOpen()) return;
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+  if (atEnd && !follow) { follow = true; unseen = 0; more.hidden = true; }
+  else if (!atEnd && follow) { follow = false; paused(); }
+}, { passive: true });
+// OBS's browser scrolls only a little per wheel notch; scroll further, in one jump (no smooth
+// scrolling animation to keep running).
+const SCROLL = Math.max(.5, +P("scroll", 2.5) || 2.5);
+list.addEventListener("wheel", e => {
+  if (e.ctrlKey || !e.deltaY) return;
+  e.preventDefault();
+  list.scrollTop += (e.deltaMode === 1 ? e.deltaY * 20 : e.deltaMode === 2 ? e.deltaY * list.clientHeight : e.deltaY) * SCROLL;
+}, { passive: false });
+// scrolled up: chat holds still, and the button says so (and how much came in since). Held by the
+// pointer: the same, without the arrow (moving off the list lets it go).
+function paused() {
+  const hover = follow && hoverHeld, n = unseen > 99 ? "99+" : unseen;
+  more.textContent = hover ? `Chat paused · ${n} new message${unseen === 1 ? "" : "s"}`
+    : unseen ? `Chat paused · ${n} new message${unseen === 1 ? "" : "s"} ↓` : "Chat paused due to scroll ↓";
+  more.title = hover ? "" : "Click to go back to live chat";
+  more.classList.toggle("hover", hover);
+  more.hidden = false;
+}
+function toBottom() { follow = true; unseen = 0; more.hidden = true; list.scrollTop = 1e9; }
+// Shift let go or the pointer gone: catch up, if chat was following
+function resume() {
+  if (!follow || shiftHeld || hoverHeld) return;
+  unseen = 0; more.hidden = true; list.scrollTop = 1e9;
+}
+more.onclick = toBottom;
+// links (in the list, a card or the pop-out) never navigate the dock itself
+document.addEventListener("click", e => {
+  const a = e.target.closest("a.u");
+  if (a) { e.preventDefault(); e.stopPropagation(); window.open(a.href, "_blank"); }
+}, true);
+list.addEventListener("click", e => {
+  if (e.target.closest("button")) return;
+  const at = e.target.closest(".at");
+  if (at) return openUser(at.dataset.at, plat(at.closest(".l")));
+  const el = e.target.closest(".l");
+  if (!el || el.classList.contains("sys") || el.classList.contains("held") || !el.dataset.login) return;
+  if (el === sel && !card.hidden) closeCard(); else openCard(el);
+});
+
+// --- Quick actions: hold Shift and point at a line for Delete and Reply. Mouse events say whether
+// Shift is down even when the dock doesn't have focus, so it works without clicking into it first.
+const quick = $("#quick"), qDel = quick.querySelector(".qdel"), qTo = quick.querySelector(".qto"), qReply = quick.querySelector(".qreply");
+let shiftHeld = false, hoverHeld = false, hovered = null, mx = -1, my = -1;
+// the line under the pointer now: chat may have scrolled under a still mouse since it last moved
+function underMouse() {
+  if (mx < 0) return null;
+  const t = document.elementFromPoint(mx, my);
+  return t && !quick.contains(t) ? t.closest("#list > .l") : quick.hidden ? null : quick.parentNode;
+}
+const canQuick = el => el && el.dataset.login && !el.classList.contains("sys") && !el.classList.contains("held") && el.parentNode === list;
+function paintQuick() {
+  const el = shiftHeld && canQuick(hovered) ? hovered : null;
+  if (!el) { if (!quick.hidden) { quick.hidden = true; quick.parentNode?.classList.remove("q"); } return; }
+  if (quick.parentNode !== el) { quick.parentNode?.classList.remove("q"); el.append(quick); }
+  el.classList.add("q");   // also when it comes back on the same line: hiding took the class off
+  qDel.disabled = !el.dataset.id || el.classList.contains("del");
+  qTo.disabled = !el.dataset.uid || el.dataset.uid === roomOf(el);
+  qReply.disabled = !el.dataset.id;
+  quick.hidden = false;
+}
+function setShift(on) {
+  if (on === shiftHeld) return;
+  shiftHeld = on;
+  if (on) hovered = underMouse();
+  else resume();
+  paintQuick();
+}
+list.addEventListener("mousemove", e => {
+  mx = e.clientX; my = e.clientY;
+  hovered = e.target.closest("#list > .l");
+  setShift(e.shiftKey);
+  paintQuick();
+}, { passive: true });
+list.addEventListener("mouseenter", () => { hoverHeld = hoverPause; });
+list.addEventListener("mouseleave", () => { hovered = null; mx = my = -1; hoverHeld = false; setShift(false); resume(); paintQuick(); });
+addEventListener("keydown", e => { if (e.key === "Shift") setShift(true); });
+addEventListener("keyup", e => { if (e.key === "Shift") setShift(false); });
+addEventListener("blur", () => setShift(false));
+qDel.onclick = async () => {
+  const el = quick.parentNode;
+  if (!canQuick(el) || qDel.disabled) return;
+  qDel.disabled = true;
+  if (fake(el, "CLEARMSG") || await modOf(el).remove(roomOf(el), el.dataset.id)) return paintQuick();
+  qDel.disabled = false;
+  add(sys(`Couldn't delete that message (${SIGN_IN_AGAIN[plat(el)]}?)`));
+};
+qTo.onclick = async () => {
+  const el = quick.parentNode;
+  if (!canQuick(el) || qTo.disabled) return;
+  qTo.disabled = true;
+  const err = fake(el, "CLEARCHAT", { "ban-duration": "600" }) ? "" : scopeHint(await modOf(el).ban(roomOf(el), el.dataset.uid, 600), el);
+  if (err) { qTo.disabled = false; add(sys("Couldn't time them out: " + err, plat(el))); }
+};
+qReply.onclick = () => { const el = quick.parentNode; if (canQuick(el) && el.dataset.id) replyTo(el); };
+
+const linesOf = uid => uid ? list.querySelectorAll(`.l[data-uid="${CSS.escape(uid)}"]`) : [];
+// strike lines through, also those still waiting for the next frame
+function strike(sel, by) {
+  const hit = el => { el.classList.add("del"); if (by) el.title = "Deleted by " + by; };
+  for (const el of list.querySelectorAll(sel)) hit(el);
+  for (const el of pending) if (el.matches(sel)) hit(el);
+}
+
+// --- Chat: Twitch (IRC) and Kick (sources/kick/kick.js gives the same shape, platform "kick")
+const roomState = {}, kickState = {};
+function onMessage(m) {
+  const t = m.tags || {}, kick = m.platform === "kick";
+  switch (m.cmd) {
+    case "PRIVMSG":
+      if (!kick && t["room-id"] && !roomId) setRoom(t["room-id"]);
+      if (hide.has((m.nick || "").toLowerCase())) return;
+      add(build(m));
+      heard(m);
+      chatted((t.login || m.nick || "").toLowerCase(), t["display-name"]);
+      break;
+    case "USERNOTICE": {   // subs, gifts, raids, announcements
+      if (hide.has((t.login || "").toLowerCase())) return;
+      const msgId = t["msg-id"];
+      const notice = t["system-msg"] || (msgId === "announcement" ? "Announcement" : msgId === "viewermilestone" ? "Watch streak" : "");
+      if (notice || m.text) add(build(m, notice));
+      if (m.text) heard(m);   // a sub, raid or announcement with a message
+      break;
+    }
+    case "ROOMSTATE":
+      if (!kick && t["room-id"] && !roomId) setRoom(t["room-id"]);
+      for (const k of ["emote-only", "followers-only", "r9k", "slow", "subs-only"]) if (k in t) (kick ? kickState : roomState)[k] = t[k];
+      paintModes();
+      break;
+    case "CLEARMSG":
+      strike(`.l[data-id="${CSS.escape(t["target-msg-id"] || "")}"]`);
+      break;
+    case "CLEARCHAT": {
+      const uid = t["target-user-id"];
+      if (uid) strike(`.l[data-uid="${CSS.escape(uid)}"]`);
+      if (!kick && modFeed && !t.historical) break;   // channel.moderate says it, with who did it
+      const s = +t["ban-duration"], by = t.moderator ? " by " + t.moderator : "";
+      add(sys(!uid ? "Chat was cleared by a moderator" : `${m.text} ${s ? "was timed out for " + dur(s) : "was banned"}${by}`, m.platform));
+      break;
+    }
+    case "UNBAN":   // Kick
+      add(sys(`${t.moderator || "A moderator"} unbanned ${m.text || "someone"}`, "kick"));
+      break;
+    case "REDEEM": {   // Kick: a channel-point reward
+      if (hide.has((t.login || "").toLowerCase())) return;
+      const el = build({ ...m, cmd: "PRIVMSG", nick: t.login }, `${t["display-name"]} redeemed ${t["reward-title"] || "a reward"}`);
+      el.classList.add("redeem");
+      add(el);
+      if (m.text) heard(m);
+      break;
+    }
+    case "KICKS": {   // Kick: a Kicks gift, maybe with a message
+      const n = +t.kicks || 0;
+      add(build({ ...m, cmd: "PRIVMSG", nick: t.login }, `${t["display-name"]} sent ${n} Kick${n === 1 ? "" : "s"}${t["gift-name"] ? " (" + t["gift-name"] + ")" : ""}`));
+      break;
+    }
+    case "NOTICE":
+      if (m.text && !modFeed) add(sys(m.text, "twitch"));
+      break;
+  }
+}
+function setRoom(id) { roomId = id; loadRoom(id); eventsub(); pollLive(); }
+
+// --- Viewers and uptime (a setting): a line on top while live. Asks Twitch and Kick once a minute,
+// and not while the dock is hidden.
+const liveEl = $("#live"), liveNow = {};   // platform -> { viewers, since } while live
+let livePolled = 0;
+const kickTime = s => Date.parse(/z|[+-]\d\d:?\d\d$/i.test(s || "") ? s : String(s).replace(" ", "T") + "Z") || 0;
+async function pollLive() {
+  if (!S.liveStats || document.hidden) return;
+  livePolled = Date.now();
+  if (testing) {
+    liveNow.twitch = { viewers: 123, since: Date.now() - 83 * 60e3 };
+    if (kickOn) liveNow.kick = { viewers: 45, since: Date.now() - 80 * 60e3 };
+    return paintLive();
+  }
+  const [tw, kk] = await Promise.all([
+    twitchOn && roomId && mod.hasLogin() ? mod.api("GET", "streams?user_id=" + roomId).then(j => j.data?.[0]) : null,
+    kickOn ? fetch("https://kick.com/api/v2/channels/" + encodeURIComponent(kickChannel), { credentials: "omit" })
+      .then(r => r.ok ? r.json() : null).then(j => j?.livestream).catch(() => null) : null]);
+  liveNow.twitch = tw ? { viewers: +tw.viewer_count || 0, since: Date.parse(tw.started_at) || Date.now() } : null;
+  liveNow.kick = kk ? { viewers: +kk.viewer_count || 0, since: kickTime(kk.start_time || kk.created_at) || Date.now() } : null;
+  paintLive();
+}
+function paintLive() {
+  const on = ["twitch", "kick"].filter(p => liveNow[p]);
+  liveEl.hidden = !on.length;
+  liveEl.replaceChildren(...on.map(p => {
+    const l = liveNow[p], m = Math.max(0, Math.floor((Date.now() - l.since) / 60e3)), s = span("");
+    if (multi) s.append(img("", MARK[p], NAMES[p]));
+    s.append(Object.assign(document.createElement("b"), { textContent: l.viewers.toLocaleString() }),
+      ` watching · live ${m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m"}`);
+    return s;
+  }));
+}
+if (S.liveStats) {
+  setInterval(pollLive, 60e3);
+  document.addEventListener("visibilitychange", () => { if (Date.now() - livePolled > 60e3) pollLive(); });
+}
+
+// --- Chat modes: a strip when any is on; the gear button (or the strip) opens the switches.
+const modesEl = $("#modes"), settingsBtn = $("#settingsBtn");
+function modeList(s) {
+  const on = [];
+  if (+s.slow > 0) on.push(`<b>Slow</b> ${dur(+s.slow)}`);
+  if (s["followers-only"] !== undefined && +s["followers-only"] >= 0) on.push(`<b>Followers-only</b>${+s["followers-only"] ? " " + dur(+s["followers-only"] * 60) : ""}`);
+  if (s["subs-only"] === "1") on.push("<b>Sub-only</b>");
+  if (s["emote-only"] === "1") on.push("<b>Emote-only</b>");
+  if (s.r9k === "1") on.push("<b>Unique chat</b>");
+  return on;
+}
+function paintModes() {
+  const s = roomState, tw = modeList(roomState), kk = modeList(kickState);
+  const on = multi ? [tw.length && "Twitch: " + tw.join(" · "), kk.length && "Kick: " + kk.join(" · ")].filter(Boolean)
+    : [...tw, ...kk];
+  modesEl.innerHTML = on.join(multi ? " &nbsp;|&nbsp; " : " · ");
+  modesEl.hidden = !on.length;
+  for (const b of menu.querySelectorAll("[data-m]"))
+    b.classList.toggle("on", { emote: s["emote-only"], subs: s["subs-only"], unique: s.r9k }[b.dataset.m] === "1");
+  for (const b of menu.querySelectorAll("[data-slow]")) b.classList.toggle("on", +b.dataset.slow === (+s.slow || 0));
+  for (const b of menu.querySelectorAll("[data-fol]")) b.classList.toggle("on", +b.dataset.fol === (s["followers-only"] === undefined ? -1 : +s["followers-only"]));
+}
+function openMenu() {
+  closeCard();
+  wasFollowing = follow;
+  menu.hidden = false; settingsBtn.classList.add("open"); menu.querySelector(".say").textContent = ""; follow = false;
+  // the switches change Twitch's modes; Kick has no API for them
+  menu.querySelector(".kicknote").hidden = !kickOn;
+  for (const b of menu.querySelectorAll("button[data-m], button[data-slow], button[data-fol]")) b.disabled = !twitchOn && !testing;
+  menu.querySelector(".feed").hidden = !twitchOn;   // it adds nothing to Kick's chat
+  paintFeed();
+}
+// the activity feed's switch (a setting)
+function paintFeed() { for (const b of menu.querySelectorAll("[data-feed]")) b.classList.toggle("on", (b.dataset.feed === "1") === activity); }
+menu.querySelector(".feed").addEventListener("click", e => {
+  const b = e.target.closest("button[data-feed]");
+  if (!b) return;
+  activity = b.dataset.feed === "1";
+  saveSetting({ activity });
+  document.body.classList.toggle("noact", !activity);
+  paintFeed();
+  subActivity();
+  if (wasFollowing) list.scrollTop = 1e9;
+});
+
+// --- Chat sound: a soft chime ("Tap", or the lower "Low ping") for the first message after chat
+// was quiet for a while, or for every message, so a new chat gets noticed while you look at the
+// game. The switches are Chat+'s settings (the settings page, and the gear menu here).
+// Only you hear it: the plugin plays it to OBS's audio monitoring device only, through a private
+// source (src/ears.cpp): in no scene, on no tracks, not in the Audio Mixer, never in the stream or
+// recordings. The dock's own audio would go to Windows' default device, which the stream can
+// pick up, so the page never plays it itself.
+// Bots don't count. Your own messages count as chat (you're there), but never chime.
+const BOTS = new Set(["nightbot", "streamelements", "streamlabs", "moobot", "fossabot", "wizebot", "sery_bot", "botrix", "botrixoficial", "kickbot"]);
+const sndEl = menu.querySelector(".snd"), volEl = sndEl.querySelector("input"), sndNote = t => sndEl.querySelector(".sndnote").textContent = t;
+let sndMode, sndQuiet, sndFile, sndVol;
+function readSound() {
+  sndMode = ["off", "quiet", "all"].includes(S.sound) ? S.sound : "quiet";
+  sndQuiet = [30, 60, 120, 300, 600].includes(+S.soundQuiet) ? +S.soundQuiet : 120;
+  sndFile = S.soundFile === "low" ? "low" : "tap";
+  sndVol = isFinite(+S.soundVolume) ? Math.min(100, Math.max(0, +S.soundVolume)) : 80;
+}
+readSound();
+let chatLive = false, lastChat = 0, lastChime = 0, chiming = false;
+const sameName = (a, b) => !!a && !!b && a.replace(/_/g, "-") === b.replace(/_/g, "-");
+// every chat message comes through here, history too (which only sets when chat last moved)
+function heard(m) {
+  const t = m.tags || {}, login = (t.login || m.nick || "").toLowerCase();
+  if (!login || BOTS.has(login)) return;
+  const at = chatLive ? Date.now() : +t["tmi-sent-ts"] || +t["rm-received-ts"] || 0;
+  const mine = [channel, kickChannel, me?.login?.toLowerCase()].some(n => sameName(n, login));
+  if (chatLive && !mine && sndMode !== "off" && sndVol > 0
+      && (sndMode === "all" ? at - lastChime >= 3000 : at - lastChat >= sndQuiet * 1000)) {
+    lastChime = at;
+    chime();
+  }
+  lastChat = Math.max(lastChat, at);
+}
+async function chime() {
+  if (chiming) return;
+  chiming = true;
+  try { sndNote(await playChime()); } finally { chiming = false; }
+}
+// -> "" when it played, else what's wrong (shown under the switches)
+async function playChime() {
+  const r = await fetch("/chat/api/chime?" + new URLSearchParams({ k: CP.key, file: sndFile, volume: sndVol }), { method: "POST" }).catch(() => null);
+  if (!r) return "Can't reach OBS, so no chime.";
+  return r.ok ? "" : (await r.json().catch(() => ({}))).error || "No chime.";
+}
+function paintSound() {
+  for (const b of sndEl.querySelectorAll("[data-snd]")) b.classList.toggle("on", b.dataset.snd === sndMode);
+  for (const b of sndEl.querySelectorAll("[data-sndfile]")) b.classList.toggle("on", b.dataset.sndfile === sndFile);
+  for (const b of sndEl.querySelectorAll("[data-quiet]")) b.classList.toggle("on", +b.dataset.quiet === sndQuiet);
+  for (const el of sndEl.querySelectorAll(".sndq")) el.hidden = sndMode !== "quiet";
+  volEl.value = sndVol;
+  sndEl.querySelector(".pct").textContent = sndVol + "%";
+}
+sndEl.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.snd) { sndMode = b.dataset.snd; saveSetting({ sound: sndMode }); }
+  else if (b.dataset.quiet) { sndQuiet = +b.dataset.quiet; saveSetting({ soundQuiet: sndQuiet }); }
+  else if (b.dataset.sndfile) { sndFile = b.dataset.sndfile; saveSetting({ soundFile: sndFile }); sndNote(""); if (sndVol > 0) chime(); }   // hear the one picked
+  else if ("sndtest" in b.dataset) { if (sndVol > 0) chime(); else sndNote("The volume is at 0%."); }
+  paintSound();
+});
+volEl.addEventListener("input", () => { sndVol = +volEl.value; paintSound(); });
+volEl.addEventListener("change", () => { saveSetting({ soundVolume: sndVol }); sndNote(""); if (sndVol > 0) chime(); });   // let go: hear it
+paintSound();
+
+function closeMenu() { if (menu.hidden) return; menu.hidden = true; settingsBtn.classList.remove("open"); if (wasFollowing) toBottom(); }
+settingsBtn.onclick = () => menu.hidden ? openMenu() : closeMenu();
+modesEl.onclick = openMenu;
+menu.querySelector(".x").onclick = closeMenu;
+menu.querySelector(".allset").onclick = () => { plugin("settings", { s: "chat" }); closeMenu(); };
+menu.addEventListener("click", async e => {
+  const b = e.target.closest("button[data-m], button[data-slow], button[data-fol]");
+  if (!b) return;
+  const s = roomState, d = b.dataset;
+  const body = d.m ? { emote: { emote_mode: s["emote-only"] !== "1" }, subs: { subscriber_mode: s["subs-only"] !== "1" }, unique: { unique_chat_mode: s.r9k !== "1" } }[d.m]
+    : d.slow !== undefined ? (+d.slow ? { slow_mode: true, slow_mode_wait_time: +d.slow } : { slow_mode: false })
+    : (+d.fol >= 0 ? { follower_mode: true, follower_mode_duration: +d.fol } : { follower_mode: false });
+  menu.querySelector(".say").textContent = await setModes(body);
+});
+// Twitch's chat modes (the menu and the commands) -> "" or what went wrong
+async function setModes(body) {
+  if (testing) {   // play what Twitch would send back
+    const k = Object.keys(body)[0], v = body[k];
+    const map = { emote_mode: ["emote-only", v ? "1" : "0"], subscriber_mode: ["subs-only", v ? "1" : "0"], unique_chat_mode: ["r9k", v ? "1" : "0"],
+      slow_mode: ["slow", String(body.slow_mode_wait_time || 0)], follower_mode: ["followers-only", v ? String(body.follower_mode_duration) : "-1"] }[k];
+    onMessage({ cmd: "ROOMSTATE", tags: { [map[0]]: map[1] } });
+    return "";
+  }
+  await ensureMe();
+  const j = await mod.api("PATCH", `chat/settings?broadcaster_id=${roomId}&moderator_id=${me?.id}`, body);
+  return j.error ? (/scope|permission|401|403/i.test(j.error) ? "The Twitch sign-in can't change modes: " + SIGN_IN_AGAIN.twitch : j.error) : "";
+}
+
+// --- EventSub: AutoMod, mod actions (with who), redemptions, unban requests. One socket, keepalive
+// every 10 min.
+let esOn = false;
+async function eventsub() {
+  if (esOn || testing || !mod.hasLogin()) return;
+  esOn = true;
+  await ensureMe();
+  if (!me) return;
+  const missing = new Set();
+  const open = (url, fresh) => {
+    const ws = new WebSocket(url);
+    let dead = 0;
+    const alive = s => { clearTimeout(dead); dead = setTimeout(() => ws.close(), (s + 10) * 1000); };
+    let keep = 600;
+    ws.onmessage = async e => {
+      const msg = JSON.parse(e.data), type = msg.metadata?.message_type;
+      alive(keep);
+      if (type === "session_welcome") {
+        keep = msg.payload.session.keepalive_timeout_seconds || keep; alive(keep);
+        esSid = msg.payload.session.id;
+        if (!fresh) return;   // a reconnect keeps the session's subscriptions
+        esSubbed.clear();
+        subActivity();
+        const sid = msg.payload.session.id, mc = { broadcaster_user_id: roomId, moderator_user_id: me.id };
+        const sub = async (type, version, condition) => {
+          const j = await mod.api("POST", "eventsub/subscriptions", { type, version, condition, transport: { method: "websocket", session_id: sid } });
+          if (j.error) { missing.add(type); console.warn("[chat+] no " + type + ": " + j.error); return false; }
+          return true;
+        };
+        const [, , moderate] = await Promise.all([
+          sub("automod.message.hold", "2", mc), sub("automod.message.update", "2", mc), sub("channel.moderate", "2", mc),
+          sub("channel.channel_points_custom_reward_redemption.add", "1", { broadcaster_user_id: roomId }),
+          sub("channel.unban_request.create", "1", mc)]);
+        modFeed = moderate;
+        if (missing.size) add(sys("Some of Chat+ is off (" + [...missing].join(", ") + "): " + SIGN_IN_AGAIN.twitch));
+        missing.clear();
+      } else if (type === "session_reconnect") {
+        ws.onclose = null; clearTimeout(dead);
+        open(msg.payload.session.reconnect_url, false);
+        setTimeout(() => ws.close(), 2000);
+      } else if (type === "notification") onEvent(msg.metadata.subscription_type, msg.payload.event);
+    };
+    ws.onclose = () => { clearTimeout(dead); modFeed = false; esSid = ""; setTimeout(() => open("wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=600", true), 5000); };
+  };
+  open("wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=600", true);
+}
+
+// The activity feed's events, on the same EventSub socket, subscribed only while the feed is on.
+// A scope the token doesn't have yet: that kind stays empty, with one console warning.
+const ACT_SUBS = [   // [kind, type, version, scope, needs moderator_user_id]
+  ["follow", "channel.follow", "2", "moderator:read:followers", true],
+  ["hype", "channel.hype_train.begin", "2", "channel:read:hype_train"],
+  ["hype", "channel.hype_train.progress", "2", "channel:read:hype_train"],
+  ["hype", "channel.hype_train.end", "2", "channel:read:hype_train"],
+  ["power", "channel.bits.use", "1", "bits:read"],
+  ["unlock", "channel.channel_points_automatic_reward_redemption.add", "2", "channel:read:redemptions"],
+  ["charity", "channel.charity_campaign.donate", "1", "channel:read:charity"],
+  ["shoutout", "channel.shoutout.receive", "1", "moderator:read:shoutouts", true],
+];
+let esSid = "", actWarned = false;
+const esSubbed = new Set();   // types asked for on this session (also those Twitch refused)
+async function subActivity() {
+  if (!activity || !esSid || !me || testing) return;
+  const sid = esSid, off = [];
+  await Promise.all(ACT_SUBS.filter(([k, type]) => actKinds.has(k) && !esSubbed.has(type)).map(async ([, type, version, scope, modId]) => {
+    esSubbed.add(type);
+    if (me.scopes.length && !me.scopes.includes(scope)) return off.push(type + " (" + scope + ")");
+    const condition = { broadcaster_user_id: roomId, ...(modId ? { moderator_user_id: me.id } : {}) };
+    const j = await mod.api("POST", "eventsub/subscriptions", { type, version, condition, transport: { method: "websocket", session_id: sid } });
+    if (j.error) off.push(type + ": " + j.error);
+  }));
+  if (off.length && !actWarned) {
+    actWarned = true;
+    console.warn("[chat+] activity feed without " + off.join(", ") + ". To get them: " + SIGN_IN_AGAIN.twitch);
+  }
+}
+
+function onEvent(type, ev) {
+  if (type === "automod.message.hold") { heard({ nick: ev.user_login, tags: {} }); return add(heldLine(ev)); }
+  if (type === "automod.message.update") {
+    const el = list.querySelector(`.held[data-held="${CSS.escape(ev.message_id)}"]`);
+    if (el) heldDone(el, ev.status, ev.moderator_user_name);
+    return;
+  }
+  if (type === "channel.channel_points_custom_reward_redemption.add") {
+    rewards.set(ev.reward.id, ev.reward.title);
+    if (ev.user_input) return;   // it comes over chat too, with the message
+    const m = { cmd: "PRIVMSG", nick: ev.user_login, text: "", tags: { "display-name": ev.user_name, login: ev.user_login, "user-id": ev.user_id } };
+    const el = build(m, `${ev.user_name} redeemed ${ev.reward.title}`);
+    el.classList.add("redeem");
+    return add(el);
+  }
+  if (type === "channel.moderate") return add(sys(moderation(ev), "twitch"));
+  if (type === "channel.unban_request.create") {   // their card has Unban
+    const m = { cmd: "PRIVMSG", nick: ev.user_login, text: ev.text || "", tags: { "display-name": ev.user_name, login: ev.user_login, "user-id": ev.user_id } };
+    const el = build(m, `${ev.user_name} asked to be unbanned`);
+    el.classList.add("unreq");
+    el.dataset.id = "";
+    return add(el);
+  }
+  const line = activityLine(type, ev);
+  if (line) add(line);
+}
+
+// The activity feed's events as lines (null: not shown). Cheers, Gigantify, message effects,
+// highlighted messages, subs and raids come over chat, so they aren't repeated here.
+const followed = new Set();   // follow, unfollow, follow again: one line
+let hype = { id: "", level: 0 };
+function activityLine(type, ev) {
+  if (type === "channel.follow") {
+    if (!actOn("follow") || followed.has(ev.user_id)) return null;
+    followed.add(ev.user_id);
+    return actLine("follow", "twitch", viewer(ev));
+  }
+  if (type.startsWith("channel.hype_train.")) {
+    if (!actOn("hype")) return null;
+    const phase = type.slice(19), level = +ev.level || 1;
+    if (phase === "progress" && ev.id === hype.id && level <= hype.level) return null;   // only level-ups
+    hype = phase === "end" ? { id: "", level: 0 } : { id: ev.id, level };
+    const sort = [{ golden_kappa: "Golden Kappa", treasure: "Treasure", mythic: "Mythic" }[ev.type], ev.is_shared_train && "shared"].filter(Boolean).join(", ");
+    const what = (sort ? sort + " · " : "") + { begin: "started", progress: "reached", end: "ended at" }[phase];
+    if (phase !== "end") return actLine("hype", "twitch", null, what, "level " + level);
+    // ended: the level it got to, and who gave the most
+    const top = (ev.top_contributions || []).slice().sort((a, b) => b.total - a.total)[0];
+    return actLine("hype", "twitch", null, what + " level " + level + (top ? " · top: " + top.user_name : ""), top?.type === "bits" ? many(top.total, "bit") : "");
+  }
+  if (type === "channel.bits.use") {
+    const p = ev.power_up || {};
+    const what = ev.type === "custom_power_up" ? ev.custom_power_up?.title || "a custom power-up" : p.type === "celebration" ? "On-screen Celebration" : "";
+    if (!actOn("power") || !what) return null;   // cheers, Gigantify and message effects show in chat
+    return actLine("power", "twitch", viewer(ev), p.emote?.id ? [what + " ", emoteImg(p.emote)] : what, many(ev.bits, "bit"));
+  }
+  if (type === "channel.channel_points_automatic_reward_redemption.add") {
+    const r = ev.reward || {};
+    const what = { random_sub_emote_unlock: "unlocked a random emote", chosen_sub_emote_unlock: "unlocked", chosen_modified_sub_emote_unlock: "unlocked a modified",
+      single_message_bypass_sub_mode: "chatted in sub-only mode" }[r.type];
+    if (!actOn("unlock") || !what) return null;   // highlighted messages show in chat
+    return actLine("unlock", "twitch", viewer(ev), r.emote?.id ? [what + " ", emoteImg(r.emote)] : what, many(r.channel_points ?? r.cost, "point"),
+      r.type === "single_message_bypass_sub_mode" ? "Points" : "");
+  }
+  if (type === "channel.charity_campaign.donate") {
+    if (!actOn("charity")) return null;
+    const a = ev.amount || {}, n = (+a.value || 0) / 10 ** (+a.decimal_places || 0);
+    let money; try { money = new Intl.NumberFormat(undefined, { style: "currency", currency: a.currency || "USD" }).format(n); } catch { money = n + " " + (a.currency || ""); }
+    return actLine("charity", "twitch", viewer(ev), ev.charity_name ? "for " + ev.charity_name : "", money);
+  }
+  if (type === "channel.shoutout.receive") {
+    if (!actOn("shoutout")) return null;
+    return actLine("shoutout", "twitch", { id: ev.from_broadcaster_user_id, login: ev.from_broadcaster_user_login, name: ev.from_broadcaster_user_name },
+      "shouted you out", many(ev.viewer_count, "viewer"));
+  }
+  return null;
+}
+
+function moderation(ev) {
+  const by = ev.moderator_user_name || "A moderator", a = ev.action, o = ev[a] || {};
+  const who = o.user_name || o.user_login || "someone", why = o.reason ? `: ${o.reason}` : "";
+  const shared = a.startsWith("shared_chat_") ? " (shared chat)" : "";
+  switch (a.replace(/^shared_chat_/, "")) {
+    case "ban": return `${who} was banned by ${by}${shared}${why}`;
+    case "timeout": return `${who} was timed out for ${dur(Math.max(1, Math.round((Date.parse(o.expires_at) - Date.now()) / 1000)))} by ${by}${shared}${why}`;
+    case "unban": return `${by} unbanned ${who}${shared}`;
+    case "untimeout": return `${by} removed ${who}'s timeout${shared}`;
+    case "delete":
+      strike(`.l[data-id="${CSS.escape(o.message_id || "")}"]`, by);
+      return `${by} deleted a message from ${who}${shared}`;
+    case "clear": return `${by} cleared chat`;
+    case "emoteonly": return `${by} turned on emote-only mode`;
+    case "emoteonlyoff": return `${by} turned off emote-only mode`;
+    case "followers": return `${by} turned on followers-only mode${o.follow_duration_minutes ? ` (${dur(o.follow_duration_minutes * 60)})` : ""}`;
+    case "followersoff": return `${by} turned off followers-only mode`;
+    case "slow": return `${by} turned on slow mode (${dur(o.wait_time_seconds || 0)})`;
+    case "slowoff": return `${by} turned off slow mode`;
+    case "subscribers": return `${by} turned on sub-only mode`;
+    case "subscribersoff": return `${by} turned off sub-only mode`;
+    case "uniquechat": return `${by} turned on unique chat`;
+    case "uniquechatoff": return `${by} turned off unique chat`;
+    case "warn": return `${by} warned ${who}${why}`;
+    case "mod": return `${by} made ${who} a moderator`;
+    case "unmod": return `${by} removed ${who} as a moderator`;
+    case "vip": return `${by} made ${who} a VIP`;
+    case "unvip": return `${by} removed ${who} as a VIP`;
+    case "raid": return `${by} started a raid to ${who}`;
+    case "unraid": return `${by} canceled the raid to ${who}`;
+    case "unban_request": return `${by} ${o.is_approved ? "approved" : "denied"} ${who}'s unban request`;
+    case "add_blocked_term": case "add_permitted_term": case "remove_blocked_term": case "remove_permitted_term":
+      return `${by} changed AutoMod's terms: ${(ev.automod_terms?.terms || []).join(", ")}`;
+    default: return `${by}: ${a}${o.user_name ? " " + o.user_name : ""}`;
+  }
+}
+
+// AutoMod held a message: show it with Allow / Deny, until someone decides or it expires.
+function heldLine(ev) {
+  const m = { cmd: "PRIVMSG", nick: ev.user_login, text: ev.message?.text || "", tags: { "display-name": ev.user_name, login: ev.user_login, "user-id": ev.user_id } };
+  const el = build(m);
+  el.classList.add("held");
+  el.dataset.held = ev.message_id;
+  el.dataset.id = "";
+  const why = ev.reason === "blocked_term" ? "a blocked term" : ev.automod ? `${ev.automod.category} (level ${ev.automod.level})` : "";
+  el.prepend(span("lab", "AutoMod held this" + (why ? ": " + why : "")));
+  const acts = document.createElement("div"); acts.className = "acts";
+  const allow = document.createElement("button"), deny = document.createElement("button");
+  allow.className = "allow"; allow.textContent = "Allow"; deny.className = "deny"; deny.textContent = "Deny";
+  const decide = async action => {
+    allow.disabled = deny.disabled = true;
+    if (testing) return heldDone(el, action === "ALLOW" ? "approved" : "denied", channel);
+    await ensureMe();
+    const j = await mod.api("POST", "moderation/automod/message", { user_id: me?.id, msg_id: ev.message_id, action });
+    if (j.error) { allow.disabled = deny.disabled = false; el.querySelector(".lab").textContent = (/scope|401|403/i.test(j.error) ? "Sign out of Twitch and back in (gear button, All settings): " : "") + j.error; }
+  };
+  allow.onclick = () => decide("ALLOW"); deny.onclick = () => decide("DENY");
+  acts.append(allow, deny);
+  el.append(acts);
+  return el;
+}
+function heldDone(el, status, by) {
+  status = String(status).toLowerCase();
+  el.classList.add("done");
+  el.querySelector(".acts")?.remove();
+  el.querySelector(".lab").textContent = status === "expired" ? "AutoMod held this; nobody decided in time"
+    : `${status === "approved" ? "Allowed" : "Denied"} by ${by || "a moderator"}`;
+  if (status !== "approved") el.classList.add("del");
+}
+
+// --- The viewer card: click a line
+let sel = null, banArmed = 0, banTimer = 0;
+const cardSay = (text, bad) => { const s = card.querySelector(".say"); s.textContent = text; s.className = "say" + (bad ? " bad" : ""); };
+function openCard(el) {
+  closeMenu();
+  sel?.classList.remove("sel");
+  sel = el; el.classList.add("sel");
+  const login = el.dataset.login, uid = el.dataset.uid;
+  const who = card.querySelector(".who"), av = card.querySelector(".av");
+  who.replaceChildren(); av.hidden = true;
+  for (const b of el.querySelectorAll(":scope > .b")) who.append(b.cloneNode());
+  const n = el.querySelector(":scope > .n");
+  if (n) { const c = n.cloneNode(true); c.textContent = c.textContent.replace(/ \(.*\)$/, ""); who.append(c); }
+  else who.append(span("n", login));
+  if (!n || n.textContent.toLowerCase().replace(/ \(.*\)$/, "") !== login) who.append(span("login", login));
+  const q = card.querySelector(".quote"), body = el.querySelector(":scope > .t");
+  q.replaceChildren(...(body ? [...body.childNodes].map(c => c.cloneNode(true)) : [el.querySelector(".sm")?.textContent || ""]));
+  q.hidden = !q.textContent.trim() && !q.querySelector("img");
+  card.querySelector(".warnrow").hidden = true;
+  cardButtons(el); disarm();
+  cardSay(uid && uid === roomOf(el) ? "Your own message" : "");
+  // who they are: account age, follow age, sub months
+  const info = card.querySelector(".info");
+  info.textContent = "";
+  card.querySelector(".tip").hidden = plat(el) === "kick";
+  if (uid) cardInfo(uid, el).then(i => {
+    if (sel !== el) return;
+    if (i.avatar) { av.src = i.avatar; av.hidden = false; }
+    const bits = [];
+    if (i.created) bits.push("Account " + age(Date.now() - i.created));
+    bits.push(i.followed ? "Following " + age(Date.now() - i.followed) : i.followed === 0 ? "Not following" : "");
+    const months = el.dataset.months || i.months;
+    if (months) bits.push(`Sub ${months} month${+months === 1 ? "" : "s"}`);
+    if (i.banned) bits.push(i.banned);
+    info.textContent = bits.filter(Boolean).join(" · ");
+  });
+  const hist = card.querySelector(".hist");
+  const others = [...linesOf(uid)].filter(x => x !== el && !x.classList.contains("held")).slice(-6);
+  hist.replaceChildren(...others.map(x => {
+    const c = document.createElement("div"); c.className = "l" + (x.classList.contains("del") ? " del" : "");
+    const ts = x.querySelector(":scope > .ts"), tb = x.querySelector(":scope > .t");
+    if (ts) c.append(ts.cloneNode(true));
+    if (tb) c.append(tb.cloneNode(true));
+    return c;
+  }));
+  hist.hidden = !others.length;
+  if (card.hidden) wasFollowing = follow;
+  card.hidden = false;
+  follow = false;
+}
+const infos = new Map();
+function cardInfo(uid, el) {
+  if (!infos.has(uid)) infos.set(uid, plat(el) === "kick" ? kickCard(el.dataset.login) : (async () => {
+    const u = await userInfo(uid);
+    if (testing) return { ...u, followed: Date.now() - 50 * 864e5 };
+    const f = await mod.api("GET", `channels/followers?broadcaster_id=${roomId}&user_id=${uid}`);
+    return { ...u, followed: f.error ? null : Date.parse(f.data?.[0]?.followed_at) || 0 };
+  })());
+  return infos.get(uid);
+}
+// A viewer looked up by name, once each: kick.com's channel API (answers without a login) or Twitch's
+const kickUsers = new Map(), twitchUsers = new Map();
+function kickUser(login) {
+  if (!kickUsers.has(login)) kickUsers.set(login, testing ? Promise.resolve({ id: 900, username: login })
+    : fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(kickChannel)}/users/${encodeURIComponent(login)}`, { credentials: "omit" })
+      .then(r => r.ok ? r.json() : null).catch(() => null));
+  return kickUsers.get(login);
+}
+function twitchUser(login) {
+  if (!twitchUsers.has(login)) twitchUsers.set(login, testing ? Promise.resolve({ id: "u" + login, display_name: login })
+    : mod.api("GET", "users?login=" + encodeURIComponent(login)).then(j => j.data?.[0] || null));
+  return twitchUsers.get(login);
+}
+// a viewer by name on a platform: their newest line here, else who the platform says it is
+const loginKey = s => String(s || "").toLowerCase().replace(/^@/, "").replace(/_/g, "-");
+async function findUser(login, p) {
+  const key = loginKey(login);
+  const lines = list.querySelectorAll(".l[data-login]");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const x = lines[i];
+    if (plat(x) === p && x.dataset.uid && loginKey(x.dataset.login) === key && !x.classList.contains("held")) return { uid: x.dataset.uid, el: x };
+  }
+  if (p === "kick") { const j = await kickUser(login); return j?.id ? { uid: "k" + j.id, name: j.username || login } : null; }
+  const u = await twitchUser(login);
+  return u?.id ? { uid: u.id, name: u.display_name || login } : null;
+}
+// an @name clicked (or /user): their card, from their newest line here, or without a message
+async function openUser(login, p) {
+  login = String(login || "").toLowerCase().replace(/^@/, "");
+  if (!login) return;
+  const f = await findUser(login, p);
+  if (f?.el) return openCard(f.el);
+  const el = document.createElement("div");
+  el.className = "l";
+  Object.assign(el.dataset, { platform: p, login, id: "", uid: f?.uid || "" });
+  const n = span("n", f?.name || login);
+  n.style.color = nameColor("", login);
+  el.append(n);
+  openCard(el);
+  if (!f) cardSay(`Couldn't find ${login} on ${NAMES[p]}`, true);
+}
+// Kick's viewer card
+async function kickCard(login) {
+  if (testing) return { created: Date.now() - 200 * 864e5, followed: Date.now() - 20 * 864e5, avatar: "" };
+  const j = await kickUser(login);
+  if (!j) return {};
+  const b = j.banned, until = b && Date.parse(b.expires_at);
+  return { created: Date.parse(j.created_at) || 0, avatar: j.profile_pic || "", months: j.subscribed_for || 0,
+    followed: j.following_since ? Date.parse(j.following_since) || 0 : 0,
+    banned: b ? (until > Date.now() ? `Timed out for ${dur(Math.round((until - Date.now()) / 1000))}` : b.permanent !== false ? "Banned" : "") : "" };
+}
+function closeCard() {
+  if (card.hidden) return;
+  card.hidden = true; disarm();
+  sel?.classList.remove("sel"); sel = null;
+  if (wasFollowing) toBottom();
+}
+function disarm() {
+  banArmed = 0; clearTimeout(banTimer);
+  const b = card.querySelector(".ban"); b.classList.remove("armed"); b.textContent = "Ban";
+}
+function cardButtons(el) {
+  const uid = el.dataset.uid, self = !uid || uid === roomOf(el);
+  card.querySelector('[data-act="del"]').disabled = !el.dataset.id || el.classList.contains("del");
+  card.querySelector('[data-act="reply"]').disabled = !el.dataset.id;
+  for (const b of card.querySelectorAll("[data-t], .ban, [data-act=unban], [data-act=warn], [data-act=warnsend]")) b.disabled = self;
+  card.querySelector('[data-act="hist"]').disabled = card.querySelector('[data-act="pop"]').disabled = !uid;
+  if (plat(el) === "kick") card.querySelector('[data-act="warn"]').disabled = true;   // Kick has no warnings
+  card.querySelector('[data-act="pop"]').title = plat(el) === "kick" ? "Their Kick channel page (opens in your browser)"
+    : "Twitch's viewer card, with their whole message history (opens in your browser)";
+}
+card.querySelector(".x").onclick = closeCard;
+// OBS opens a dock's popups in its own browser, which has its own Twitch login (not the Chat
+// dock's): log in there once and every Pop out card is the logged-in mod view.
+card.querySelector(".login").onclick = e => { e.preventDefault(); window.open("https://www.twitch.tv/login", "_blank"); };
+addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (!card.hidden) closeCard();
+  else if (!menu.hidden) closeMenu();
+  else if (reply) replyTo(null);
+  else if (only) showOnly(null);
+});
+
+async function act(run, done) {
+  const el = sel;
+  card.querySelectorAll("button:not(.x)").forEach(b => b.disabled = true);
+  cardSay("…");
+  const err = await run(el);
+  if (sel !== el) return;
+  cardButtons(el);
+  if (err) return cardSay(err, true);
+  cardSay(done);
+  if (!/Unbanned|Warned/.test(done)) setTimeout(() => sel === el && closeCard(), 500);
+}
+// A ?test=1 line: nothing goes to Twitch; the page plays what Twitch would send back.
+const isReal = el => /^[0-9a-f-]{36}$/i.test(el.dataset.id || "") && /^k?\d{3,}$/.test(el.dataset.uid || "");
+function fake(el, cmd, extra = {}) {
+  if (isReal(el) || !testing) return false;
+  const { id, uid, login } = el.dataset;
+  setTimeout(() => onMessage({ cmd, nick: "", text: login, tags: { "target-msg-id": id, "target-user-id": uid, ...extra } }), 150);
+  return true;
+}
+const scopeHint = (err, el) => err && /scope|missing|401|403|can't|unauthori/i.test(err) && !/settings/.test(err) ? `${err} (${SIGN_IN_AGAIN[plat(el)]})` : err;
+card.addEventListener("click", async e => {
+  const at = e.target.closest(".at");
+  if (at && sel) return openUser(at.dataset.at, plat(sel));
+  const b = e.target.closest("button[data-act], button[data-t]");
+  if (!b || b.disabled || !sel) return;
+  const el = sel, a = b.dataset.act;
+  if (b.dataset.t) {
+    const s = +b.dataset.t;
+    act(async () => fake(el, "CLEARCHAT", { "ban-duration": String(s) }) ? "" : scopeHint(await modOf(el).ban(roomOf(el), el.dataset.uid, s), el), "Timed out for " + dur(s));
+  } else if (a === "del") {
+    act(async () => fake(el, "CLEARMSG") || await modOf(el).remove(roomOf(el), el.dataset.id) ? "" : `Couldn't delete it (${SIGN_IN_AGAIN[plat(el)]}?)`, "Deleted");
+  } else if (a === "ban") {
+    if (!banArmed) {
+      banArmed = 1; b.classList.add("armed"); b.textContent = "Click again to ban";
+      banTimer = setTimeout(disarm, 3000);
+      return;
+    }
+    disarm();
+    act(async () => fake(el, "CLEARCHAT") ? "" : scopeHint(await modOf(el).ban(roomOf(el), el.dataset.uid, 0), el), "Banned");
+  } else if (a === "unban") {
+    act(async () => isReal(el) || !testing ? scopeHint(await modOf(el).unban(roomOf(el), el.dataset.uid), el) : "", "Unbanned");
+  } else if (a === "warn") {
+    const row = card.querySelector(".warnrow");
+    row.hidden = !row.hidden;
+    if (!row.hidden) row.querySelector("input").focus();
+  } else if (a === "warnsend") {
+    const input = card.querySelector(".warnrow input"), reason = input.value.trim();
+    if (!reason) return input.focus();
+    act(async () => {
+      if (!isReal(el) && testing) return "";
+      await ensureMe();
+      const j = await mod.api("POST", `moderation/warnings?broadcaster_id=${roomId}&moderator_id=${me?.id}`, { data: { user_id: el.dataset.uid, reason } });
+      return scopeHint(j.error, el);
+    }, "Warned: they have to acknowledge it before they can chat again");
+    input.value = "";
+    card.querySelector(".warnrow").hidden = true;
+  } else if (a === "reply") {
+    replyTo(el); closeCard();
+  } else if (a === "hist") {
+    showOnly(el); closeCard();
+  } else if (a === "pop") {
+    popOut(el);
+  }
+});
+card.querySelector(".warnrow input").addEventListener("keydown", e => { if (e.key === "Enter") card.querySelector('[data-act="warnsend"]').click(); });
+
+// --- Pop out: Twitch's own viewer card, with their whole history in the channel. OBS opens a
+// dock's popups in your browser (Twitch won't be embedded in a page).
+// Kick has no viewer card page: theirs is their channel page.
+function popOut(el) {
+  if (plat(el) === "kick") return window.open(`https://kick.com/${encodeURIComponent(el.dataset.login)}`, "_blank");
+  window.open(`https://www.twitch.tv/popout/${channel}/viewercard/${encodeURIComponent(el.dataset.login)}?popout=`, "_blank");
+}
+
+// --- History: only one viewer's lines, right here (a style rule, so new ones show up by themselves)
+let only = null;
+const onlyBar = $("#only");
+function showOnly(el) {
+  only = el ? { uid: el.dataset.uid, login: el.dataset.login, el } : null;
+  $("#filter").textContent = only ? `#list > .l:not([data-uid="${CSS.escape(only.uid)}"]) { display: none; }` : "";
+  onlyBar.hidden = !only;
+  if (only) onlyBar.querySelector("span").textContent = `Only ${el.querySelector(":scope > .n")?.textContent.replace(/ \(.*\)$/, "") || only.login}'s messages`;
+  toBottom();
+}
+onlyBar.querySelector(".x").onclick = () => showOnly(null);
+onlyBar.querySelector(".pop").onclick = () => only && popOut(only.el);
+
+// --- Sending, as the channel. The message shows up when the platform sends it back over chat.
+// Both chats on: the switch left of the box says where it goes (both, Twitch, Kick); a reply
+// always goes to its message's platform.
+const sayBox = $("#say"), replying = $("#replying"), targetBtn = $("#target");
+let reply = null, last = "";
+let target = ["both", "twitch", "kick"].includes(store.get("chatTarget")) ? store.get("chatTarget") : "both";
+function paintTarget() {
+  targetBtn.hidden = !multi;
+  const on = p => reply ? reply.platform === p : target === "both" || target === p;
+  targetBtn.replaceChildren(...["twitch", "kick"].map(p => { const i = img("", MARK[p], NAMES[p]); if (!on(p)) i.className = "off"; return i; }));
+  targetBtn.title = reply ? `Replying on ${NAMES[reply.platform]}` : `Sending to ${target === "both" ? "Twitch and Kick" : NAMES[target]} (click to change)`;
+  sayBox.placeholder = multi && !reply && target !== "both" ? `Send a message to ${NAMES[target]}` : "Send a message";
+}
+targetBtn.onclick = () => {
+  if (reply) return;
+  target = { both: "twitch", twitch: "kick", kick: "both" }[target];
+  store.set("chatTarget", target); paintTarget(); sayBox.focus();
+};
+function replyTo(el) {
+  reply = el && el.dataset.id ? { id: el.dataset.id, platform: plat(el), name: el.querySelector(":scope > .n")?.textContent.replace(/ \(.*\)$/, "") || el.dataset.login } : null;
+  replying.hidden = !reply;
+  document.body.classList.toggle("reply", !!reply);
+  paintTarget();
+  if (reply) { replying.querySelector("span").textContent = "Replying to @" + reply.name + (multi ? ` on ${NAMES[reply.platform]}` : ""); sayBox.focus(); }
+  if (follow) list.scrollTop = 1e9;
+}
+replying.querySelector("button").onclick = () => replyTo(null);
+function sayError(text) {
+  sayBox.classList.add("bad"); sayBox.title = text;
+  const v = sayBox.value; sayBox.value = ""; sayBox.placeholder = text;
+  setTimeout(() => { sayBox.classList.remove("bad"); sayBox.title = ""; paintTarget(); if (!sayBox.value) sayBox.value = v; }, 3000);
+}
+sayBox.addEventListener("keydown", async e => {
+  if (e.key === "Tab" && !e.ctrlKey && !e.altKey) { e.preventDefault(); complete(e.shiftKey); return; }
+  if (e.key === "ArrowUp" && !sayBox.value && last) { sayBox.value = last; e.preventDefault(); paintHint(); return; }
+  if (e.key === "Escape") { sayBox.blur(); return; }
+  if (e.key !== "Enter" || e.isComposing) return;
+  e.preventDefault();
+  const text = sayBox.value.trim();
+  if (!text) return;
+  if (text.startsWith("/")) {   // a command: runs here, never sent
+    sayBox.disabled = true;
+    const err = await command(text);
+    sayBox.disabled = false; sayBox.focus();
+    if (err) return sayError(err);
+    last = text; sayBox.value = ""; comp = null; paintHint();
+    return;
+  }
+  const to = reply ? [reply.platform] : ["twitch", "kick"].filter(p => (p === "twitch" ? twitchOn : kickOn) && (target === "both" || target === p || !multi));
+  if (!to.length || to.some(p => !roomFor(p))) return sayError("Not connected to chat yet");
+  sayBox.disabled = true;
+  const errs = testing ? [] : await Promise.all(to.map(async p => {
+    const e = await MODS[p].send(roomFor(p), text, reply?.id);
+    return e && (to.length > 1 ? NAMES[p] + ": " + e : e);
+  }));
+  sayBox.disabled = false; sayBox.focus();
+  const err = errs.filter(Boolean).join(" · ");
+  if (err) return sayError(err);
+  if (testing) for (const p of to) onMessage({ platform: p, cmd: "PRIVMSG", nick: channel, text, tags: { "display-name": channel, color: "#B22222", badges: "broadcaster/1", id: "me" + p + Date.now(), "user-id": roomFor(p), "room-id": roomFor(p) } });
+  last = text; sayBox.value = ""; replyTo(null);
+  toBottom();
+});
+
+// --- Commands typed in the box run here and are never sent as text: moderation and Twitch's chat
+// modes, for where the box sends (both chats, or the one picked). `t`: Twitch only (Kick has no API).
+const secs = s => { const m = /^(\d+)([smhdw]?)$/i.exec(s || ""); return m ? +m[1] * { "": 1, s: 1, m: 60, h: 3600, d: 86400, w: 604800 }[m[2].toLowerCase()] : NaN; };
+async function onUser(p, name, run) {
+  if (!name) return "Who? Add their name";
+  const f = await findUser(name, p);
+  if (!f) return `No ${name.replace(/^@/, "")} on ${NAMES[p]}`;
+  if (f.uid === roomFor(p)) return "That's you";
+  return run(f.uid) || "";
+}
+// in ?test=1, play what the platform would send back
+const fakeChat = (cmd, name, uid, extra = {}) => { onMessage({ cmd, nick: "", text: name.replace(/^@/, ""), tags: { "target-user-id": uid, ...extra } }); return ""; };
+const banCmd = seconds => async (p, [name, ...why]) => {
+  let s = seconds;
+  if (s > 0 && why.length && !isNaN(secs(why[0]))) s = secs(why.shift());
+  if (s > 1209600) return "At most 2 weeks";
+  return onUser(p, name, uid => testing ? fakeChat("CLEARCHAT", name, uid, s ? { "ban-duration": String(s) } : {}) : MODS[p].ban(roomFor(p), uid, s, why.join(" ")));
+};
+const modeCmd = body => async () => setModes(body);
+const CMDS = {
+  ban: { use: "user [reason]", what: "Ban them", run: banCmd(0) },
+  timeout: { use: "user [10m] [reason]", what: "Time them out (s, m, h, d or w; 10m if left out)", run: banCmd(600) },
+  unban: { use: "user", what: "Lift a ban", run: (p, [name]) => onUser(p, name, uid => testing ? "" : MODS[p].unban(roomFor(p), uid)) },
+  untimeout: { use: "user", what: "Lift a timeout", run: (p, [name]) => onUser(p, name, uid => testing ? "" : MODS[p].unban(roomFor(p), uid)) },
+  warn: { t: 1, use: "user reason", what: "Warn them: they acknowledge it before they can chat again", run: (p, [name, ...why]) => !why.length ? "Add a reason"
+    : onUser(p, name, async uid => testing ? "" : (await ensureMe(), (await mod.api("POST", `moderation/warnings?broadcaster_id=${roomId}&moderator_id=${me?.id}`, { data: { user_id: uid, reason: why.join(" ") } })).error)) },
+  user: { use: "user", what: "Their viewer card", run: (p, [name]) => name ? (openUser(name, p), "") : "Who? Add their name" },
+  clear: { t: 1, use: "", what: "Clear chat for everyone", run: async () => testing ? fakeChat("CLEARCHAT", "", "")
+    : (await ensureMe(), (await mod.api("DELETE", `moderation/chat?broadcaster_id=${roomId}&moderator_id=${me?.id}`)).error) },
+  slow: { t: 1, use: "[30]", what: "Slow mode, seconds between messages (3 to 120)", run: (p, [s]) => {
+    const n = s ? secs(s) : 30;
+    return n >= 3 && n <= 120 ? setModes({ slow_mode: true, slow_mode_wait_time: n }) : "Slow mode is 3 to 120 seconds";
+  } },
+  slowoff: { t: 1, use: "", what: "Slow mode off", run: modeCmd({ slow_mode: false }) },
+  followers: { t: 1, use: "[10m]", what: "Followers-only, followed at least this long (0 if left out)", run: (p, [s]) => {
+    const n = s ? secs(/^\d+$/.test(s) ? s + "m" : s) : 0;   // a bare number is minutes, like Twitch's
+    return n >= 0 && n <= 7776000 ? setModes({ follower_mode: true, follower_mode_duration: Math.round(n / 60) }) : "At most 3 months";
+  } },
+  followersoff: { t: 1, use: "", what: "Followers-only off", run: modeCmd({ follower_mode: false }) },
+  subscribers: { t: 1, use: "", what: "Sub-only", run: modeCmd({ subscriber_mode: true }) },
+  subscribersoff: { t: 1, use: "", what: "Sub-only off", run: modeCmd({ subscriber_mode: false }) },
+  emoteonly: { t: 1, use: "", what: "Emote-only", run: modeCmd({ emote_mode: true }) },
+  emoteonlyoff: { t: 1, use: "", what: "Emote-only off", run: modeCmd({ emote_mode: false }) },
+  uniquechat: { t: 1, use: "", what: "Unique chat (no repeated messages)", run: modeCmd({ unique_chat_mode: true }) },
+  uniquechatoff: { t: 1, use: "", what: "Unique chat off", run: modeCmd({ unique_chat_mode: false }) },
+  marker: { t: 1, use: "[note]", what: "A stream marker here, to find it in the VOD", run: async (p, words) => {
+    if (testing) return add(sys("Marker added at 1:23:45", "twitch")), "";
+    const j = await mod.api("POST", "streams/markers", { user_id: roomId, ...(words.length ? { description: words.join(" ").slice(0, 140) } : {}) });
+    if (j.error) return /not live|offline/i.test(j.error) ? "Markers need the stream to be live" : j.error;
+    const s = +j.data?.[0]?.position_seconds || 0;
+    add(sys(`Marker added at ${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`, "twitch"));
+  } },
+  help: { use: "", what: "These commands", run: () => {
+    for (const [c, d] of Object.entries(CMDS)) if (cmdOk(d)) add(sys(`/${c}${d.use ? " " + d.use : ""}: ${d.what}${d.t && kickOn ? " (Twitch)" : ""}`));
+    return "";
+  } },
+};
+const cmdOk = d => !d.t || twitchOn;
+// "/timeout name 5m" -> "" when it ran, or what went wrong
+async function command(text) {
+  const [head, ...args] = text.slice(1).split(/\s+/).filter(Boolean);
+  const c = (head || "").toLowerCase(), d = CMDS[c];
+  if (!d) return `There's no /${c}: /help lists the commands`;
+  const sendsTo = ["twitch", "kick"].filter(p => (p === "twitch" ? twitchOn : kickOn) && (!multi || target === "both" || target === p));
+  const to = d.t ? sendsTo.filter(p => p === "twitch") : c === "user" || c === "help" ? sendsTo.slice(0, 1) : sendsTo;
+  if (!to.length) return d.t && sendsTo.length ? `/${c} works only on Twitch (Kick has no API for it)` : "Not connected to chat yet";
+  if (to.some(p => !roomFor(p))) return "Not connected to chat yet";
+  const errs = await Promise.all(to.map(async p => { const e = await d.run(p, args); return e && (to.length > 1 ? NAMES[p] + ": " + e : e); }));
+  return errs.filter(Boolean).join(" · ");
+}
+
+// What a / in the box can do: the commands that start with what's typed (click one to pick it)
+const hintEl = $("#hint");
+function paintHint() {
+  const v = sayBox.value, m = /^\/(\S*)(\s?)/.exec(v);
+  const rows = !m || document.activeElement !== sayBox ? []
+    : Object.entries(CMDS).filter(([c, d]) => cmdOk(d) && (m[2] ? c === m[1].toLowerCase() : c.startsWith(m[1].toLowerCase())));
+  hintEl.hidden = !rows.length;
+  if (!rows.length) return;
+  hintEl.replaceChildren(...rows.map(([c, d]) => {
+    const r = document.createElement("div");
+    r.dataset.c = c;
+    r.replaceChildren(Object.assign(document.createElement("b"), { textContent: "/" + c + (d.use ? " " + d.use : "") }), d.what + (d.t && kickOn ? " (Twitch)" : ""));
+    if (rows.length === 1) r.className = "on";
+    return r;
+  }));
+}
+hintEl.addEventListener("mousedown", e => {
+  const r = e.target.closest("[data-c]");
+  if (!r) return;
+  e.preventDefault();   // (the box keeps focus)
+  sayBox.value = "/" + r.dataset.c + " "; comp = null; paintHint();
+});
+
+// Tab: complete the word before the cursor (again: the next match, Shift+Tab: the one before).
+// A name from who chatted lately, newest first, or an emote; "@" for names only; "/" for commands.
+let comp = null;   // { before, after, list, i } while Tab is going through matches
+function complete(back) {
+  if (!comp) {
+    const v = sayBox.value, head = v.slice(0, sayBox.selectionStart), w = /\S*$/.exec(head)[0];
+    if (!w) return;
+    const before = head.slice(0, head.length - w.length), lw = w.toLowerCase();
+    let found;
+    if (!before && w.startsWith("/")) found = Object.keys(CMDS).filter(c => cmdOk(CMDS[c]) && c.startsWith(lw.slice(1))).map(c => "/" + c);
+    else {
+      const at = w.startsWith("@"), p = at ? lw.slice(1) : lw;
+      found = [...chatters].reverse().filter(([l, n]) => l.startsWith(p) || n.toLowerCase().startsWith(p)).map(([, n]) => (at ? "@" : "") + n);
+      if (!at) {
+        const em = new Set();
+        for (const k of extra.keys()) if (k.toLowerCase().startsWith(p)) em.add(k);
+        for (const k of seenEmotes) if (k.toLowerCase().startsWith(p)) em.add(k);
+        found.push(...[...em].sort((a, b) => a.length - b.length || a.localeCompare(b)));
+      }
+    }
+    if (!found.length) return;
+    comp = { before, after: v.slice(sayBox.selectionEnd), list: found, i: back ? found.length - 1 : 0 };
+  } else comp.i = (comp.i + (back ? -1 : 1) + comp.list.length) % comp.list.length;
+  const head = comp.before + comp.list[comp.i] + " ";
+  sayBox.value = head + comp.after.replace(/^ /, "");
+  sayBox.setSelectionRange(head.length, head.length);
+  paintHint();
+}
+sayBox.addEventListener("input", () => { comp = null; paintHint(); });
+sayBox.addEventListener("focus", paintHint);
+sayBox.addEventListener("blur", () => { comp = null; hintEl.hidden = true; });
+
+// --- The last messages from before the page opened (recent-messages.robotty.de keeps 24 h of a
+// channel once someone has asked for it). Lines come as raw IRC, so they go through onMessage.
+async function recent(limit) {
+  if (P("history", "1") === "0" || testing) return [];
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 4000);
+  const j = await fetch(`https://recent-messages.robotty.de/api/v2/recent-messages/${channel}?limit=${limit}`, { signal: ctl.signal })
+    .then(r => r.json()).catch(() => ({}));
+  clearTimeout(to);
+  return (j.messages || []).map(Twitch.parse);
+}
+
+// --- Kick: 7TV emotes for the channel (Kick's own come inside each message), once
+async function loadKick(info) {
+  if (P("emotes", "1") === "0" || !info?.userId) return;
+  const get = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
+  const [g, c] = await Promise.all([get("https://7tv.io/v3/emote-sets/global"), get("https://7tv.io/v3/users/kick/" + info.userId)]);
+  for (const e of [...(g?.emotes || []), ...(c?.emote_set?.emotes || [])]) {
+    const host = e.data?.host;
+    if (host && !extra.has(e.name)) extra.set(e.name, `https:${host.url}/${scale}x${e.data.animated && !animated ? "_static" : ""}.webp`);
+  }
+}
+async function kickHistory() {
+  if (P("history", "1") === "0" || !kickInfo) return [];
+  return Promise.race([KickChat.history(kickInfo), new Promise(r => setTimeout(() => r([]), 4000))]);
+}
+
+// --- Start
+const status = $("#status");
+const down = new Set();   // platforms whose chat is reconnecting
+function connStatus(p, joined) {
+  return s => {
+    if (s === "connected") down.delete(p); else down.add(p);
+    status.hidden = !down.size;
+    status.textContent = `Reconnecting to ${multi ? [...down].map(x => NAMES[x]).join(" and ") + " " : ""}chat…`;
+    if (s === "connected") {
+      const name = p === "kick" ? kickInfo?.name || kickChannel : channel;
+      add(sys(joined[p] ? `Reconnected${multi ? " to " + NAMES[p] : ""}` : `Welcome to ${name}'s ${multi ? NAMES[p] + " " : ""}chat room!`));
+      joined[p] = true;
+    }
+  };
+}
+if (testing) startTest();
+else (async () => {
+  if (twitchWanted && !channel) channel = (await ensureMe())?.login || "";
+  twitchOn = twitchWanted && !!channel;
+  kickOn = !!kickChannel;
+  multi = twitchOn && kickOn;
+  paintTarget();
+  if (!twitchOn && !kickOn) { welcome(); return; }
+  const k = {};   // (Kick's ids and Pusher app from config.js, in the repo's version: kick.js finds them)
+  if (kickOn) {
+    kickInfo = await KickChat.info(kickChannel);
+    if (!kickInfo && k.slug === kickChannel && k.chatroomId) kickInfo = { slug: k.slug, name: k.slug, channelId: k.channelId, userId: k.userId, chatroomId: k.chatroomId, roomId: "k" + k.userId, subBadges: [], modes: {} };
+    if (kickInfo) await Promise.race([loadKick(kickInfo), new Promise(r => setTimeout(r, 2500))]);
+  }
+  const [old, oldKick] = await Promise.all([twitchOn ? recent(MAX) : [], kickOn ? kickHistory() : []]);
+  const rid = old.find(m => m.tags["room-id"])?.tags["room-id"];
+  if (rid) { setRoom(rid); await Promise.race([roomLoaded, new Promise(r => setTimeout(r, 2500))]); }
+  const when = m => +m.tags["tmi-sent-ts"] || +m.tags["rm-received-ts"] || 0;
+  const all = [...old, ...oldKick].sort((a, b) => when(a) - when(b)).slice(-MAX);
+  for (const m of all) if (m.cmd !== "ROOMSTATE") onMessage(m);
+  if (all.length) add(sys("— earlier messages above —"));
+  chatLive = true;   // (from here on, messages can chime)
+  const joined = {};
+  if (twitchOn) Twitch.connect(channel, onMessage, connStatus("twitch", joined));
+  if (kickOn) KickChat.connect(kickChannel, onMessage, connStatus("kick", joined),
+    { key: k.pusherKey, cluster: k.pusherCluster, info: kickInfo || (k.slug === kickChannel ? k : null) }).then(i => { kickInfo ||= i; });
+  if (kickOn && KICK_FOLLOWS !== "0" && kmod.hasLogin()) pollKickFollows();
+  if (!twitchOn) pollLive();   // (Twitch's first one waits for the channel's id: setRoom)
+})();
+
+// Kick follows. Kick's chat socket doesn't say who followed: Kick sends follows only to an app's
+// webhook, so sindruid.com takes them (streamtools/backend/src/kickfollows.js) and this asks for the
+// new ones every 10 s with the Kick login, while the activity feed shows follows. Only for the
+// login's own channel (the follows are that channel's).
+function kickFollow(f) {
+  const id = "k" + f.user_id;
+  if (!actOn("follow") || followed.has(id)) return;
+  followed.add(id);
+  add(actLine("follow", "kick", { id, login: f.login, name: f.name }));
+}
+async function pollKickFollows() {
+  const slug = s => String(s || "").toLowerCase().replace(/_/g, "-");
+  const who = await kmod.who();
+  if (!who || slug(who.login) !== slug(kickChannel)) return;
+  let cursor = null, said = "";
+  // Status lines in chat: short, what broke, what to do
+  const tell = msg => { if (msg === said) return; said = msg; if (msg) add(sys(msg, "kick")); };
+  for (;;) {
+    let wait = 10e3;
+    if (!actOn("follow")) cursor = null;   // (turned on again later: from then on, not what came meanwhile)
+    else try {
+      const tok = await kmod.accessToken();
+      const r = tok ? await fetch(KICK_FOLLOWS + (cursor === null ? "" : "?after=" + cursor), { headers: { Authorization: "Bearer " + tok } }) : null;
+      const j = r ? await r.json().catch(() => ({})) : {};
+      if (r?.ok) {
+        if (cursor !== null) for (const f of j.follows || []) kickFollow(f);
+        cursor = j.cursor ?? cursor;
+        tell(j.message || "");
+      } else if (!r || r.status < 500) {
+        tell(!r ? "Kick follow alerts are off: the Kick sign-in isn't working. " + SIGN_IN_AGAIN.kick[0].toUpperCase() + SIGN_IN_AGAIN.kick.slice(1) + "."
+          : j.error === "kick_refused" ? "Kick follow alerts are off: Kick refused the sign-in. " + SIGN_IN_AGAIN.kick[0].toUpperCase() + SIGN_IN_AGAIN.kick.slice(1) + "."
+          : j.message || "Kick follow alerts are off right now.");
+        wait = 300e3;
+      } else wait = 30e3;   // (sindruid.com or Kick is down for a moment)
+    } catch { wait = 30e3; }   // (offline for a moment)
+    await new Promise(r => setTimeout(r, wait));
+  }
+}
+
+// Nothing to show: no sign-in and no channel picked.
+function welcome() {
+  const w = $("#welcome");
+  w.hidden = false;
+  $("#bar").hidden = true;
+  for (const b of w.querySelectorAll("[data-pf]")) b.onclick = () => { plugin("sign_in", { pf: b.dataset.pf }); w.querySelector(".wait").hidden = false; };
+  w.querySelector("[data-open]").onclick = () => plugin("settings", { s: "chat" });
+}
+
+// Text size: the chat list scales; the box to type in and the cards stay as they are.
+function applyTextSize() { document.documentElement.style.setProperty("--zoom", String((+S.textSize || 13) / 13)); }
+applyTextSize();
+
+// The plugin calls this when Chat+'s settings change (on the settings page, or here). The sound,
+// the activity feed's switch, deleted messages and the text size apply at once; anything else
+// loads the page again.
+window.chatPlusSettings = next => {
+  const LIVE = ["sound", "soundQuiet", "soundFile", "soundVolume", "activity", "textSize", "deleted"];
+  const changed = Object.keys(next || {}).filter(k => JSON.stringify(next[k]) !== JSON.stringify(S[k]));
+  if (!changed.length) return;
+  if (changed.some(k => !LIVE.includes(k))) { location.reload(); return; }
+  Object.assign(S, next);
+  readSound();
+  paintSound();
+  if (changed.includes("activity") && activity !== !!S.activity) {
+    activity = !!S.activity;
+    document.body.classList.toggle("noact", !activity);
+    paintFeed();
+    subActivity();
+  }
+  document.body.classList.toggle("hidedel", S.deleted === "hide");
+  applyTextSize();
+  if (follow) list.scrollTop = 1e9;
+};
+
+function startTest() {
+  channel ||= "sindruid";
+  chatLive = true;
+  twitchOn = true; kickOn = !!kickChannel; multi = kickOn;
+  if (kickOn) kickInfo = { slug: kickChannel, name: kickChannel, channelId: 2, userId: 2, chatroomId: 2, roomId: "k2", subBadges: [], modes: {} };
+  paintTarget();
+  setRoom("1");
+  onMessage({ cmd: "ROOMSTATE", tags: { "room-id": "1", slow: "30", "followers-only": "-1", "emote-only": "0", "subs-only": "0", r9k: "0" } });
+  const names = [["inkwell", "#1E90FF", "subscriber/0"], ["kurobune", "#FF4500", ""], ["paperlantern", "", ""], ["sindruid", "#B22222", "broadcaster/1"],
+    ["mossgarden", "#8A2BE2", "moderator/1"], ["drywash", "#0000FF", "vip/1"], ["Nightbot", "#7C7CE1", "moderator/1"]];
+  const lines = ["that play was so clean", "Kappa Kappa", "gg", "been lurking all week and this is the comfiest stream around, how long have you been streaming? @sindruid",
+    "\x01ACTION waves from the back\x01", "first time catching the stream live, love the paper look", "LUL", "!discord → discord.gg/example", "@inkwell same, the paper look is so good"];
+  let i = 0;
+  setInterval(() => {
+    const k = i % names.length, [n, c, b] = names[k], text = lines[i % lines.length];
+    const em = text.startsWith("Kappa") ? "25:0-4,6-10" : text === "LUL" ? "425618:0-2" : "";
+    onMessage({ cmd: "PRIVMSG", nick: n.toLowerCase(), text, tags: { "display-name": n, color: c, badges: b, "badge-info": k === 0 ? "subscriber/14" : "",
+      emotes: em, id: "t" + i, "user-id": "u" + k, "room-id": "1", "tmi-sent-ts": String(Date.now()), "first-msg": i === 5 ? "1" : "0", "returning-chatter": i === 2 ? "1" : "0" } });
+    if (i === 9) onMessage({ cmd: "USERNOTICE", nick: "", text: "", tags: { login: "drywash", "display-name": "drywash", "user-id": "u5", id: "s1", "system-msg": "drywash subscribed at Tier 1. They've subscribed for 7 months!" } });
+    if (i === 11) onEvent("automod.message.hold", { message_id: "h1", user_id: "u2", user_login: "paperlantern", user_name: "paperlantern",
+      message: { text: "buy followers at cheap-views dot com" }, reason: "automod", automod: { category: "Spam", level: 4 } });
+    if (i === 12) onEvent("channel.moderate", { action: "timeout", moderator_user_name: "mossgarden", timeout: { user_name: "kurobune", expires_at: new Date(Date.now() + 600e3).toISOString() } });
+    if (i === 12) onMessage({ cmd: "CLEARCHAT", nick: "", text: "kurobune", tags: { "target-user-id": "u1", "ban-duration": "600" } });
+    if (i === 13) onEvent("channel.channel_points_custom_reward_redemption.add", { user_id: "u4", user_login: "mossgarden", user_name: "mossgarden", user_input: "", reward: { id: "r1", title: "Pet Yuki" } });
+    if (i === 14) onMessage({ cmd: "USERNOTICE", nick: "", text: "Stream starts in 5, grab a drink!", tags: { login: "sindruid", "display-name": "sindruid", "user-id": "1", id: "a1", "msg-id": "announcement", "msg-param-color": "ORANGE", "system-msg": "" } });
+    if (i === 16) onEvent("channel.unban_request.create", { id: "ur1", user_id: "u9", user_login: "saltflat", user_name: "saltflat", text: "sorry about the caps, won't happen again" });
+    if (kickOn) kickTest(i);
+    if (i % 4 === 2) activityTest(i >> 2);
+    i++;
+  }, 900);
+  modFeed = true;
+}
+// ?test=1: the activity feed's events, one every few lines and over again, through the same code
+// live ones take (shown while the feed is on)
+function activityTest(j) {
+  const u = (n, k) => ({ user_id: "u" + k, user_login: n, user_name: n });
+  const train = "ht" + Math.floor(j / 9), top = [{ user_name: "drywash", type: "bits", total: 500 }, { user_name: "inkwell", type: "subscription", total: 1000 }];
+  const samples = [
+    () => onEvent("channel.follow", u("paperlantern", 2 + 10 * j)),   // a new id each round, so it isn't a repeat follow
+    () => onEvent("channel.hype_train.begin", { id: train, level: 1, type: "regular", is_shared_train: false }),
+    () => onMessage({ cmd: "PRIVMSG", nick: "kurobune", text: "Cheer100 that clutch deserved it", tags: { "display-name": "kurobune", color: "#FF4500", bits: "100", id: "c" + j, "user-id": "u1", "room-id": "1", "tmi-sent-ts": String(Date.now()) } }),
+    () => onEvent("channel.bits.use", { ...u("drywash", 5), bits: 100, type: "power_up", power_up: { type: "celebration", emote: { id: "425618", name: "LUL" } } }),
+    () => onEvent("channel.hype_train.progress", { id: train, level: 2, type: "regular" }),
+    () => onEvent("channel.channel_points_automatic_reward_redemption.add", { ...u("mossgarden", 4), reward: { type: "chosen_sub_emote_unlock", channel_points: 1200, emote: { id: "25", name: "Kappa" } } }),
+    () => onEvent("channel.charity_campaign.donate", { ...u("inkwell", 0), charity_name: "Water.org", amount: { value: 500, decimal_places: 2, currency: "USD" } }),
+    () => onEvent("channel.shoutout.receive", { from_broadcaster_user_id: "u9", from_broadcaster_user_login: "kurobune", from_broadcaster_user_name: "kurobune", viewer_count: 120 }),
+    () => onEvent("channel.hype_train.end", { id: train, level: 2, type: "regular", top_contributions: top }),
+  ];
+  samples[j % samples.length]();
+}
+// ?test=1&kick=NAME: Kick's own events, through the same mapping live ones take (KickChat.event)
+function kickTest(i) {
+  const ev = (name, data) => { for (const m of KickChat.event(name, data, kickInfo)) onMessage(m); };
+  const who = [["Ashfall", "ashfall", "#53FC18", [{ type: "subscriber", text: "Subscriber", count: 3 }]], ["Riverstone", "riverstone", "#FF9D00", [{ type: "moderator", text: "Moderator" }]],
+    ["inkwell", "inkwell", "#1475E1", [{ type: "og", text: "OG" }, { type: "verified", text: "Verified" }]]];
+  const [name, slug, color, badges] = who[i % who.length];
+  const sender = { id: 100 + (i % who.length), username: name, slug, identity: { color, badges } };
+  if (i % 2 === 0) ev("App\\Events\\ChatMessageEvent", { id: "k" + i, content: i % 4 === 0 ? "kick side says hi [emote:37226:KEKW]" : "same transitions on kick, nice",
+    type: i === 6 ? "reply" : "message", created_at: new Date().toISOString(), sender,
+    metadata: i === 6 ? { original_sender: { id: 101, username: "Riverstone" }, original_message: { id: "k2", content: "same transitions on kick, nice" } } : {} });
+  if (i === 7) ev("App\\Events\\SubscriptionEvent", { username: "Ashfall", months: 1 });
+  if (i % 18 === 12) kickFollow({ user_id: 200 + i, login: "mossbank", name: "Mossbank" });   // (from sindruid.com when live)
+  if (i === 10) ev("RewardRedeemedEvent", { reward_title: "Pet Yuki", user_id: 102, username: "inkwell", user_input: "" });
+  if (i === 15) ev("KicksGifted", { message: "for the cat", sender: { id: 101, username: "Riverstone", username_color: "#FF9D00" }, gift: { amount: 100, name: "Hype" } });
+  if (i === 16) ev("App\\Events\\UserBannedEvent", { user: { id: 100, username: "Ashfall" }, banned_by: { username: "Riverstone" }, permanent: false, duration: 5 });
+  if (i === 17) ev("GiftedSubscriptionsEvent", { gifter_username: "inkwell", gifted_usernames: ["a", "b", "c"], gifter_total: 3 });
+}
+</script>
+</body>
+</html>

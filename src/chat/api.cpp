@@ -1,0 +1,443 @@
+#include "api.hpp"
+#include "async.hpp"
+#include "streaminfo/service.hpp"
+#include "util.hpp"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QUrl>
+
+#include <chrono>
+#include <mutex>
+
+namespace cp {
+
+const char *SIGN_IN_AGAIN[2] = {"sign out of Twitch and back in (gear button, All settings)",
+				"sign out of Kick and back in (gear button, All settings)"};
+const char *NO_LOGIN[2] = {"Not signed in with Twitch: sign in from the gear button, All settings",
+			   "Not signed in with Kick: sign in from the gear button, All settings"};
+
+QString scope_hint(const QString &err, int pf)
+{
+	static const QRegularExpression re("scope|missing|401|403|can't|unauthori", QRegularExpression::CaseInsensitiveOption);
+	if (!err.isEmpty() && re.match(err).hasMatch() && !err.contains("settings"))
+		return err + " (" + SIGN_IN_AGAIN[pf] + ")";
+	return err;
+}
+
+struct Api::Impl {
+	int pf = TW;
+	std::atomic<bool> signed_in{false};
+	std::mutex m; // (the worker's state)
+	bool started = false;
+	std::chrono::steady_clock::time_point retry_at; // not known who yet: start() tries again from then
+	si::Service::Token tok;
+	bool have_tok = false;
+	bool told = false; // (a refused sign-in: said once in the log)
+	std::shared_ptr<Me> me; // set on a worker, read on the UI thread: replaced whole, never changed
+	std::shared_ptr<Me> me_ui;
+
+	struct Raw {
+		long status = 0;
+		QJsonObject json;
+		QString error;
+	};
+
+	// ---- on a worker
+	bool get_token(const std::string &stale)
+	{
+		si::Service::Token t;
+		auto r = si::Service::get().token(pf == TW ? si::TWITCH : si::KICK, stale, t);
+		if (r == si::Service::TokenResult::SignedOut) {
+			signed_in = false;
+			return false;
+		}
+		if (r != si::Service::TokenResult::Ok)
+			return false;
+		tok = t;
+		have_tok = true;
+		return true;
+	}
+	Raw http(const std::string &method, const std::string &url, const std::string &body, bool has_body)
+	{
+		std::vector<std::string> h;
+		if (pf == TW) {
+			h.push_back("Client-Id: " + tok.client_id);
+			h.push_back("Authorization: Bearer " + tok.access);
+		} else {
+			h.push_back("Authorization: Bearer " + tok.access);
+			h.push_back("Accept: application/json");
+		}
+		if (has_body)
+			h.push_back("Content-Type: application/json");
+		auto r = st::http(method, url, h, has_body ? body : "", 15, cancel_flag());
+		Raw out;
+		out.status = r.status;
+		QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(r.body));
+		out.json = doc.object();
+		if (!r.status)
+			out.error = pf == TW ? "Can't reach Twitch" : "Can't reach Kick";
+		else if (!r.ok()) {
+			QString m = out.json.value("message").toString();
+			if (m.isEmpty())
+				m = out.json.value("error").toString();
+			out.error = m.isEmpty() ? QString("HTTP %1").arg(r.status) : m;
+		}
+		return out;
+	}
+	// who the token belongs to. No answer at all (offline for a moment) keeps who it was.
+	void validate()
+	{
+		std::shared_ptr<Me> who;
+		if (have_tok) {
+			if (pf == TW) {
+				auto r = st::http("GET", "https://id.twitch.tv/oauth2/validate",
+						  {"Authorization: OAuth " + tok.access}, "", 15, cancel_flag());
+				if (!r.status)
+					return;
+				QJsonObject v = QJsonDocument::fromJson(QByteArray::fromStdString(r.body)).object();
+				if (!v.value("user_id").toString().isEmpty()) {
+					who = std::make_shared<Me>();
+					who->id = v.value("user_id").toString();
+					who->login = v.value("login").toString();
+					who->name = who->login;
+					for (auto s : v.value("scopes").toArray())
+						who->scopes << s.toString();
+				} else if (!stopping() && !told) {
+					told = true;
+					st::info("Chat+: Twitch refused the sign-in: %s", SIGN_IN_AGAIN[TW]);
+				}
+			} else {
+				Raw u = http("GET", "https://api.kick.com/public/v1/users", "", false);
+				if (!u.status)
+					return;
+				QJsonObject d = u.json.value("data").toArray().at(0).toObject();
+				if (!d.isEmpty()) {
+					Raw i = http("POST", "https://api.kick.com/oauth/token/introspect", "", false);
+					who = std::make_shared<Me>();
+					who->id = "k" + QString::number((qint64)d.value("user_id").toDouble());
+					QString login = QString::fromStdString(tok.login);
+					who->name = d.value("name").toString();
+					who->login = (login.isEmpty() ? who->name : login).toLower();
+					who->scopes = i.json.value("data").toObject().value("scope").toString().split(
+						QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+				} else if (!stopping() && !told) {
+					told = true;
+					st::info("Chat+: Kick refused the sign-in: %s", SIGN_IN_AGAIN[KK]);
+				}
+			}
+		}
+		me = who;
+	}
+	// who the token belongs to, as the workers have it (another worker may be replacing it)
+	std::shared_ptr<Me> me_now()
+	{
+		std::lock_guard<std::mutex> g(m);
+		return me;
+	}
+	// (under m) once it's known who is signed in, nothing; until then, a try every 30 s at most (a
+	// token the sign-in couldn't give yet, or no answer, isn't for the rest of the run)
+	void start()
+	{
+		if (!signed_in || (started && me))
+			return;
+		auto now = std::chrono::steady_clock::now();
+		if (started && now < retry_at)
+			return;
+		started = true;
+		retry_at = now + std::chrono::seconds(30);
+		if (get_token(""))
+			validate();
+	}
+	// a call, with one fresh token when the platform refuses this one
+	Raw call(const std::string &method, const std::string &url, const std::string &body, bool has_body)
+	{
+		std::lock_guard<std::mutex> g(m);
+		start();
+		if (!have_tok)
+			return Raw{0, {}, NO_LOGIN[pf]};
+		Raw r = http(method, url, body, has_body);
+		if (r.status == 401) {
+			std::string old = tok.access;
+			if (get_token(old)) {
+				if (pf == TW)
+					validate();
+				r = http(method, url, body, has_body);
+			}
+		}
+		return r;
+	}
+};
+
+Api::Api(int pf, bool signed_in) : d(std::make_shared<Impl>())
+{
+	d->pf = pf;
+	d->signed_in = signed_in;
+}
+
+Api::~Api() = default;
+
+int Api::pf() const
+{
+	return d->pf;
+}
+
+bool Api::has_login() const
+{
+	return d->signed_in;
+}
+
+const Me *Api::me() const
+{
+	return d->me_ui.get();
+}
+
+static void call_(std::shared_ptr<Api::Impl> d, const QString &method, const QString &path, const QJsonObject &body,
+		  std::function<void(Answer)> done, bool has_body = true)
+{
+	if (!d->signed_in) {
+		done(Answer{{}, NO_LOGIN[d->pf]});
+		return;
+	}
+	std::string url = (d->pf == TW ? "https://api.twitch.tv/helix/" : "https://api.kick.com/public/v1/") +
+			  path.toStdString();
+	std::string b = has_body ? QJsonDocument(body).toJson(QJsonDocument::Compact).toStdString() : "";
+	std::string mth = method.toStdString();
+	auto d2 = d;
+	run_bg(Pool::Api, [d2, mth, url, b, has_body, done] {
+		Api::Impl::Raw r = d2->call(mth, url, b, has_body);
+		auto me = d2->me_now();
+		post_ui([d2, r, me, done] {
+			d2->me_ui = me;
+			done(Answer{r.json, r.error});
+		});
+	});
+}
+
+static void call_(std::shared_ptr<Api::Impl> d, const QString &method, const QString &path,
+		  std::function<void(Answer)> done)
+{
+	call_(std::move(d), method, path, {}, std::move(done), false);
+}
+
+static void who_(std::shared_ptr<Api::Impl> d, std::function<void(const Me *)> done)
+{
+	if (!d->signed_in) {
+		done(nullptr);
+		return;
+	}
+	auto d2 = d;
+	run_bg(Pool::Api, [d2, done] {
+		{
+			std::lock_guard<std::mutex> g(d2->m);
+			d2->start();
+		}
+		auto me = d2->me_now();
+		post_ui([d2, me, done] {
+			d2->me_ui = me;
+			done(me.get());
+		});
+	});
+}
+
+void Api::call(const QString &method, const QString &path, const QJsonObject &body, std::function<void(Answer)> done,
+	       bool has_body)
+{
+	call_(d, method, path, body, std::move(done), has_body);
+}
+
+void Api::who(std::function<void(const Me *)> done)
+{
+	who_(d, std::move(done));
+}
+
+void Api::token(std::function<void(QString)> done)
+{
+	if (!d->signed_in) {
+		done({});
+		return;
+	}
+	auto d2 = d;
+	run_bg(Pool::Api, [d2, done] {
+		QString t;
+		std::shared_ptr<Me> me;
+		{
+			std::lock_guard<std::mutex> g(d2->m);
+			d2->start();
+			// (the sign-in renews it when it's about to run out)
+			if (d2->me && d2->get_token(""))
+				t = QString::fromStdString(d2->tok.access);
+			me = d2->me;
+		}
+		post_ui([d2, me, t, done] {
+			d2->me_ui = me;
+			done(t);
+		});
+	});
+}
+
+static QString enc(const QString &s)
+{
+	return QString::fromLatin1(QUrl::toPercentEncoding(s));
+}
+static QString num(QString id)
+{
+	if (id.startsWith('k'))
+		id.remove(0, 1);
+	return id;
+}
+
+void Api::ban(const QString &room, const QString &user, int seconds, const QString &reason,
+	      std::function<void(QString)> done)
+{
+	int pf = d->pf;
+	who_(d, [d2 = d, pf, room, user, seconds, reason, done](const Me *me) {
+		if (!me) {
+			done(NO_LOGIN[pf]);
+			return;
+		}
+		auto can = [me, pf](const char *s) { return (pf == KK && me->scopes.isEmpty()) || me->scopes.contains(s); };
+		if (pf == TW) {
+			if (!can("moderator:manage:banned_users")) {
+				done(QString("The Twitch sign-in can't ban: ") + SIGN_IN_AGAIN[TW]);
+				return;
+			}
+			QJsonObject data{{"user_id", user}};
+			if (seconds > 0)
+				data["duration"] = seconds;
+			if (!reason.isEmpty())
+				data["reason"] = reason;
+			call_(d2, "POST", "moderation/bans?broadcaster_id=" + enc(room) + "&moderator_id=" + enc(me->id),
+			     QJsonObject{{"data", data}}, [done](Answer a) { done(a.error); });
+		} else {
+			if (!can("moderation:ban")) {
+				done(QString("The Kick sign-in can't ban: ") + SIGN_IN_AGAIN[KK]);
+				return;
+			}
+			QJsonObject b{{"broadcaster_user_id", num(room.isEmpty() ? me->id : room).toLongLong()},
+				      {"user_id", num(user).toLongLong()}};
+			if (seconds > 0)
+				b["duration"] = std::min(10080, std::max(1, (int)std::lround(seconds / 60.0)));
+			if (!reason.isEmpty())
+				b["reason"] = reason.left(100);
+			call_(d2, "POST", "moderation/bans", b, [done](Answer a) { done(a.error); });
+		}
+	});
+}
+
+void Api::unban(const QString &room, const QString &user, std::function<void(QString)> done)
+{
+	int pf = d->pf;
+	who_(d, [d2 = d, pf, room, user, done](const Me *me) {
+		if (!me) {
+			done(NO_LOGIN[pf]);
+			return;
+		}
+		if (pf == TW) {
+			if (!me->scopes.contains("moderator:manage:banned_users")) {
+				done(QString("The Twitch sign-in can't unban: ") + SIGN_IN_AGAIN[TW]);
+				return;
+			}
+			call_(d2, "DELETE",
+			     "moderation/bans?broadcaster_id=" + enc(room) + "&moderator_id=" + enc(me->id) + "&user_id=" + enc(user),
+			     [done](Answer a) { done(a.error); });
+		} else {
+			if (!me->scopes.isEmpty() && !me->scopes.contains("moderation:ban")) {
+				done(QString("The Kick sign-in can't unban: ") + SIGN_IN_AGAIN[KK]);
+				return;
+			}
+			call_(d2, "DELETE", "moderation/bans",
+			     QJsonObject{{"broadcaster_user_id", num(room.isEmpty() ? me->id : room).toLongLong()},
+					 {"user_id", num(user).toLongLong()}},
+			     [done](Answer a) { done(a.error); });
+		}
+	});
+}
+
+void Api::remove(const QString &room, const QString &msg_id, std::function<void(QString)> done)
+{
+	int pf = d->pf;
+	if (!d->signed_in) {
+		done(QString("not signed in with ") + (pf == TW ? "Twitch" : "Kick"));
+		return;
+	}
+	who_(d, [d2 = d, pf, room, msg_id, done](const Me *me) {
+		if (!me) {
+			done(NO_LOGIN[pf]);
+			return;
+		}
+		if (msg_id.isEmpty()) {
+			done("no message");
+			return;
+		}
+		if (pf == TW) {
+			if (!me->scopes.contains("moderator:manage:chat_messages")) {
+				done(QString("the Twitch sign-in can't delete messages: ") + SIGN_IN_AGAIN[TW]);
+				return;
+			}
+			call_(d2, "DELETE",
+			     "moderation/chat?broadcaster_id=" + enc(room) + "&moderator_id=" + enc(me->id) + "&message_id=" + enc(msg_id),
+			     [done](Answer a) { done(a.error); });
+		} else {
+			if (!me->scopes.isEmpty() && !me->scopes.contains("moderation:chat_message:manage")) {
+				done(QString("the Kick sign-in can't delete messages: ") + SIGN_IN_AGAIN[KK]);
+				return;
+			}
+			call_(d2, "DELETE", "chat/" + enc(msg_id), [done](Answer a) { done(a.error); });
+		}
+	});
+}
+
+void Api::send(const QString &room, const QString &text, const QString &reply_id, std::function<void(QString)> done)
+{
+	int pf = d->pf;
+	who_(d, [d2 = d, pf, room, text, reply_id, done](const Me *me) {
+		if (!me) {
+			done(NO_LOGIN[pf]);
+			return;
+		}
+		if (pf == TW) {
+			if (!me->scopes.contains("user:write:chat")) {
+				done(QString("The Twitch sign-in can't chat: ") + SIGN_IN_AGAIN[TW]);
+				return;
+			}
+			QJsonObject b{{"broadcaster_id", room}, {"sender_id", me->id}, {"message", text}};
+			if (!reply_id.isEmpty())
+				b["reply_parent_message_id"] = reply_id;
+			call_(d2, "POST", "chat/messages", b, [done](Answer a) {
+				if (!a.ok()) {
+					done(a.error);
+					return;
+				}
+				QJsonObject d0 = a.json.value("data").toArray().at(0).toObject();
+				if (!d0.isEmpty() && !d0.value("is_sent").toBool()) {
+					QString why = d0.value("drop_reason").toObject().value("message").toString();
+					done(why.isEmpty() ? "Twitch didn't send it" : why);
+					return;
+				}
+				done({});
+			});
+		} else {
+			if (!me->scopes.isEmpty() && !me->scopes.contains("chat:write")) {
+				done(QString("The Kick sign-in can't chat: ") + SIGN_IN_AGAIN[KK]);
+				return;
+			}
+			QJsonObject b{{"broadcaster_user_id", num(room.isEmpty() ? me->id : room).toLongLong()},
+				      {"content", text.left(500)},
+				      {"type", "user"}};
+			if (!reply_id.isEmpty())
+				b["reply_to_message_id"] = reply_id;
+			call_(d2, "POST", "chat", b, [done](Answer a) {
+				if (!a.ok()) {
+					done(a.error);
+					return;
+				}
+				QJsonValue sent = a.json.value("data").toObject().value("is_sent");
+				done(sent.isBool() && !sent.toBool() ? "Kick didn't send it" : QString());
+			});
+		}
+	});
+}
+
+} // namespace cp

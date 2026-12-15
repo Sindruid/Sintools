@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screen chat</title>
+<!--
+  Screen chat: Chat+'s chats (Twitch and/or Kick, in one list) for the streamer's own screen, in an
+  app that shows a web page over a game (Transparent Twitch Chat Overlay's Custom URL, say). Served
+  by the plugin on its own port (src/core/server.cpp). Everything comes from /config: the chats
+  follow Chat+'s settings, the look the settings page's Chat overlays card (the stream's look, or
+  Screen chat's own). Any part of the look can be set in the address instead, for a second window:
+    ?look=ink       dark chips with light text | paper: light chips | bare: text on a soft scrim
+    ?size=18        text size in px
+    ?max=12         messages kept on screen
+    ?fade=0         seconds before a message fades out (0 = never)
+    ?align=left     left | right
+    ?commands=0     1 shows messages starting with "!"
+    ?test=1         made-up messages, for placing the window without a live chat
+    ?mod=<key>      the moderation link's (Sintools' settings): click a message to moderate
+  No inline script or style: the server's Content-Security-Policy allows neither.
+-->
+<link rel="stylesheet" href="/screen.css">
+</head>
+<body>
+<div id="list"></div>
+<script src="/twitch.js"></script>
+<script src="/kick.js"></script>
+<script src="/screen.js"></script>
+</body>
+</html>

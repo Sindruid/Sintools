@@ -1,0 +1,152 @@
+#pragma once
+
+#include <QString>
+#include <QStringList>
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "net.hpp" // (core/)
+
+class QObject;
+
+namespace si {
+
+using st::HttpResult;
+
+enum { TWITCH = 0, KICK = 1, PF_COUNT = 2 };
+const char *pf_id(int pf); // "twitch", "kick"
+QString pf_name(int pf);   // "Twitch", "Kick"
+
+// A channel's stream info as the platform has it.
+struct Info {
+	bool ok = false;
+	QString error;
+	QString title, category, category_id;
+	QStringList tags;
+};
+
+// A category from a search: its name, and its id on each platform that has it ("" = not found there).
+struct Category {
+	QString name;
+	QString id[PF_COUNT];
+};
+
+// What Apply sends. Empty title or category: left as they are. Ids not known yet are looked up by
+// name on that platform.
+struct Update {
+	bool on[PF_COUNT] = {};
+	QString title, category;
+	QString category_id[PF_COUNT];
+	bool set_tags = false;
+	QStringList tags;
+};
+
+struct Outcome {
+	int pf = 0;
+	bool ok = false;
+	QString error; // why it failed, or a note on a partial success (a category it doesn't have)
+	Info now;      // what was set (ok)
+};
+
+// The sign-in (Stream Tools' device sign-in, as product "sintools"), shared by Stream Info and
+// Chat+, and Stream Info's calls to Twitch and Kick. (Chat+ calls them from its page, with the
+// tokens it gets from token().)
+// Network calls run on one worker thread, so token renewals never race (Kick takes each refresh
+// token once); a sign-in waits for the browser on its own thread. Results come back on OBS's UI
+// thread. Nothing runs, polls or waits while idle: the threads sleep on condition variables.
+class Service {
+public:
+	static Service &get();
+
+	void load();     // reads the saved sign-in (module load, UI thread)
+	void shutdown(); // OBS is closing: ends every call, joins the threads. UI thread.
+
+	bool signed_in(int pf);
+	bool any_signed_in();
+	QString login(int pf);
+	// a sign-in waiting for the browser: its platform and the code the link page shows ("" when it
+	// shows none: the browser comes back through this OBS, see loopback.hpp)
+	bool signing_in(int *pf = nullptr, QString *code = nullptr);
+
+	// Each `done` runs on the UI thread, and not at all once OBS is closing.
+	void fetch(int pf, std::function<void(Info)> done);
+	// Only the newest search answers; older ones still queued are skipped.
+	void search(const QString &q, std::vector<int> pfs, std::function<void(std::vector<Category>)> done);
+	void apply(const Update &u, std::function<void(std::vector<Outcome>)> done);
+
+	// The platform's access token for Chat+'s page, renewed first when it's about to run out or is
+	// `stale` (the one the page had, which Twitch or Kick refused). Blocks until the worker thread
+	// has it (at most ~20 s): call it from a server thread, never from OBS's UI thread.
+	struct Token {
+		std::string access, client_id, login, user_id;
+	};
+	enum class TokenResult { Ok, SignedOut, Later };
+	TokenResult token(int pf, const std::string &stale, Token &out);
+
+	void sign_in(int pf);
+	void cancel_sign_in();
+	void open_sign_in_page();
+	void sign_out(int pf);
+
+	// UI thread: the sign-in changed. `msg` says what happened ("" = nothing to say), `error` says
+	// it went wrong, `fresh` is a platform just signed in (or -1).
+	std::function<void(const QString &msg, bool error, int fresh)> on_change;
+
+private:
+	struct Plat {
+		std::string access, refresh, user_id, login, client_id;
+		double expires_at = 0;
+		bool on() const { return !access.empty(); }
+	};
+	enum class Renew { Ok, Later, Gone };
+
+	std::mutex m_; // the account and the sign-in state
+	std::string api_token_;
+	Plat plat_[PF_COUNT];
+	int signin_pf_ = -1;
+	QString signin_code_;
+	std::string signin_url_;
+	std::string signin_proof_; // this sign-in's secret, when the browser comes back through 127.0.0.1
+	bool signin_direct_ = false; // (then the page shows no code to compare)
+
+	std::thread signin_thread_;
+	std::condition_variable signin_cv_;
+	uint64_t signin_gen_ = 0; // a new sign-in or a cancel ends the one waiting
+
+	std::thread worker_;
+	std::mutex qm_;
+	std::condition_variable qcv_;
+	std::deque<std::function<void()>> queue_;
+	bool stop_ = false;
+
+	std::atomic<uint64_t> search_gen_{0};
+	std::atomic<bool> down_{false};
+	QObject *bridge_ = nullptr; // results are queued on it; deleting it drops what's still queued
+	std::mutex save_m_;
+
+	void post(std::function<void()> task);
+	void to_ui(std::function<void()> fn);
+	void changed(const QString &msg, bool error, int fresh = -1);
+	void save();
+	void drop(int pf, const QString &why);
+	void drop_all(const QString &why);
+
+	HttpResult call(int pf, const std::string &method, const std::string &url, const std::string &body = "");
+	Renew renew(int pf, const std::string &stale);
+	void signin_run(int pf, uint64_t gen);
+
+	Info fetch_now(int pf);
+	std::vector<Category> search_now(int pf, const QString &q);
+	QString resolve(int pf, const QString &name);
+	Outcome apply_now(int pf, const Update &u);
+};
+
+} // namespace si

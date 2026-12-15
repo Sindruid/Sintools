@@ -1,0 +1,45 @@
+// Sintools' overlays (obs-shared/sintools-chat/gfx.cpp): a premultiplied picture, faded, and optionally
+// wiped in from the left with a soft edge (the alert strip's CSS mask).
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float opacity;
+uniform float4 wipe; // x: the edge, y: half its softness, z: where the box starts (u), w: 1 / its width in u (0: no wipe)
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertInOut {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertInOut VSDefault(VertInOut vert_in)
+{
+	VertInOut vert_out;
+	vert_out.pos = mul(float4(vert_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = vert_in.uv;
+	return vert_out;
+}
+
+float4 PSDraw(VertInOut frag_in) : TARGET
+{
+	float4 rgba = image.Sample(def_sampler, frag_in.uv);
+	float reveal = 1.0;
+	if (wipe.w > 0.0) {
+		float along = (frag_in.uv.x - wipe.z) * wipe.w;
+		reveal = 1.0 - smoothstep(wipe.x - wipe.y, wipe.x + wipe.y, along);
+	}
+	return rgba * (opacity * reveal);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(vert_in);
+		pixel_shader  = PSDraw(frag_in);
+	}
+}

@@ -1,0 +1,19 @@
+// What the settings page asks of Sintools Alerts (alert-source.cpp). Any thread.
+#pragma once
+
+#include <string>
+
+namespace ov {
+
+std::string tts_voices_json(); // the Windows voices' names, as a JSON array
+// The alert `kind` (a made-up one, with this look's and kind's settings) as a PNG the size of a
+// `w` x `h` source. "" if it couldn't be drawn.
+std::string alert_preview_png(bool onyx, const std::string &kind, int w, int h);
+// What an upload is: "wav" for a readable .wav (image false), "png", "jpg", "gif" or "webp" for a
+// readable picture (image true). "" if it isn't.
+std::string alert_file_ext(bool image, const std::string &bytes);
+// "test" (a made-up alert of `kind` on every Sintools Alerts source), "skip" (the one on screen
+// goes), "replay" (the last real one again), "clear" (the waiting ones go). False: unknown.
+bool alerts_do(const std::string &what, const std::string &kind);
+
+} // namespace ov

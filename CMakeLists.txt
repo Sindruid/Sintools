@@ -1,0 +1,137 @@
+cmake_minimum_required(VERSION 3.28...3.30)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCOPE)
+
+project(${_name} VERSION ${_version})
+
+option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
+
+include(compilerconfig)
+include(defaults)
+include(helpers)
+
+add_library(${CMAKE_PROJECT_NAME} MODULE)
+
+find_package(libobs REQUIRED)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs)
+
+find_package(obs-frontend-api REQUIRED)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::obs-frontend-api)
+
+# OBS's own Qt, for the docks (and Stream Info's JSON). No Q_OBJECT anywhere, so no moc. Chat+ is
+# native Qt too (src/chat/), drawn by hand.
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+
+# HTTPS to Twitch, Kick and sindruid.com (sign-in, Stream Info, the Update card). OBS ships libcurl.
+find_package(CURL REQUIRED)
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE CURL::libcurl)
+
+target_compile_features(${CMAKE_PROJECT_NAME} PRIVATE cxx_std_17)
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+# crypt32: DPAPI (the sign-in, stream keys, the page server's key). ws2_32: the page server and the
+# sign-in's way back through 127.0.0.1. shell32, ole32, bcrypt: the updater. dxgi: the GPU list
+# Twitch's Enhanced Broadcasting asks for (multistream/multitrack.cpp). winhttp: Chat+'s sockets
+# (chat/ws.cpp).
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE crypt32 ws2_32 shell32 ole32 bcrypt dxgi winhttp sapi)
+
+# src/ and src/core/ for the shared headers; obs-shared/: code shared by the Sintools plugins (Docks
+# → Sintools); obs-shared/sintools-chat/: Sintools Chat, the chat engine OBSPETS builds in too, with
+# Chat+'s sockets, images and HTTP.
+set(SHARED_CHAT "${CMAKE_CURRENT_SOURCE_DIR}/obs-shared/sintools-chat")
+target_include_directories(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/core" "${CMAKE_CURRENT_SOURCE_DIR}/obs-shared"
+          "${SHARED_CHAT}"
+)
+
+target_sources(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE
+    src/plugin-main.cpp
+    src/settings.cpp
+    src/settings.hpp
+    src/ears.cpp
+    src/ears.hpp
+    src/core/server.cpp
+    src/core/server.hpp
+    src/core/updater.cpp
+    src/core/updater.hpp
+    src/chat/chat.cpp
+    src/chat/chat.hpp
+    src/chat/panel.cpp
+    src/chat/panel.hpp
+    src/chat/panel_impl.hpp
+    src/chat/session.cpp
+    src/chat/session_ui.cpp
+    src/chat/view.cpp
+    src/chat/view.hpp
+    src/chat/api.cpp
+    src/chat/api.hpp
+    src/overlay/overlay.cpp
+    src/overlay/overlay.hpp
+    src/overlay/events.cpp
+    src/overlay/events.hpp
+    src/overlay/provider.cpp
+    src/overlay/provider.hpp
+    src/overlay/paint.cpp
+    src/overlay/paint.hpp
+    src/overlay/sources.hpp
+    src/overlay/alert-source.cpp
+    src/overlay/alerts.hpp
+    src/overlay/audio.cpp
+    src/overlay/audio.hpp
+    src/screen/mod.cpp
+    src/screen/mod.hpp
+    src/screen/screen.cpp
+    src/screen/screen.hpp
+    src/ads/dock.cpp
+    src/ads/dock.hpp
+    src/streaminfo/service.cpp
+    src/streaminfo/service.hpp
+    src/streaminfo/dock.cpp
+    src/streaminfo/dock.hpp
+    src/streaminfo/secret.cpp
+    src/streaminfo/secret.hpp
+    src/streaminfo/loopback.cpp
+    src/streaminfo/loopback.hpp
+    src/multistream/targets.cpp
+    src/multistream/targets.hpp
+    src/multistream/dock.cpp
+    src/multistream/dock.hpp
+    src/multistream/multitrack.cpp
+    src/multistream/multitrack.hpp
+    src/multistream/secret.cpp
+    src/multistream/secret.hpp
+    ${SHARED_CHAT}/util.cpp
+    ${SHARED_CHAT}/util.hpp
+    ${SHARED_CHAT}/net.cpp
+    ${SHARED_CHAT}/net.hpp
+    ${SHARED_CHAT}/async.cpp
+    ${SHARED_CHAT}/async.hpp
+    ${SHARED_CHAT}/ws.cpp
+    ${SHARED_CHAT}/ws.hpp
+    ${SHARED_CHAT}/msg.hpp
+    ${SHARED_CHAT}/twitch.cpp
+    ${SHARED_CHAT}/kick.cpp
+    ${SHARED_CHAT}/kick.hpp
+    ${SHARED_CHAT}/images.cpp
+    ${SHARED_CHAT}/images.hpp
+    ${SHARED_CHAT}/gfx.cpp
+    ${SHARED_CHAT}/gfx.hpp
+    ${SHARED_CHAT}/kit.cpp
+    ${SHARED_CHAT}/kit.hpp
+    ${SHARED_CHAT}/look.cpp
+    ${SHARED_CHAT}/look.hpp
+    ${SHARED_CHAT}/account.cpp
+    ${SHARED_CHAT}/account.hpp
+    ${SHARED_CHAT}/feed.cpp
+    ${SHARED_CHAT}/feed.hpp
+    ${SHARED_CHAT}/chat-paint.cpp
+    ${SHARED_CHAT}/chat-paint.hpp
+    ${SHARED_CHAT}/engine.cpp
+    ${SHARED_CHAT}/engine.hpp
+    ${SHARED_CHAT}/pet-link.hpp
+)
+
+set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

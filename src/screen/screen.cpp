@@ -1,0 +1,1280 @@
+// Screen overlay (see screen.hpp).
+#include "screen.hpp"
+#include "mod.hpp"
+
+#include "engine.hpp"
+#include "feed.hpp"
+#include "pet-link.hpp"
+#include "util.hpp"
+
+#include <obs-frontend-api.h>
+#include <obs-module.h>
+#include <graphics/graphics.h>
+#include <graphics/vec4.h>
+#include <util/platform.h>
+
+#include <QCloseEvent>
+#include <QContextMenuEvent>
+#include <QCursor>
+#include <QFrame>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPointer>
+#include <QAction>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QScreen>
+#include <QStyle>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+
+namespace scr {
+namespace {
+
+const char *FILE_NAME = "screen-overlay.json";
+const char *SOURCE_NAME = "Sintools Screen overlay";
+const uint64_t FRAME_NS = 33'000'000; // at most ~30 frames a second
+
+// ------------------------------------------------------------------ settings (UI thread)
+
+struct Cfg {
+	bool on = false;
+	bool hide = true;   // left out of captures
+	bool locked = true; // clicks go through
+	int opacity = 100;  // %
+	QRect geo;          // logical px; empty: the default place
+};
+Cfg g_cfg;
+st::Data g_src_settings; // the private source's settings (follow, test, its own look...)
+obs_data_array_t *g_hk_toggle_data = nullptr, *g_hk_move_data = nullptr, *g_hk_mod_data = nullptr;
+obs_hotkey_id g_hk_toggle = OBS_INVALID_HOTKEY_ID, g_hk_move = OBS_INVALID_HOTKEY_ID, g_hk_mod = OBS_INVALID_HOTKEY_ID;
+bool g_loaded = false;
+obs_source_t *g_src = nullptr;
+QPointer<QAction> g_menu_action; // Tools → Sintools: Screen overlay
+bool g_place_test = false;       // made-up chat turned on to place it the first time: off once locked
+std::string g_capture = "off"; // hidden | shown | failed | off
+
+// ------------------------------------------------------------------ the graphics side
+
+// G.src changes only while the render callback is off, so the graphics thread needs no lock for it.
+struct Gfx {
+	obs_source_t *src = nullptr;
+	gs_texrender_t *tr = nullptr;
+	gs_stagesurf_t *stage = nullptr;
+	bool pending = false; // stage holds a frame not read yet
+	uint32_t sw = 0, sh = 0;
+	uint64_t last_ns = 0;
+	uint64_t staged_frame = 0; // the video frame (its time) the stage was filled in
+	std::vector<uint8_t> prev, buf; // the last frame handed over, and the one being read
+};
+Gfx G;
+bool g_cb_on = false; // (UI thread)
+
+std::mutex g_fmu;
+QImage g_front; // (g_fmu) the newest frame, premultiplied BGRA
+std::atomic<bool> g_posted{false};
+
+class Win;
+QPointer<Win> g_win;
+void take_frame_ui(void *);
+
+void read_back()
+{
+	if (!G.pending || !G.stage)
+		return;
+	G.pending = false;
+	uint8_t *data = nullptr;
+	uint32_t ls = 0;
+	if (!gs_stagesurface_map(G.stage, &data, &ls))
+		return;
+	const size_t row = (size_t)G.sw * 4;
+	G.buf.resize(row * G.sh);
+	for (uint32_t y = 0; y < G.sh; y++)
+		memcpy(G.buf.data() + row * y, data + (size_t)ls * y, row);
+	gs_stagesurface_unmap(G.stage);
+	if (G.buf == G.prev)
+		return; // (quiet chat: nothing new for the window)
+	G.prev.swap(G.buf);
+	QImage img(G.prev.data(), (int)G.sw, (int)G.sh, (qsizetype)row, QImage::Format_ARGB32_Premultiplied);
+	{
+		std::lock_guard<std::mutex> g(g_fmu);
+		g_front = img.copy();
+	}
+	if (!g_posted.exchange(true))
+		obs_queue_task(OBS_TASK_UI, take_frame_ui, nullptr, false);
+}
+
+// OBS's graphics thread, inside its graphics context: once a frame for each video mix (Multitrack
+// video and extra canvases add mixes), so it reads back and draws at most once a frame.
+void render_cb(void *, uint32_t, uint32_t)
+{
+	obs_source_t *s = G.src;
+	if (!s)
+		return;
+	const uint64_t frame = obs_get_video_frame_time();
+	if (G.pending && frame == G.staged_frame)
+		return; // (staged this frame, by an earlier mix: reading it now would stall for the GPU)
+	read_back(); // (an earlier frame's copy: the GPU has finished it by now)
+	uint64_t now = os_gettime_ns();
+	if (now - G.last_ns < FRAME_NS)
+		return;
+	G.last_ns = now;
+	uint32_t w = obs_source_get_width(s), h = obs_source_get_height(s);
+	if (!w || !h)
+		return;
+	if (!G.tr)
+		G.tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+	if (!G.tr)
+		return;
+	gs_texrender_reset(G.tr);
+	if (!gs_texrender_begin(G.tr, w, h))
+		return;
+	vec4 clear;
+	vec4_zero(&clear);
+	gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+	gs_ortho(0.0f, (float)w, 0.0f, (float)h, -100.0f, 100.0f);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA); // premultiplied, onto clear: stays premultiplied
+	obs_source_video_render(s);
+	gs_blend_state_pop();
+	gs_texrender_end(G.tr);
+	if (!G.stage || G.sw != w || G.sh != h) {
+		gs_stagesurface_destroy(G.stage);
+		G.stage = gs_stagesurface_create(w, h, GS_BGRA);
+		G.sw = w;
+		G.sh = h;
+		G.prev.clear();
+	}
+	if (G.stage) {
+		gs_stage_texture(G.stage, gs_texrender_get_texture(G.tr));
+		G.pending = true;
+		G.staged_frame = frame;
+	}
+}
+
+void gfx_start(obs_source_t *s)
+{
+	if (g_cb_on)
+		return;
+	G.src = s;
+	obs_add_main_render_callback(render_cb, nullptr);
+	g_cb_on = true;
+}
+
+void gfx_stop()
+{
+	if (!g_cb_on)
+		return;
+	obs_remove_main_render_callback(render_cb, nullptr); // (waits for a frame being drawn)
+	g_cb_on = false;
+	obs_enter_graphics();
+	gs_texrender_destroy(G.tr);
+	gs_stagesurface_destroy(G.stage);
+	obs_leave_graphics();
+	G = Gfx{};
+	std::lock_guard<std::mutex> g(g_fmu);
+	g_front = QImage();
+}
+
+// ------------------------------------------------------------------ saving
+
+void save()
+{
+	st::Data d(obs_data_create());
+	obs_data_set_bool(d.get(), "on", g_cfg.on);
+	obs_data_set_bool(d.get(), "hide_capture", g_cfg.hide);
+	obs_data_set_bool(d.get(), "locked", g_cfg.locked);
+	obs_data_set_int(d.get(), "opacity", g_cfg.opacity);
+	obs_data_set_bool(d.get(), "place_test", g_place_test);
+	if (g_cfg.geo.isValid()) {
+		obs_data_set_int(d.get(), "x", g_cfg.geo.x());
+		obs_data_set_int(d.get(), "y", g_cfg.geo.y());
+		obs_data_set_int(d.get(), "w", g_cfg.geo.width());
+		obs_data_set_int(d.get(), "h", g_cfg.geo.height());
+	}
+	if (g_src)
+		g_src_settings.reset(obs_source_get_settings(g_src));
+	if (g_src_settings)
+		obs_data_set_obj(d.get(), "source", g_src_settings.get());
+	if (g_hk_toggle != OBS_INVALID_HOTKEY_ID) {
+		obs_data_array_t *a = obs_hotkey_save(g_hk_toggle);
+		obs_data_set_array(d.get(), "hotkey_toggle", a);
+		obs_data_array_release(a);
+	}
+	if (g_hk_move != OBS_INVALID_HOTKEY_ID) {
+		obs_data_array_t *a = obs_hotkey_save(g_hk_move);
+		obs_data_set_array(d.get(), "hotkey_move", a);
+		obs_data_array_release(a);
+	}
+	if (g_hk_mod != OBS_INVALID_HOTKEY_ID) {
+		obs_data_array_t *a = obs_hotkey_save(g_hk_mod);
+		obs_data_set_array(d.get(), "hotkey_moderate", a);
+		obs_data_array_release(a);
+	}
+	std::string path = st::config_path(FILE_NAME);
+	if (!obs_data_save_json_safe(d.get(), path.c_str(), "tmp", "bak"))
+		st::warn("screen overlay: couldn't save %s", path.c_str());
+}
+
+void read_settings()
+{
+	std::string path = st::config_path(FILE_NAME);
+	st::Data d(st::file_exists(path) ? obs_data_create_from_json_file_safe(path.c_str(), "bak") : nullptr);
+	if (!d)
+		return;
+	obs_data_set_default_bool(d.get(), "hide_capture", true);
+	obs_data_set_default_bool(d.get(), "locked", true);
+	obs_data_set_default_int(d.get(), "opacity", 100);
+	g_cfg.on = obs_data_get_bool(d.get(), "on");
+	g_cfg.hide = obs_data_get_bool(d.get(), "hide_capture");
+	g_cfg.locked = obs_data_get_bool(d.get(), "locked");
+	g_cfg.opacity = (int)std::clamp<long long>(obs_data_get_int(d.get(), "opacity"), 20, 100);
+	g_place_test = obs_data_get_bool(d.get(), "place_test");
+	if (obs_data_has_user_value(d.get(), "w"))
+		g_cfg.geo = QRect((int)obs_data_get_int(d.get(), "x"), (int)obs_data_get_int(d.get(), "y"),
+				  (int)obs_data_get_int(d.get(), "w"), (int)obs_data_get_int(d.get(), "h"));
+	g_src_settings.reset(obs_data_get_obj(d.get(), "source"));
+	g_hk_toggle_data = obs_data_get_array(d.get(), "hotkey_toggle");
+	g_hk_move_data = obs_data_get_array(d.get(), "hotkey_move");
+	g_hk_mod_data = obs_data_get_array(d.get(), "hotkey_moderate");
+}
+
+// enough of it on some screen to see and grab
+bool on_screen(const QRect &r)
+{
+	if (!r.isValid())
+		return false;
+	QRect core = r.adjusted(40, 40, -40, -40);
+	if (!core.isValid())
+		core = r;
+	for (QScreen *s : QGuiApplication::screens())
+		if (s->availableGeometry().intersects(core))
+			return true;
+	return false;
+}
+
+// where the window goes: where it was, if that's still on a screen; else the right of the main one
+QRect place()
+{
+	if (g_cfg.geo.isValid() && g_cfg.geo.width() >= 120 && g_cfg.geo.height() >= 80 && on_screen(g_cfg.geo))
+		return g_cfg.geo;
+	QScreen *s = QGuiApplication::primaryScreen();
+	QRect a = s ? s->availableGeometry() : QRect(0, 0, 1920, 1080);
+	int w = 420, h = std::min(600, a.height() - 80);
+	return QRect(a.right() - w - 40, a.top() + (a.height() - h) / 2, w, h);
+}
+
+// ------------------------------------------------------------------ the private source
+
+bool src_bool(const char *key, bool def)
+{
+	obs_data_t *s = g_src ? obs_source_get_settings(g_src) : nullptr;
+	obs_data_t *d = s ? s : g_src_settings.get();
+	bool v = def;
+	if (d && obs_data_has_user_value(d, key))
+		v = obs_data_get_bool(d, key);
+	obs_data_release(s);
+	return v;
+}
+
+void src_set(const char *key, bool v)
+{
+	if (!g_src_settings)
+		g_src_settings.reset(obs_data_create());
+	obs_data_set_bool(g_src_settings.get(), key, v);
+	if (g_src) {
+		st::Data d(obs_data_create());
+		obs_data_set_bool(d.get(), key, v);
+		obs_source_update(g_src, d.get());
+	}
+}
+
+void push_size(int w_px, int h_px)
+{
+	if (!g_src || w_px < 50 || h_px < 50)
+		return;
+	if ((int)obs_source_get_width(g_src) == w_px && (int)obs_source_get_height(g_src) == h_px)
+		return;
+	st::Data d(obs_data_create());
+	obs_data_set_int(d.get(), "width", w_px);
+	obs_data_set_int(d.get(), "height", h_px);
+	obs_source_update(g_src, d.get());
+}
+
+void make_source()
+{
+	if (g_src)
+		return;
+	st::Data s(obs_data_create());
+	if (g_src_settings)
+		obs_data_apply(s.get(), g_src_settings.get());
+	g_src = obs_source_create_private(ov::CHAT_ID, SOURCE_NAME, s.get());
+	if (!g_src)
+		st::warn("screen overlay: couldn't make its chat (is the Sintools Chat source registered?)");
+}
+
+void free_source()
+{
+	gfx_stop();
+	if (!g_src)
+		return;
+	g_src_settings.reset(obs_source_get_settings(g_src));
+	obs_source_dec_showing(g_src);
+	obs_source_release(g_src);
+	g_src = nullptr;
+}
+
+void set_on(bool on);
+void set_locked(bool locked);
+void set_hide(bool hide);
+void set_moderating(bool on);
+
+// A top-level window of ours (a menu) left out of captures too, as the overlay is
+void hide_from_capture(QWidget *w)
+{
+	if (g_cfg.hide)
+		SetWindowDisplayAffinity((HWND)w->winId(), WDA_EXCLUDEFROMCAPTURE);
+}
+
+// ------------------------------------------------------------------ the viewer card (UI thread)
+
+// Chat+'s viewer card, in the overlay: a child of its window, so it's left out of captures with it
+// (a window of its own wouldn't be). No tooltips (they're windows of their own too) and no typing
+// (the overlay never takes the game's keyboard): a warning's reason is picked from a few.
+const char *CARD_STYLE = R"(
+#soCard { background: #1f1f23; border: 1px solid #3a3a42; border-radius: 6px; }
+#soCard QLabel { color: #efeff1; font-size: 12px; }
+#soCard QLabel#who { font-size: 13px; font-weight: bold; }
+#soCard QLabel#quote { color: #adadb8; }
+#soCard QLabel#say { color: #adadb8; }
+#soCard QLabel#say[bad="true"] { color: #ff8080; }
+#soCard QPushButton { color: #efeff1; background: #2f2f35; border: 0; border-radius: 4px; min-height: 24px;
+  max-height: 24px; padding: 0 7px; font-size: 12px; }
+#soCard QPushButton:hover:!disabled { background: #3a3a42; }
+#soCard QPushButton:disabled { color: #6e6e78; }
+#soCard QPushButton[armed="true"] { background: #eb0400; }
+#soCard QPushButton#x { background: transparent; color: #adadb8; font-size: 15px; min-width: 24px; max-width: 24px; padding: 0; }
+#soCard QPushButton#warnr { background: #4a3200; }
+#soCard QPushButton#warnr:hover { background: #8a5600; }
+)";
+
+const char *WARN_REASONS[] = {"Please follow the chat rules.", "No spam, please.", "Keep it kind.",
+			      "No self-promotion, please."};
+
+class Card : public QFrame {
+public:
+	explicit Card(QWidget *parent) : QFrame(parent)
+	{
+		setObjectName("soCard");
+		setAttribute(Qt::WA_StyledBackground);
+		setStyleSheet(CARD_STYLE);
+		setCursor(Qt::ArrowCursor);
+		auto *v = new QVBoxLayout(this);
+		v->setContentsMargins(10, 8, 8, 9);
+		v->setSpacing(5);
+		auto *top = new QHBoxLayout;
+		top->setSpacing(6);
+		who = new QLabel(this);
+		who->setObjectName("who");
+		who->setTextFormat(Qt::PlainText);
+		x = button("✕", "x");
+		top->addWidget(who, 1);
+		top->addWidget(x);
+		v->addLayout(top);
+		quote = new QLabel(this);
+		quote->setObjectName("quote");
+		quote->setTextFormat(Qt::PlainText);
+		quote->setWordWrap(true);
+		v->addWidget(quote);
+		auto *r1 = new QHBoxLayout;
+		r1->setSpacing(4);
+		del = button("Delete");
+		r1->addWidget(del);
+		const char *tl[4] = {"1m", "10m", "1h", "24h"};
+		for (int i = 0; i < 4; i++)
+			r1->addWidget(t[i] = button(tl[i]));
+		r1->addStretch();
+		v->addLayout(r1);
+		auto *r2 = new QHBoxLayout;
+		r2->setSpacing(4);
+		r2->addWidget(warn = button("Warn"));
+		r2->addWidget(ban = button("Ban"));
+		r2->addWidget(unban = button("Unban"));
+		r2->addWidget(pop = button("Pop out ↗"));
+		r2->addStretch();
+		v->addLayout(r2);
+		warns = new QWidget(this);
+		auto *wv = new QVBoxLayout(warns);
+		wv->setContentsMargins(0, 2, 0, 0);
+		wv->setSpacing(3);
+		for (const char *r : WARN_REASONS) {
+			QPushButton *b = button(r, "warnr");
+			wv->addWidget(b);
+			QObject::connect(b, &QPushButton::clicked, this, [this, r] { act("warn", 0, r); });
+		}
+		warns->hide();
+		v->addWidget(warns);
+		say = new QLabel(this);
+		say->setObjectName("say");
+		say->setTextFormat(Qt::PlainText);
+		say->setWordWrap(true);
+		v->addWidget(say);
+
+		arm_t = new QTimer(this);
+		arm_t->setSingleShot(true);
+		QObject::connect(arm_t, &QTimer::timeout, this, [this] { disarm(); });
+		QObject::connect(x, &QPushButton::clicked, this, [this] { close_card(); });
+		QObject::connect(del, &QPushButton::clicked, this, [this] { act("del", 0); });
+		const int ts[4] = {60, 600, 3600, 86400};
+		for (int i = 0; i < 4; i++)
+			QObject::connect(t[i], &QPushButton::clicked, this, [this, s = ts[i]] { act("t", s); });
+		QObject::connect(warn, &QPushButton::clicked, this, [this] {
+			warns->setVisible(!warns->isVisible());
+			fit();
+		});
+		QObject::connect(ban, &QPushButton::clicked, this, [this] {
+			if (!armed) {
+				armed = true;
+				ban->setProperty("armed", true);
+				ban->setText("Click again to ban");
+				restyle(ban);
+				arm_t->start(3000);
+				return;
+			}
+			disarm();
+			act("ban", 0);
+		});
+		QObject::connect(unban, &QPushButton::clicked, this, [this] { act("unban", 0); });
+		QObject::connect(pop, &QPushButton::clicked, this, [this] { act("pop", 0); });
+		hide();
+	}
+
+	// the line clicked, `line` its box in the window's (logical) px
+	void open(const mod::Target &tg, QRectF line)
+	{
+		target = tg;
+		serial++;
+		disarm();
+		warns->hide();
+		QString pf = tg.platform == "kick" ? "Kick" : tg.platform == "youtube" ? "YouTube" : tg.platform == "test" ? "made-up chat" : "Twitch";
+		who->setText((tg.name.isEmpty() ? tg.login : tg.name) + "  ·  " + pf);
+		QString q = tg.text.simplified();
+		quote->setText(q.size() > 140 ? q.left(139) + "…" : q);
+		quote->setVisible(!q.isEmpty());
+		buttons();
+		QString no = mod::why_not(tg, "ban");
+		said(no == "Your own message." ? no : QString());
+		if (tg.platform == "youtube")
+			said(no, true);
+		anchor = line;
+		show();
+		raise();
+		fit();
+	}
+
+	void close_card()
+	{
+		serial++;
+		disarm();
+		hide();
+	}
+
+	mod::Target target;
+
+private:
+	QPushButton *button(const QString &text, const char *name = nullptr)
+	{
+		auto *b = new QPushButton(text, this);
+		if (name)
+			b->setObjectName(name);
+		b->setCursor(Qt::PointingHandCursor);
+		b->setFocusPolicy(Qt::NoFocus);
+		return b;
+	}
+
+	static void restyle(QWidget *w)
+	{
+		w->style()->unpolish(w);
+		w->style()->polish(w);
+	}
+
+	void disarm()
+	{
+		armed = false;
+		arm_t->stop();
+		ban->setProperty("armed", false);
+		ban->setText("Ban");
+		restyle(ban);
+	}
+
+	void said(const QString &text, bool bad = false)
+	{
+		say->setText(text);
+		say->setVisible(!text.isEmpty());
+		say->setProperty("bad", bad);
+		restyle(say);
+		fit();
+	}
+
+	void buttons()
+	{
+		auto ok = [this](const char *what) { return mod::why_not(target, what).isEmpty(); };
+		del->setEnabled(ok("del"));
+		for (QPushButton *b : t)
+			b->setEnabled(ok("t"));
+		ban->setEnabled(ok("ban"));
+		unban->setEnabled(ok("unban"));
+		warn->setEnabled(ok("warn"));
+		pop->setEnabled(ok("pop"));
+	}
+
+	// a size for its contents, beside the line: under it if there's room, else over it
+	void fit()
+	{
+		QWidget *p = parentWidget();
+		if (!p || isHidden())
+			return;
+		int w = std::min(320, p->width() - 12);
+		setFixedWidth(std::max(150, w));
+		layout()->activate();
+		int h = std::max(heightForWidth(width()), sizeHint().height());
+		resize(width(), h);
+		int x = std::clamp((int)anchor.left(), 6, std::max(6, p->width() - width() - 6));
+		int y = (int)anchor.bottom() + 4;
+		if (y + h > p->height() - 6)
+			y = (int)anchor.top() - h - 4;
+		y = std::clamp(y, 6, std::max(6, p->height() - h - 6));
+		move(x, y);
+	}
+
+	void act(const QString &what, int seconds, const QString &reason = {})
+	{
+		for (QPushButton *b : findChildren<QPushButton *>())
+			if (b != x)
+				b->setEnabled(false);
+		said("…");
+		const int at = serial;
+		QPointer<Card> self(this);
+		mod::Target tg = target;
+		mod::run(tg, what, seconds, reason, [self, at, what, tg](const QString &err, const QString &done) {
+			if (!self || self->serial != at)
+				return;
+			self->buttons();
+			for (QPushButton *b : self->warns->findChildren<QPushButton *>())
+				b->setEnabled(true);
+			if (!err.isEmpty())
+				return self->said(err, true);
+			self->said(done);
+			self->warns->hide();
+			self->fit();
+			// made-up chat: show it happened on the line itself
+			if (tg.platform == "test" && (what == "del" || what == "t" || what == "ban") && g_src)
+				ov::pet_link::call(g_src, "strike",
+						   QJsonDocument(QJsonObject{{"id", tg.id}, {"hide", what != "del"}})
+							   .toJson(QJsonDocument::Compact)
+							   .toStdString());
+			if (what != "unban" && what != "warn" && what != "pop")
+				QTimer::singleShot(700, self, [self, at] {
+					if (self && self->serial == at)
+						self->close_card();
+				});
+		});
+	}
+
+	QLabel *who, *quote, *say;
+	QPushButton *x, *del, *t[4], *warn, *ban, *unban, *pop;
+	QWidget *warns;
+	QTimer *arm_t;
+	bool armed = false;
+	int serial = 0;
+	QRectF anchor;
+};
+
+// ------------------------------------------------------------------ the window (UI thread)
+
+class Win : public QWidget {
+public:
+	Win()
+		: QWidget(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool |
+					   Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint)
+	{
+		setAttribute(Qt::WA_TranslucentBackground);
+		setAttribute(Qt::WA_NoSystemBackground);
+		setAttribute(Qt::WA_ShowWithoutActivating);
+		setAttribute(Qt::WA_DeleteOnClose, false);
+		setWindowTitle(SOURCE_NAME);
+		setMouseTracking(true);
+		setMinimumSize(160, 100);
+		card = new Card(this);
+		bar = new QFrame(this);
+		bar->setObjectName("soBar");
+		bar->setAttribute(Qt::WA_StyledBackground);
+		bar->setStyleSheet("#soBar { background: rgba(31, 31, 35, 235); border-radius: 5px; }"
+				   "#soBar QLabel { color: #efeff1; font-size: 12px; }"
+				   "#soBar QPushButton { color: #000; background: #e8c478; border: 0; border-radius: 4px;"
+				   " min-height: 22px; max-height: 22px; padding: 0 9px; font-size: 12px; font-weight: bold; }");
+		auto *bl = new QHBoxLayout(bar);
+		bl->setContentsMargins(9, 4, 4, 4);
+		auto *bt = new QLabel("Moderating: click a message", bar);
+		auto *done = new QPushButton("Done", bar);
+		done->setCursor(Qt::PointingHandCursor);
+		done->setFocusPolicy(Qt::NoFocus);
+		bl->addWidget(bt, 1);
+		bl->addWidget(done);
+		QObject::connect(done, &QPushButton::clicked, this, [] { scr::set_moderating(false); });
+		bar->hide();
+		// Moderating catches clicks over the game: it stops by itself after a minute without the
+		// mouse on it, or with the mouse parked on it (a game that holds the cursor in one spot).
+		idle = new QTimer(this);
+		idle->setInterval(60000);
+		QObject::connect(idle, &QTimer::timeout, this, [this] {
+			QPoint at = QCursor::pos();
+			if (geometry().contains(at) && at != idle_at) {
+				idle_at = at;
+				return; // (still being used)
+			}
+			scr::set_moderating(false);
+		});
+		// Games and other overlays push themselves on top too, and Windows can drop a window's
+		// capture setting when it's made again: both are checked every 2 s, and so is its place.
+		auto *t = new QTimer(this);
+		t->setInterval(2000);
+		QObject::connect(t, &QTimer::timeout, this, [this] {
+			native();
+			follow_source();
+			keep_place();
+		});
+		t->start();
+	}
+
+	void take_frame()
+	{
+		std::lock_guard<std::mutex> g(g_fmu);
+		frame = g_front;
+		update();
+	}
+
+	void set_locked(bool l)
+	{
+		locked = l;
+		dragging = false;
+		native();
+		unsetCursor();
+		update();
+	}
+
+	void set_moderating(bool on)
+	{
+		moderating = on;
+		card->close_card();
+		bar->setVisible(on);
+		place_bar();
+		idle_at = QPoint(-99999, -99999);
+		if (on)
+			idle->start();
+		else
+			idle->stop();
+		native();
+		unsetCursor();
+		update();
+	}
+
+	bool is_moderating() const { return moderating; }
+
+	// the size the source draws at: the window in physical pixels
+	void push()
+	{
+		qreal r = devicePixelRatioF();
+		push_size((int)std::lround(width() * r), (int)std::lround(height() * r));
+		pushed = std::chrono::steady_clock::now();
+	}
+
+	// Windows' side of it: click-through, never focused, on top, left out of captures
+	void native()
+	{
+		if (!isVisible())
+			return;
+		HWND h = (HWND)winId();
+		LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+		LONG_PTR want = ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+		if (locked && !moderating)
+			want |= WS_EX_TRANSPARENT | WS_EX_LAYERED;
+		else
+			want &= ~(LONG_PTR)WS_EX_TRANSPARENT;
+		if (want != ex)
+			SetWindowLongPtrW(h, GWL_EXSTYLE, want);
+		if (!dragging)
+			SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0,
+				     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+		DWORD want_aff = g_cfg.hide ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE, cur = 0;
+		if (GetWindowDisplayAffinity(h, &cur) && cur == want_aff) {
+			g_capture = g_cfg.hide ? "hidden" : "shown";
+		} else if (SetWindowDisplayAffinity(h, want_aff)) {
+			g_capture = g_cfg.hide ? "hidden" : "shown";
+		} else if (g_capture != "failed" || !g_cfg.hide) {
+			DWORD err = GetLastError();
+			g_capture = g_cfg.hide ? "failed" : "shown";
+			if (g_cfg.hide)
+				st::warn("screen overlay: Windows wouldn't leave it out of captures (error %lu; it needs "
+					 "Windows 10 version 2004 or newer)",
+					 err);
+		}
+	}
+
+protected:
+	void showEvent(QShowEvent *) override
+	{
+		native();
+		push();
+	}
+
+	// On and off are Sintools' (the settings page, the hotkey, its menu): a WM_CLOSE from elsewhere
+	// would hide it while Sintools still thinks it's on.
+	void closeEvent(QCloseEvent *e) override { e->ignore(); }
+
+	void resizeEvent(QResizeEvent *) override
+	{
+		place_bar();
+		if (card->isVisible())
+			card->close_card();
+	}
+
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.setCompositionMode(QPainter::CompositionMode_Source);
+		p.fillRect(rect(), Qt::transparent);
+		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+		if (moderating && locked) {
+			// a pixel with no alpha lets clicks through: a faint tint catches them all
+			p.fillRect(rect(), QColor(14, 11, 11, 40));
+			p.setPen(QPen(QColor(232, 196, 120, 200), 2));
+			p.drawRect(QRectF(rect()).adjusted(1, 1, -1, -1));
+		}
+		if (!locked) {
+			// grabbable: a pixel with no alpha lets clicks through, so the whole box gets a tint
+			p.setRenderHint(QPainter::Antialiasing);
+			p.fillRect(rect(), QColor(14, 11, 11, 120));
+			QPen pen(QColor(232, 196, 120, 230), 2, Qt::DashLine);
+			p.setPen(pen);
+			p.drawRect(QRectF(rect()).adjusted(1, 1, -1, -1));
+			QPolygonF grip;
+			grip << QPointF(width() - 2, height() - 22) << QPointF(width() - 2, height() - 2)
+			     << QPointF(width() - 22, height() - 2);
+			p.setPen(Qt::NoPen);
+			p.setBrush(QColor(232, 196, 120, 230));
+			p.drawPolygon(grip);
+			QFont f = font();
+			f.setPixelSize(13);
+			f.setBold(true);
+			p.setFont(f);
+			p.setPen(QColor(240, 232, 220));
+			QRect tr = rect().adjusted(12, 10, -12, -10);
+			p.drawText(tr, Qt::AlignTop | Qt::AlignHCenter | Qt::TextWordWrap,
+				   "Screen overlay\nDrag to move, drag the corner to resize.\nRight-click when it's in place.");
+		}
+		if (!frame.isNull()) {
+			QImage f = frame;
+			f.setDevicePixelRatio(devicePixelRatioF());
+			p.drawImage(QPointF(0, 0), f);
+		}
+	}
+
+	bool in_grip(QPointF pt) const { return pt.x() > width() - 24 && pt.y() > height() - 24; }
+
+	void mousePressEvent(QMouseEvent *e) override
+	{
+		if (moderating && locked) {
+			idle->start();
+			idle_at = QPoint(-99999, -99999);
+			if (e->button() == Qt::LeftButton)
+				pick(e->position());
+			return;
+		}
+		if (locked || e->button() != Qt::LeftButton)
+			return;
+		dragging = true;
+		resizing = in_grip(e->position());
+		press = e->globalPosition().toPoint();
+		start = geometry();
+	}
+
+	void mouseMoveEvent(QMouseEvent *e) override
+	{
+		if (moderating && locked) {
+			setCursor(line_at(e->position()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+			return;
+		}
+		if (locked)
+			return;
+		if (!dragging) {
+			setCursor(in_grip(e->position()) ? Qt::SizeFDiagCursor : Qt::SizeAllCursor);
+			return;
+		}
+		QPoint d = e->globalPosition().toPoint() - press;
+		if (resizing)
+			resize(std::max(minimumWidth(), start.width() + d.x()), std::max(minimumHeight(), start.height() + d.y()));
+		else
+			move(start.topLeft() + d);
+	}
+
+	void mouseReleaseEvent(QMouseEvent *e) override
+	{
+		if (e->button() != Qt::LeftButton || !dragging)
+			return;
+		dragging = false;
+		g_cfg.geo = geometry();
+		push();
+		save();
+	}
+
+	void contextMenuEvent(QContextMenuEvent *e) override
+	{
+		if (locked)
+			return;
+		QMenu m(this);
+		m.setWindowFlag(Qt::NoDropShadowWindowHint); // (Windows draws the shadow as a window of its own)
+		hide_from_capture(&m);
+		m.addAction("Lock it here", [] { scr::set_locked(true); });
+		QAction *hide = m.addAction("Hide it from your stream", [](bool on) { scr::set_hide(on); });
+		hide->setCheckable(true);
+		hide->setChecked(g_cfg.hide);
+		QAction *test = m.addAction("Made-up chat (to place it)", [](bool on) { src_set("test", on); });
+		test->setCheckable(true);
+		test->setChecked(src_bool("test", false));
+		m.addAction("Edit its look…", [] { scr::action("look"); });
+		m.addSeparator();
+		m.addAction("Close the screen overlay", [] { scr::set_on(false); });
+		m.exec(e->globalPos());
+	}
+
+private:
+	void place_bar()
+	{
+		bar->adjustSize();
+		bar->setGeometry(6, 6, width() - 12, bar->sizeHint().height());
+		bar->raise();
+	}
+
+	// the line at a point in the window (logical px): asks the chat source, in its own px
+	std::optional<QJsonObject> line_at(QPointF pt) const
+	{
+		if (!g_src || bar->geometry().contains(pt.toPoint()))
+			return std::nullopt;
+		qreal r = devicePixelRatioF();
+		// (QJson, not std::to_string: that writes "12,5" under a locale with a decimal comma)
+		std::string a = QJsonDocument(QJsonObject{{"x", pt.x() * r}, {"y", pt.y() * r}})
+					.toJson(QJsonDocument::Compact)
+					.toStdString();
+		QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(ov::pet_link::call(g_src, "hit", a))).object();
+		if (!o.value("found").toBool())
+			return std::nullopt;
+		return o;
+	}
+
+	void pick(QPointF pt)
+	{
+		auto o = line_at(pt);
+		if (!o) {
+			card->close_card();
+			return;
+		}
+		mod::Target t;
+		t.platform = o->value("platform").toString();
+		t.room = o->value("room").toString();
+		t.user = o->value("user").toString();
+		t.login = o->value("login").toString();
+		t.name = o->value("name").toString();
+		t.id = o->value("id").toString();
+		t.text = o->value("text").toString();
+		if (card->isVisible() && card->target.id == t.id && card->target.user == t.user) {
+			card->close_card(); // (the same line again: closes it, as in the dock)
+			return;
+		}
+		qreal r = devicePixelRatioF();
+		QRectF box(o->value("x").toDouble() / r, o->value("y").toDouble() / r, o->value("w").toDouble() / r,
+			   o->value("h").toDouble() / r);
+		card->open(t, box);
+	}
+
+	// the source's size changed in its Properties: the window follows
+	void follow_source()
+	{
+		if (!g_src || dragging)
+			return;
+		// (OBS hands a video source its new settings on the next frame: until then it still has the
+		// size from before the last push, which isn't a size to follow)
+		if (std::chrono::steady_clock::now() - pushed < std::chrono::seconds(1))
+			return;
+		qreal r = devicePixelRatioF();
+		int sw = (int)obs_source_get_width(g_src), sh = (int)obs_source_get_height(g_src);
+		int ww = (int)std::lround(width() * r), wh = (int)std::lround(height() * r);
+		if (sw > 0 && sh > 0 && (std::abs(sw - ww) > 2 || std::abs(sh - wh) > 2)) {
+			resize((int)std::lround(sw / r), (int)std::lround(sh / r));
+			if (g_cfg.geo.isValid())
+				g_cfg.geo.setSize(size()); // (its size only: where it is may be where Windows moved it)
+			else
+				g_cfg.geo = geometry();
+		}
+	}
+
+	// Its place is where it was put (dragged there, or "Back to the middle"). Unplugging a screen,
+	// or a game that changes the desktop's resolution, can leave it off every screen (then it waits
+	// at the default place) or make Windows move it. Once its place is on a screen again, it goes back.
+	void keep_place()
+	{
+		if (dragging || !isVisible())
+			return;
+		const QRect want = place(), g = geometry();
+		const bool home = g_cfg.geo.isValid() && want == g_cfg.geo; // its place is on a screen
+		if (!home && on_screen(g))
+			return; // (its place is gone, but it can be seen where it is)
+		if (std::abs(g.x() - want.x()) <= 2 && std::abs(g.y() - want.y()) <= 2 &&
+		    std::abs(g.width() - want.width()) <= 2 && std::abs(g.height() - want.height()) <= 2)
+			return;
+		card->close_card();
+		setGeometry(want);
+		push();
+	}
+
+	QImage frame;
+	Card *card = nullptr;
+	QFrame *bar = nullptr;
+	QTimer *idle = nullptr;
+	QPoint idle_at;            // where the cursor was when `idle` last fired
+	std::chrono::steady_clock::time_point pushed{}; // the last size handed to the source
+	bool locked = true, dragging = false, resizing = false, moderating = false;
+	QPoint press;
+	QRect start;
+};
+
+void take_frame_ui(void *)
+{
+	g_posted = false;
+	if (g_win)
+		g_win->take_frame();
+}
+
+// ------------------------------------------------------------------ switches (UI thread)
+
+void set_on(bool on)
+{
+	g_cfg.on = on;
+	if (g_loaded) {
+		if (on) {
+			make_source();
+			if (g_src) {
+				if (!g_win) {
+					g_win = new Win();
+					g_win->setGeometry(place());
+					obs_source_inc_showing(g_src);
+				}
+				g_win->setWindowOpacity(g_cfg.opacity / 100.0);
+				g_win->set_locked(g_cfg.locked);
+				g_win->show();
+				gfx_start(g_src);
+			} else {
+				g_cfg.on = false; // (no chat to draw: the settings page shouldn't say it's on)
+			}
+		} else {
+			// (g_cfg.geo is kept up to date by the moves it makes itself, so where Windows may
+			// have pushed it isn't saved as its place)
+			if (Win *w = g_win.data()) { // (later: this may come from the window's own menu)
+				g_win = nullptr;
+				w->hide();
+				w->deleteLater();
+			}
+			free_source();
+			g_capture = "off";
+		}
+	}
+	if (g_menu_action) {
+		QSignalBlocker b(g_menu_action.data());
+		g_menu_action->setChecked(g_cfg.on);
+	}
+	save();
+}
+
+void set_locked(bool locked)
+{
+	g_cfg.locked = locked;
+	if (locked) {
+		if (!g_cfg.geo.isValid() && g_win)
+			g_cfg.geo = g_win->geometry(); // (locked where it came up: that's its place now)
+		if (g_place_test) {
+			g_place_test = false;
+			src_set("test", false);
+		}
+	}
+	if (!locked && g_win && g_win->is_moderating())
+		g_win->set_moderating(false); // (one or the other)
+	if (g_win)
+		g_win->set_locked(locked);
+	save();
+}
+
+// Moderating: clicks on the overlay land on it (not the game) until it's stopped. Not saved.
+void set_moderating(bool on)
+{
+	if (on && !g_cfg.on)
+		set_on(true);
+	if (!g_win)
+		return;
+	if (on && !g_cfg.locked)
+		set_locked(true);
+	g_win->set_moderating(on);
+}
+
+void set_hide(bool hide)
+{
+	g_cfg.hide = hide;
+	if (g_win)
+		g_win->native();
+	save();
+}
+
+void set_opacity(int pct)
+{
+	g_cfg.opacity = std::clamp(pct, 20, 100);
+	if (g_win)
+		g_win->setWindowOpacity(g_cfg.opacity / 100.0);
+	save();
+}
+
+std::string state_ui()
+{
+	auto b = [](bool v) { return v ? std::string("true") : std::string("false"); };
+	return "{\"on\":" + b(g_cfg.on) + ",\"hideCapture\":" + b(g_cfg.hide) + ",\"locked\":" + b(g_cfg.locked) +
+	       ",\"moderating\":" + b(g_win && g_win->is_moderating()) +
+	       ",\"opacity\":" + std::to_string(g_cfg.opacity) + ",\"follow\":" + b(src_bool("follow", true)) +
+	       ",\"test\":" + b(src_bool("test", false)) + ",\"capture\":" + st::jstr(g_cfg.on ? g_capture : "off") +
+	       ",\"ready\":" + b(g_loaded) + "}";
+}
+
+// runs fn on the UI thread and waits for it (the settings page's thread), 3 s at most
+template<typename F> std::optional<std::string> on_ui_wait(F fn)
+{
+	auto pr = std::make_shared<std::promise<std::string>>();
+	auto fut = pr->get_future();
+	ov::on_ui([pr, fn] { pr->set_value(fn()); });
+	try {
+		if (fut.wait_for(std::chrono::seconds(3)) != std::future_status::ready)
+			return std::nullopt;
+		return fut.get();
+	} catch (...) {
+		return std::nullopt; // (OBS is closing: it never ran)
+	}
+}
+
+void on_hotkey(void (*fn)(), bool pressed)
+{
+	if (!pressed)
+		return;
+	obs_queue_task(OBS_TASK_UI, [](void *p) { reinterpret_cast<void (*)()>(p)(); }, reinterpret_cast<void *>(fn),
+		       false);
+}
+
+void toggle_ui()
+{
+	show(!g_cfg.on);
+}
+
+void move_ui()
+{
+	if (!g_cfg.on) { // the hotkey to place it brings it up, ready to move
+		g_cfg.locked = false;
+		set_on(true);
+		return;
+	}
+	set_locked(!g_cfg.locked);
+}
+
+void moderate_ui()
+{
+	set_moderating(!(g_win && g_win->is_moderating()));
+}
+
+} // namespace
+
+// ------------------------------------------------------------------ the easy ways in (UI thread)
+
+bool is_on()
+{
+	return g_cfg.on;
+}
+
+void show(bool on)
+{
+	if (on && !g_cfg.on && !g_cfg.geo.isValid()) { // never placed: ready to drag, with chat to see
+		g_cfg.locked = false;
+		if (!src_bool("test", false)) {
+			src_set("test", true);
+			g_place_test = true;
+		}
+	}
+	set_on(on);
+}
+
+void start_moving()
+{
+	if (!g_cfg.on) {
+		g_cfg.locked = false;
+		show(true);
+	} else {
+		set_locked(false);
+	}
+}
+
+void set_menu_action(void *action)
+{
+	g_menu_action = static_cast<QAction *>(action);
+	if (!g_menu_action)
+		return;
+	g_menu_action->setCheckable(true);
+	g_menu_action->setChecked(g_cfg.on);
+	QObject::connect(g_menu_action.data(), &QAction::triggered, [](bool on) { show(on); });
+}
+
+// ------------------------------------------------------------------ the module's life
+
+void load()
+{
+	read_settings();
+	g_hk_toggle = obs_hotkey_register_frontend(
+		"sintools.screen_overlay.toggle", "Sintools: show or hide the screen overlay",
+		[](void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) { on_hotkey(toggle_ui, pressed); }, nullptr);
+	g_hk_move = obs_hotkey_register_frontend(
+		"sintools.screen_overlay.move", "Sintools: move or resize the screen overlay (press again to lock it)",
+		[](void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) { on_hotkey(move_ui, pressed); }, nullptr);
+	g_hk_mod = obs_hotkey_register_frontend(
+		"sintools.screen_overlay.moderate",
+		"Sintools: moderate from the screen overlay (click a message; press again to stop)",
+		[](void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) { on_hotkey(moderate_ui, pressed); }, nullptr);
+	if (g_hk_toggle_data)
+		obs_hotkey_load(g_hk_toggle, g_hk_toggle_data);
+	if (g_hk_move_data)
+		obs_hotkey_load(g_hk_move, g_hk_move_data);
+	if (g_hk_mod_data)
+		obs_hotkey_load(g_hk_mod, g_hk_mod_data);
+	obs_data_array_release(g_hk_toggle_data);
+	obs_data_array_release(g_hk_move_data);
+	obs_data_array_release(g_hk_mod_data);
+	g_hk_toggle_data = g_hk_move_data = g_hk_mod_data = nullptr;
+}
+
+void loaded()
+{
+	g_loaded = true;
+	if (g_cfg.on)
+		set_on(true);
+}
+
+void exit()
+{
+	save(); // (and the hotkeys' bindings)
+	mod::exit();
+	delete g_win.data();
+	free_source();
+	g_loaded = false;
+}
+
+void unload()
+{
+	if (g_hk_toggle != OBS_INVALID_HOTKEY_ID)
+		obs_hotkey_unregister(g_hk_toggle);
+	if (g_hk_move != OBS_INVALID_HOTKEY_ID)
+		obs_hotkey_unregister(g_hk_move);
+	if (g_hk_mod != OBS_INVALID_HOTKEY_ID)
+		obs_hotkey_unregister(g_hk_mod);
+	g_hk_toggle = g_hk_move = g_hk_mod = OBS_INVALID_HOTKEY_ID;
+	g_src_settings.reset();
+}
+
+std::string state_json()
+{
+	auto r = on_ui_wait([] { return state_ui(); });
+	return r ? *r : "{\"error\":\"OBS is busy. Try again.\"}";
+}
+
+std::string patch(const std::string &json)
+{
+	auto r = on_ui_wait([json] {
+		st::Data d = st::data_json(json);
+		if (!d)
+			return state_ui();
+		obs_data_t *p = d.get();
+		auto has = [p](const char *k) { return obs_data_has_user_value(p, k); };
+		if (has("hideCapture"))
+			set_hide(obs_data_get_bool(p, "hideCapture"));
+		if (has("locked"))
+			set_locked(obs_data_get_bool(p, "locked"));
+		if (has("opacity"))
+			set_opacity((int)obs_data_get_int(p, "opacity"));
+		if (has("follow"))
+			src_set("follow", obs_data_get_bool(p, "follow"));
+		if (has("test"))
+			src_set("test", obs_data_get_bool(p, "test"));
+		if (has("moderating"))
+			set_moderating(obs_data_get_bool(p, "moderating"));
+		if (has("on") && obs_data_get_bool(p, "on") != g_cfg.on)
+			show(obs_data_get_bool(p, "on"));
+		else
+			save();
+		return state_ui();
+	});
+	return r ? *r : "{\"error\":\"OBS is busy. Try again.\"}";
+}
+
+bool action(const std::string &what)
+{
+	auto run = [what]() -> std::string {
+		if (what == "look") {
+			if (!g_src)
+				return "no";
+			obs_frontend_open_source_properties(g_src);
+			return "ok";
+		}
+		if (what == "center") {
+			g_cfg.geo = QRect();
+			if (g_win) {
+				g_win->setGeometry(place());
+				g_cfg.geo = g_win->geometry();
+				g_win->push();
+			}
+			save();
+			return "ok";
+		}
+		return "no";
+	};
+	// (from the context menu: already on the UI thread)
+	if (obs_in_task_thread(OBS_TASK_UI))
+		return run() == "ok";
+	auto r = on_ui_wait(run);
+	return r && *r == "ok";
+}
+
+} // namespace scr

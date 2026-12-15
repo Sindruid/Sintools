@@ -1,0 +1,1133 @@
+// Sintools' settings page (opened from OBS: Tools → Sintools: Settings, or Chat+'s gear
+// menu). It talks to the plugin on 127.0.0.1 (src/settings.cpp) with the key in its address:
+//   GET  /settings/api/state        Chat+'s settings, the sign-in, whether the dock is open
+//   POST /settings/api/chat         {"key": value}: saves it, and Chat+ takes it at once
+//   POST /settings/api/account      sign in, cancel, sign out, open the sign-in page again
+//   POST /settings/api/chime        hear the chat sound
+//   POST /settings/api/overlay      the chat overlays' look: {"stream"|"screen": {...}} or {"screenOwn": bool}
+//   POST /settings/api/screenchat   ?on=1|0: Screen chat's link works, or doesn't
+//   POST /settings/api/alerts       Sintools Alerts' settings: {"hold": 6} | {"paper": {...}} | {"ev": {"follow": {...}}}
+//   POST /settings/api/alerts/file  ?kind=&slot=sound|image, the file as the body
+//   POST /settings/api/alerts/do    ?what=test|skip|replay|pause|resume|clear&kind=
+//   POST /settings/api/alerts/reset ?part=all|paper|onyx
+//   GET  /settings/api/alerts/preview?look=&kind=   a PNG of that alert
+// The Update card and the Uninstall dialog are update.js's and uninstall.js's.
+'use strict';
+
+(() => {
+	const KEY = new URLSearchParams(location.search).get('k') || '';
+	const $ = (s, root = document) => root.querySelector(s);
+	const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+
+	let state = null;      // the plugin's last answer
+	let chat = {};         // Chat+'s settings, as shown
+	let gone = false;      // OBS stopped answering
+	let pollTimer = null;
+
+	const KINDS = { follow: 'Follows', cheer: 'Cheers', hype: 'Hype trains', power: 'Power-ups', unlock: 'Emote unlocks', charity: 'Charity', shoutout: 'Shoutouts' };
+	const ICON = {
+		twitch: '<svg viewBox="0 0 16 16"><path fill="#a970ff" d="M3 1 1.5 4v10H5v2h2l2-2h3l3-3V1zm10.5 9.3-2 2H8.3l-2 2v-2H4V2.5h9.5z"/><path fill="#a970ff" d="M10 4.5h1.5V9H10zm-3.5 0H8V9H6.5z"/></svg>',
+		kick: '<svg viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#53fc18"/><path fill="#000" d="M4 3h3v3h1V5h1V3h3v4h-1v1h-1v0h1v1h1v4H9v-2H8v-1H7v3H4z"/></svg>',
+	};
+	const NAME = { twitch: 'Twitch', kick: 'Kick' };
+
+	// ------------------------------------------------------------ talking to the plugin
+
+	async function api(path, { method = 'GET', query = {}, body } = {}) {
+		const q = new URLSearchParams({ ...query, k: KEY });
+		const r = await fetch(`/settings/api/${path}?${q}`, {
+			method, cache: 'no-store',
+			...(body !== undefined ? { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {}),
+		});
+		let j = {};
+		try { j = await r.json(); } catch { /* not json */ }
+		if (!r.ok) throw Object.assign(new Error(j.error || r.statusText || 'error'), { status: r.status });
+		return j;
+	}
+
+	function banner(text) {
+		const b = $('#banner');
+		b.textContent = text || '';
+		b.hidden = !text;
+	}
+
+	let savedTimer = null;
+	function saved(kind, text) {
+		const s = $('#saved');
+		clearTimeout(savedTimer);
+		s.className = 'saved ' + kind;
+		s.textContent = text;
+		if (kind === 'ok') savedTimer = setTimeout(() => s.classList.add('fade'), 1600);
+	}
+
+	let toastTimer = null;
+	function toast(text, err = false) {
+		const t = $('#toast');
+		t.textContent = text;
+		t.className = 'toast' + (err ? ' err' : '');
+		t.hidden = false;
+		clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => { t.classList.add('out'); setTimeout(() => { t.hidden = true; }, 400); }, 3200);
+	}
+
+	// One change at a time, in order; changes made while one is on its way go together next.
+	let pending = {}, sending = null;
+	function change(patch) {
+		Object.assign(chat, patch);
+		Object.assign(pending, patch);
+		paint();
+		saved('busy', 'Saving…');
+		sending ??= (async () => {
+			try {
+				while (Object.keys(pending).length) {
+					const p = pending;
+					pending = {};
+					const j = await api('chat', { method: 'POST', body: p });
+					Object.assign(chat, j.took || {});
+				}
+				saved('ok', 'Saved');
+			} catch (e) {
+				saved('err', e.status ? 'Not saved' : "Can't reach OBS");
+			} finally {
+				sending = null;
+				paint();
+			}
+		})();
+	}
+
+	// ------------------------------------------------------------ the sign-in
+
+	function renderAccounts() {
+		const box = $('#accounts');
+		const a = state.accounts || {};
+		box.replaceChildren(...['twitch', 'kick'].map(pf => {
+			const s = a[pf] || {};
+			const row = document.createElement('div');
+			row.className = 'pf' + (s.waiting ? ' waiting' : '');
+			const icon = document.createElement('div');
+			icon.className = 'pf-icon';
+			icon.innerHTML = ICON[pf];
+			const name = document.createElement('div');
+			name.className = 'pf-name';
+			name.textContent = NAME[pf];
+			const sub = document.createElement('div');
+			sub.className = 'pf-sub';
+			const ctl = document.createElement('div');
+			ctl.className = 'ctl';
+			const btn = (text, cls, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'small ' + cls; b.textContent = text; b.onclick = fn; return b; };
+			if (s.signed_in) {
+				sub.append('Signed in as ');
+				const b = document.createElement('b'); b.textContent = s.login || '?'; sub.append(b);
+				ctl.append(btn('Sign out', 'ghost', () => account('sign_out', pf)));
+			} else if (s.waiting) {
+				sub.textContent = 'Finish in your browser';
+				if (a.code) {
+					sub.append(': it shows the code ');
+					const c = document.createElement('span'); c.className = 'code'; c.textContent = a.code; sub.append(c);
+				}
+				ctl.append(btn('Open it again', '', () => account('open')), btn('Cancel', 'ghost', () => account('cancel')));
+			} else {
+				sub.textContent = pf === 'twitch' ? 'For moderating, sending, the activity feed and Stream Info' : 'For moderating, sending, Kick follows and Stream Info';
+				ctl.append(btn('Sign in', 'primary', () => account('sign_in', pf)));
+			}
+			row.append(icon, name, sub, ctl);
+			return row;
+		}));
+	}
+
+	async function account(what, pf) {
+		try {
+			const j = await api('account', { method: 'POST', query: { do: what, ...(pf ? { pf } : {}) } });
+			if (j.accounts) state.accounts = j.accounts;
+			renderAccounts();
+			renderChats();
+			schedule(800);
+		} catch (e) {
+			toast(e.status ? e.message : "Can't reach OBS", true);
+		}
+	}
+
+	// ------------------------------------------------------------ Chat+'s settings
+
+	// Chats: each platform on or off, and which channel (empty: your own)
+	function renderChats() {
+		const box = $('#chats');
+		const a = state.accounts || {};
+		box.replaceChildren(...['twitch', 'kick'].map(pf => {
+			const key = pf, chKey = pf + 'Channel';
+			const row = document.createElement('div');
+			row.className = 'set';
+			row.dataset.k = key;
+			const own = a[pf]?.signed_in ? a[pf].login : '';
+			row.innerHTML = `<div class="set-name"><span class="pf-icon" style="display:inline-grid;width:18px;height:18px;vertical-align:-4px;margin-right:6px">${ICON[pf]}</span>${NAME[pf]} chat</div>
+				<div class="set-hint"></div>
+				<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" maxlength="40" aria-label="${NAME[pf]} channel"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>`;
+			const hint = row.querySelector('.set-hint'), text = row.querySelector('input[type=text]'), box2 = row.querySelector('input[type=checkbox]');
+			text.placeholder = own ? `${own} (yours)` : 'channel name';
+			text.value = chat[chKey] || '';
+			box2.checked = !!chat[key];
+			const ch = chat[chKey] || own;
+			hint.textContent = !chat[key] ? 'Off.'
+				: ch ? `Showing ${ch}'s chat.` + (!own ? ` Sign in with ${NAME[pf]} to moderate and send.` : chat[chKey] && chat[chKey] !== own ? ' You moderate it if you\'re a mod there.' : '')
+				: `Sign in with ${NAME[pf]}, or type a channel.`;
+			row.classList.toggle('off', !chat[key]);
+			box2.onchange = () => change({ [key]: box2.checked });
+			let t = null;
+			const commit = () => { clearTimeout(t); const v = text.value.trim(); if (v !== (chat[chKey] || '')) change({ [chKey]: v }); };
+			text.oninput = () => { clearTimeout(t); t = setTimeout(commit, 700); };
+			text.onchange = commit;
+			text.onkeydown = e => { if (e.key === 'Enter') commit(); };
+			return row;
+		}));
+	}
+
+	function fmt(k, v) {
+		if (['scale', 'speed', 'volume', 'ttsVolume', 'ttsRate', 'hold', 'gap', 'al.hold', 'al.volume'].includes(k)) return fmtAl(k, v);
+		if (k === 'textSize') return v + ' px';
+		if (k === 'soundVolume') return v + '%';
+		if (k === 'scroll') return '×' + (+v).toFixed(2).replace(/\.?0+$/, '');
+		return String(v);
+	}
+
+	function paintRange(input, k) {
+		const lo = +input.min, hi = +input.max;
+		input.style.setProperty('--pct', ((+input.value - lo) / (hi - lo) * 100) + '%');
+		const v = input.parentElement.querySelector('.value');
+		if (v) v.textContent = fmt(k, input.value);
+	}
+
+	// binds every [data-k] control once
+	function bind() {
+		for (const set of $$('[data-k]')) {
+			const k = set.dataset.k;
+			if (k === 'twitch' || k === 'kick') continue;
+			const box = set.matches('label.toggle') ? set.querySelector('input') : set.querySelector('.ctl input[type=checkbox]');
+			const range = set.querySelector('input[type=range]');
+			const text = set.querySelector('input[type=text]');
+			const seg = set.querySelector('.seg');
+			const chips = set.querySelector('.chips');
+			if (box) box.onchange = () => change({ [k]: box.checked });
+			if (range) {
+				range.oninput = () => paintRange(range, k);
+				range.onchange = () => {
+					change({ [k]: +range.value });
+					if (k === 'soundVolume') chime();
+				};
+			}
+			if (text) {
+				let t = null;
+				const commit = () => { clearTimeout(t); if (text.value !== chat[k]) change({ [k]: text.value }); };
+				text.oninput = () => { clearTimeout(t); t = setTimeout(commit, 900); };
+				text.onchange = commit;
+			}
+			if (seg) {
+				for (const pair of seg.dataset.choices.split(',')) {
+					const [v, label] = pair.split(':');
+					const b = document.createElement('button');
+					b.type = 'button';
+					b.dataset.v = v;
+					b.textContent = label;
+					b.onclick = () => {
+						change({ [k]: /^\d+$/.test(v) ? +v : v });
+						if (k === 'soundFile') chime();
+					};
+					seg.append(b);
+				}
+			}
+			if (chips) {
+				for (const [id, label] of Object.entries(KINDS)) {
+					const b = document.createElement('button');
+					b.type = 'button';
+					b.dataset.v = id;
+					b.textContent = label;
+					b.onclick = () => {
+						const on = new Set((chat.activityKinds || '').split(',').filter(Boolean));
+						on.has(id) ? on.delete(id) : on.add(id);
+						change({ activityKinds: Object.keys(KINDS).filter(x => on.has(x)).join(',') });
+					};
+					chips.append(b);
+				}
+			}
+		}
+		$('#testSound').onclick = () => chime(true);
+		$('#reset').onclick = async () => {
+			if (!confirm("Put all of Chat+'s settings back to the defaults? (The sign-in stays.)")) return;
+			try {
+				await api('chat/reset', { method: 'POST' });
+				await refresh();
+				toast("Chat+'s settings are back to the defaults.");
+			} catch { toast("Can't reach OBS", true); }
+		};
+		$('#showDock').onclick = async () => {
+			try { await api('dock', { method: 'POST' }); toast('The Chat+ dock is open in OBS.'); schedule(600); } catch { toast("Can't reach OBS", true); }
+		};
+		const ver = $('#version');
+		ver.style.cursor = 'pointer';
+		ver.title = 'Check for updates';
+		ver.onclick = () => window.SINTOOLS_CHECK_UPDATE?.();
+	}
+
+	async function chime(tell = false) {
+		if (!chat.soundVolume) { if (tell) toast('The volume is at 0%.'); return; }
+		try {
+			await api('chime', { method: 'POST', query: { file: chat.soundFile, volume: chat.soundVolume } });
+		} catch (e) {
+			toast(e.status ? e.message : "Can't reach OBS", true);
+		}
+	}
+
+	// shows `chat` in every control (a control being edited keeps what's typed)
+	function paint() {
+		for (const set of $$('[data-k]')) {
+			const k = set.dataset.k;
+			if (k === 'twitch' || k === 'kick') continue;
+			const v = chat[k];
+			const box = set.matches('label.toggle') ? set.querySelector('input') : set.querySelector('.ctl input[type=checkbox]');
+			const range = set.querySelector('input[type=range]');
+			const text = set.querySelector('input[type=text]');
+			if (box) box.checked = !!v;
+			if (range && document.activeElement !== range) { range.value = v; paintRange(range, k); }
+			if (text && document.activeElement !== text) text.value = v ?? '';
+			for (const b of set.querySelectorAll('.seg button')) b.classList.toggle('on', String(v) === b.dataset.v);
+			const kinds = new Set(String(chat.activityKinds || '').split(','));
+			for (const b of set.querySelectorAll('.chips button')) b.classList.toggle('on', kinds.has(b.dataset.v));
+		}
+		// what depends on what
+		$('.set[data-k="clock24"]').classList.toggle('off', !chat.timestamps);
+		const act = !!chat.activity;
+		for (const k of ['activityKinds', 'kickFollows']) $(`.set[data-k="${k}"]`).classList.toggle('off', !act);
+		const snd = chat.sound !== 'off';
+		$('.set[data-k="soundQuiet"]').hidden = chat.sound !== 'quiet';
+		for (const k of ['soundFile', 'soundVolume']) $(`.set[data-k="${k}"]`).classList.toggle('off', !snd);
+		$('#soundHint').textContent = { off: 'No chat sound.', quiet: 'Only the first message after chat was quiet for a while.', all: 'Every message, at most one chime every 3 seconds.' }[chat.sound] || '';
+		paintMini();
+	}
+
+	// the small preview in the rail
+	function paintMini() {
+		const m = $('#mini');
+		const both = chat.twitch && chat.kick;
+		const time = chat.timestamps ? `<span class="ts">${chat.clock24 ? '21:04' : '9:04'}</span>` : '';
+		const mark = pf => both ? `<span class="pfm">${ICON[pf].replace('<svg', '<svg class="pfm"')}</span>` : '';
+		const lines = [
+			[chat.twitch || !chat.kick ? 'twitch' : 'kick', '#ff7f50', 'pixelfox', 'that clutch was clean <i class="e"></i>'],
+			[chat.kick ? 'kick' : 'twitch', '#5f9ea0', 'nightowl_', 'gg, what crosshair do you use?'],
+			null,
+			[chat.twitch || !chat.kick ? 'twitch' : 'kick', '#9acd32', 'mossy', 'first time here, love the overlay'],
+		];
+		m.innerHTML = lines.map((l, i) => l ? `<div class="l${chat.alternate && i % 2 ? ' alt' : ''}">${time}${mark(l[0])}<span class="n" style="color:${l[1]}">${l[2]}</span>: ${l[3]}</div>`
+			: `<div class="ev">${time}<span class="ek">Follow</span><b>quietstorm</b> followed</div>`).join('');
+		m.style.fontSize = (chat.textSize || 13) + 'px';
+		m.style.lineHeight = Math.round((chat.textSize || 13) * 1.54) + 'px';
+		m.classList.toggle('noact', !chat.activity || !String(chat.activityKinds || '').includes('follow'));
+		const dock = $('#dockState');
+		dock.textContent = !state.browser ? "Chat+ can't show: OBS's browser isn't loaded." : state.dock ? 'The Chat+ dock is open in OBS.' : 'The Chat+ dock is closed.';
+		$('#showDock').hidden = !state.browser || state.dock;
+	}
+
+	// ------------------------------------------------------------ Chat overlays
+
+	// The Sintools Chat sources' look ("stream") and Screen chat's own ("screen", used only while
+	// screenOwn is on). Each change goes to the plugin at once, and both follow it live: the link
+	// never changes.
+	let ov = { stream: {}, screen: {}, screenOwn: false };
+	let ovBusy = 0, ovChain = Promise.resolve();
+	let tab = 'stream';
+	try { if (localStorage.getItem('overlayTab') === 'screen') tab = 'screen'; } catch { /* no storage */ }
+
+	// what the rows below the tabs change
+	const ovTarget = () => 'screen'; // (On stream's look is Sintools Chat's shared one: see below)
+	const STYLE_HINT = {
+		stream: 'Light paper chips with dark text, or dark chips with light text.',
+		screen: 'Dark reads best over most games. Text only: no chips, a soft shadow behind the lines.',
+	};
+
+	function ovChange(patch) {
+		for (const [k, v] of Object.entries(patch)) {
+			if (v && typeof v === 'object') ov[k] = { ...ov[k], ...v };
+			else ov[k] = v;
+		}
+		renderOverlay();
+		saved('busy', 'Saving…');
+		ovBusy++;
+		ovChain = ovChain.then(async () => {
+			try {
+				const j = await api('overlay', { method: 'POST', body: patch });
+				if (ovBusy === 1 && j.overlay) ov = j.overlay;
+				saved('ok', 'Saved');
+			} catch (e) {
+				saved('err', e.status ? 'Not saved' : "Can't reach OBS");
+			} finally {
+				ovBusy--;
+				renderOverlay();
+			}
+		});
+	}
+
+	function renderOverlay() {
+		for (const b of $$('#ovTabs button')) {
+			const on = b.dataset.tab === tab;
+			b.classList.toggle('on', on);
+			b.setAttribute('aria-selected', String(on));
+		}
+		for (const el of $$('#overlay [data-pane]')) el.hidden = el.dataset.pane !== tab;
+
+		const s = state.screenChat || {};
+		$('#scOn').checked = !!s.on;
+		$('#scHint').textContent = s.on ? 'On: its link works while OBS is open.' : "Off: its link doesn't open.";
+		$('#scLinkRow').hidden = !s.on;
+		$('#scUrl').value = s.url || '';
+		$('#scModRow').hidden = !s.on;
+		$('#scMod').checked = !!s.mod;
+		$('#scModLinkRow').hidden = !s.on || !s.mod || !s.modUrl;
+		$('#scModUrl').value = s.modUrl || '';
+		for (const b of $$('#scOwn button')) b.classList.toggle('on', b.dataset.v === (ov.screenOwn ? '1' : '0'));
+		$('#ownHint').textContent = ov.screenOwn ? 'Set below, for Screen chat alone.' : 'It looks like your stream: change it under On stream.';
+		$('#ovShared').textContent = ov.screenOwn ? '' : 'Screen chat looks like this too.';
+
+		const target = ovTarget(), L = ov[target] || {};
+		$('#ovRows').hidden = tab !== 'screen' || !ov.screenOwn; // (On stream: the shared look above)
+		for (const set of $$('#ovRows [data-ov]')) {
+			const k = set.dataset.ov, v = L[k];
+			for (const b of set.querySelectorAll('.seg button')) {
+				b.classList.toggle('on', String(v) === b.dataset.v);
+				if (b.dataset.v === 'bare') b.hidden = target !== 'screen';
+			}
+			const r = set.querySelector('input[type=range]');
+			if (r && document.activeElement !== r && v !== undefined) { r.value = v; paintRange(r, k === 'size' ? 'textSize' : k); }
+			const box = set.querySelector('input[type=checkbox]');
+			if (box) box.checked = !!v;
+		}
+		$('#ovRows [data-ov="look"] .set-hint').textContent = STYLE_HINT[target];
+	}
+
+	function bindOverlay() {
+		for (const b of $$('#ovTabs button')) {
+			b.onclick = () => {
+				tab = b.dataset.tab;
+				try { localStorage.setItem('overlayTab', tab); } catch { /* no storage */ }
+				renderOverlay();
+			};
+		}
+		for (const b of $$('#scOwn button')) {
+			b.onclick = () => { if ((b.dataset.v === '1') !== !!ov.screenOwn) ovChange({ screenOwn: b.dataset.v === '1' }); };
+		}
+		for (const set of $$('#ovRows [data-ov]')) {
+			const k = set.dataset.ov;
+			const put = v => ovChange({ [ovTarget()]: { [k]: v } });
+			const seg = set.querySelector('.seg');
+			if (seg) {
+				for (const pair of seg.dataset.choices.split(',')) {
+					const [v, label] = pair.split(':');
+					const b = document.createElement('button');
+					b.type = 'button';
+					b.dataset.v = v;
+					b.textContent = label;
+					b.onclick = () => put(/^\d+$/.test(v) ? +v : v);
+					seg.append(b);
+				}
+			}
+			const r = set.querySelector('input[type=range]');
+			if (r) {
+				r.oninput = () => paintRange(r, k === 'size' ? 'textSize' : k);
+				r.onchange = () => put(+r.value);
+			}
+			const box = set.querySelector('input[type=checkbox]');
+			if (box) box.onchange = () => put(box.checked);
+		}
+		$('#scOn').onchange = async e => {
+			const on = e.target.checked;
+			try {
+				const j = await api('screenchat', { method: 'POST', query: { on: on ? '1' : '0' } });
+				state.screenChat = j.screenChat;
+				if (on) toast('Screen chat is on. Copy its link into your overlay app.');
+			} catch (err) {
+				toast(err.status ? err.message : "Can't reach OBS", true);
+			}
+			renderOverlay();
+		};
+		$('#scCopy').onclick = async () => {
+			const link = state.screenChat?.url || '';
+			try { await navigator.clipboard.writeText(link); toast('Copied the link.'); }
+			catch { $('#scUrl').select(); toast('Press Ctrl+C to copy it.'); }
+		};
+		$('#scTry').onclick = () => { const link = state.screenChat?.url; if (link) window.open(link + '?test=1', '_blank', 'noopener'); };
+		$('#scUrl').onfocus = e => e.target.select();
+		const setMod = async (on, fresh) => {
+			try {
+				const j = await api('screenchat', { method: 'POST', query: { mod: on ? '1' : '0', ...(fresh ? { new: '1' } : {}) } });
+				state.screenChat = j.screenChat;
+				if (fresh) toast('New moderation link: the old one no longer works. Paste this one into your overlay app.');
+				else if (on) toast('Copy the moderation link into your overlay app.');
+			} catch (err) {
+				toast(err.status ? err.message : "Can't reach OBS", true);
+			}
+			renderOverlay();
+		};
+		$('#scMod').onchange = e => setMod(e.target.checked, false);
+		$('#scModNew').onclick = () => setMod(true, true);
+		$('#scModCopy').onclick = async () => {
+			const link = state.screenChat?.modUrl || '';
+			try { await navigator.clipboard.writeText(link); toast('Copied the moderation link. Keep it off stream.'); }
+			catch { toast("Couldn't copy it: try again.", true); }
+		};
+		$('#scModTry').onclick = () => { const link = state.screenChat?.modUrl; if (link) window.open(link + '&test=1', '_blank', 'noopener'); };
+	}
+
+	// ------------------------------------------------------------ Sintools Chat's shared look
+
+	// One look for every Sintools Chat in OBS (look.json in OBS's plugin_config/sintools-chat/), the
+	// same one OBSPETS' settings change when OBSPETS is installed. Colors are OBS's (0xAABBGGRR).
+	let cl = null, clBusy = 0, clChain = Promise.resolve(), clTab = 'look', clPrevTimer = null, clPrevSeq = 0;
+	try { clTab = localStorage.getItem('chatLookTab') || 'look'; } catch { /* no storage */ }
+	const custom = () => cl?.theme === 'custom';
+	// [key, kind, name, hint, extra]: seg "v:Label,...", range [min, max, step, unit], toggle, color, alpha, text
+	const CL_ROWS = {
+		look: [
+			['theme', 'seg', 'Look', 'Paper and Ink are chips with a brush-pen name. Custom: your font, colors and background.', 'paper:Paper,ink:Ink,custom:Custom'],
+			['size', 'range', 'Text size', '', [10, 60, 1, ' px']],
+			['font', 'font', 'Font', 'Any font installed on this PC.', null, custom],
+			['bold', 'toggle', 'Bold', '', null, custom],
+			['italic', 'toggle', 'Italic', '', null, custom],
+			['text_color', 'color', 'Text color', '', null, custom],
+			['outline', 'range', 'Outline', 'A line around every letter, so text reads over anything.', [0, 12, 1, ' px'], custom],
+			['outline_color', 'color', 'Outline color', '', null, () => custom() && cl.outline > 0],
+			['shadow', 'toggle', 'Shadow', 'A soft shadow under the text.', null, custom],
+			['bg', 'seg', 'Background', 'Behind each message, or one panel behind them all.', 'none:None,box:Each message,panel:One panel', custom],
+			['bg_color', 'alpha', 'Background color', '', null, () => custom() && cl.bg !== 'none'],
+			['radius', 'range', 'Corners', '', [0, 60, 1, ' px'], () => custom() && cl.bg !== 'none'],
+			['padding', 'range', 'Padding', '', [0, 60, 1, ' px'], () => custom() && cl.bg !== 'none'],
+			['gap', 'range', 'Space between messages', '', [0, 60, 1, ' px'], custom],
+		],
+		names: [
+			['name_colors', 'seg', 'Name colors', "Each chatter's own color from Twitch or Kick, or one for everyone.", 'twitch:Their own,one:One color'],
+			['name_color', 'color', 'Name color', '', null, () => cl.name_colors === 'one'],
+			['readable', 'toggle', 'Keep names readable', 'Dark names get lighter on a dark look, light ones darker on a light look.', null, () => cl.name_colors !== 'one'],
+			['name_line', 'toggle', 'Name on its own line', 'The message starts under the name.'],
+			['colon', 'toggle', 'Colon after the name', ''],
+			['badges', 'toggle', 'Badges', 'Broadcaster, mod, VIP, subscriber... (Twitch needs the Twitch sign-in for its pictures).'],
+			['pronouns', 'toggle', 'Pronouns', 'From pronouns.alejo.io, for Twitch chatters who set theirs.'],
+			['roles', 'toggle', 'Mark the broadcaster, mods and VIPs', 'A colored mark beside their messages.'],
+			['role_color', 'color', 'Mark color', '', null, () => custom() && cl.roles],
+		],
+		msgs: [
+			['mentions', 'toggle', 'Messages that name you stand out', 'When someone writes your channel name, or @ it.'],
+			['mention_color', 'color', 'Mention color', '', null, () => cl.mentions],
+			['highlights', 'toggle', 'Highlighted messages stand out', 'Twitch\'s "Highlight my message" (channel points) and YouTube Super Chats.'],
+			['first', 'toggle', '"First chat" label', "A chatter's first message in your chat ever."],
+			['replies', 'toggle', 'Show what a reply answers', 'A short line above it with the message it answers.'],
+			['me_color', 'toggle', '/me in the chatter\'s color', ''],
+			['emotes_7tv', 'toggle', '7TV emotes', ''],
+			['emotes_bttv', 'toggle', 'BTTV emotes', ''],
+			['emotes_ffz', 'toggle', 'FFZ emotes', ''],
+			['emote_scale', 'range', 'Emote size', '', [50, 300, 5, '%']],
+			['big_emotes', 'toggle', 'Bigger emotes alone', 'A message of only emotes shows them twice as big.'],
+		],
+		screen: [
+			['max', 'range', 'Messages on screen', 'The oldest goes when a new one comes.', [1, 50, 1, '']],
+			['fade', 'seg', 'Fade out after', 'Old messages go away by themselves.', '0:Never,15:15s,30:30s,60:1m,120:2m,300:5m'],
+			['order', 'seg', 'Newest message', '', 'up:At the bottom,down:At the top'],
+			['align', 'seg', 'Side', 'Which edge the messages hug.', 'left:Left,right:Right'],
+			['anim', 'seg', 'New messages', '', 'slide:Slide in,fade:Fade in,pop:Pop in,none:Just appear'],
+			['history', 'toggle', 'Last messages when it starts', 'The chat shows the channel\'s last few messages when OBS opens, instead of starting empty.'],
+		],
+		filters: [
+			['hide_users', 'text', 'Hide these chatters', 'Comma separated: bots, usually.'],
+			['hide_commands', 'toggle', 'Hide !commands', 'Messages that start with !, like !discord.'],
+			['hide_links', 'toggle', 'Hide messages with links', ''],
+			['words', 'text', 'Words', 'Comma separated. Messages with them are hidden, or the words are turned into ***.'],
+			['words_mode', 'seg', 'Those words', '', 'hide:Hide the message,mask:Turn into ***', () => !!cl.words],
+			['automod_hold', 'toggle', 'Wait for Auto mod', "A new message waits, unseen, until OBSPETS' Auto mod has checked it, so what it deletes never shows. Needs OBSPETS with Auto mod on."],
+		],
+	};
+
+	// OBS color (0xAABBGGRR) <-> #rrggbb and alpha 0..255
+	const hex2 = n => n.toString(16).padStart(2, '0');
+	const obsToHex = c => '#' + hex2(c & 255) + hex2((c >>> 8) & 255) + hex2((c >>> 16) & 255);
+	const hexToObs = (h, a) => (((a & 255) << 24) | (parseInt(h.slice(5, 7), 16) << 16) | (parseInt(h.slice(3, 5), 16) << 8) | parseInt(h.slice(1, 3), 16)) >>> 0;
+
+	function clChange(patch) {
+		cl = { ...cl, ...patch };
+		renderChatLook();
+		saved('busy', 'Saving…');
+		clBusy++;
+		clChain = clChain.then(async () => {
+			try {
+				const j = await api('chatlook', { method: 'POST', body: patch });
+				if (clBusy === 1 && j.chatLook) { cl = j.chatLook.look; state.chatLook = j.chatLook; }
+				saved('ok', 'Saved');
+			} catch (e) {
+				saved('err', e.status ? 'Not saved' : "Can't reach OBS");
+			} finally {
+				clBusy--;
+				renderChatLook();
+				clPreview();
+			}
+		});
+	}
+
+	// the preview: a still the plugin draws with the chat's own engine (again while emotes load)
+	function clPreview(delay = 120) {
+		clearTimeout(clPrevTimer);
+		clPrevTimer = setTimeout(async () => {
+			const img = $('#clPrev'), seq = ++clPrevSeq;
+			if (!img || !cl) return;
+			img.classList.add('busy');
+			try {
+				const w = Math.max(300, Math.min(560, img.parentElement.clientWidth - 20 || 440));
+				const j = await api('chatlook/preview', { query: { w, h: 420, look: JSON.stringify(cl) } });
+				if (seq !== clPrevSeq) return;
+				img.src = 'data:image/png;base64,' + j.png;
+				if (j.pending) clPreview(700);
+			} catch { /* OBS closed: the banner says so */ }
+			if (seq === clPrevSeq) img.classList.remove('busy');
+		}, delay);
+	}
+
+	function buildChatLook() {
+		const box = $('#clRows');
+		box.textContent = '';
+		for (const [tabName, rows] of Object.entries(CL_ROWS)) {
+			for (const [k, kind, name, hint, extra, when] of rows) {
+				const set = document.createElement('div');
+				set.className = 'set' + (kind === 'text' || kind === 'font' ? ' wide' : '');
+				set.dataset.cl = k;
+				set.dataset.cltab = tabName;
+				set.innerHTML = '<div class="set-name"></div><div class="set-hint"></div><div class="ctl"></div>';
+				set.querySelector('.set-name').textContent = name;
+				set.querySelector('.set-hint').textContent = hint;
+				const ctl = set.querySelector('.ctl');
+				if (kind === 'seg') {
+					ctl.classList.add('seg');
+					for (const pair of extra.split(',')) {
+						const [v, label] = pair.split(':');
+						const b = document.createElement('button');
+						b.type = 'button';
+						b.dataset.v = v;
+						b.textContent = label;
+						b.onclick = () => clChange({ [k]: /^\d+$/.test(v) ? +v : v });
+						ctl.append(b);
+					}
+				} else if (kind === 'range') {
+					const [lo, hi, step, unit] = extra;
+					ctl.classList.add('slider');
+					ctl.innerHTML = `<input type="range" min="${lo}" max="${hi}" step="${step}"><span class="value"></span>`;
+					const r = ctl.querySelector('input');
+					r.setAttribute('aria-label', name);
+					const show = () => {
+						r.style.setProperty('--pct', ((+r.value - lo) / (hi - lo) * 100) + '%');
+						ctl.querySelector('.value').textContent = r.value + unit;
+					};
+					r.oninput = show;
+					r.onchange = () => clChange({ [k]: +r.value });
+					set._show = show;
+				} else if (kind === 'toggle') {
+					ctl.innerHTML = '<label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label>';
+					const c = ctl.querySelector('input');
+					c.setAttribute('aria-label', name);
+					c.onchange = () => clChange({ [k]: c.checked });
+				} else if (kind === 'color' || kind === 'alpha') {
+					ctl.innerHTML = '<input type="color">' + (kind === 'alpha' ? '<input type="range" class="alpha" min="0" max="255" step="1" title="How solid">' : '');
+					const c = ctl.querySelector('input[type=color]'), a = ctl.querySelector('.alpha');
+					c.setAttribute('aria-label', name);
+					const put = () => clChange({ [k]: hexToObs(c.value, a ? +a.value : 255) });
+					c.onchange = put;
+					if (a) { a.oninput = () => a.style.setProperty('--pct', (+a.value / 255 * 100) + '%'); a.onchange = put; }
+				} else { // text, font
+					ctl.innerHTML = '<input type="text" spellcheck="false" autocomplete="off">';
+					const t = ctl.querySelector('input');
+					t.setAttribute('aria-label', name);
+					if (kind === 'font') {
+						t.setAttribute('list', 'clFonts');
+						t.placeholder = 'Segoe UI';
+					}
+					t.onchange = () => clChange({ [k]: t.value.trim() });
+				}
+				set._when = when;
+				set._kind = kind;
+				box.append(set);
+			}
+		}
+		// fonts on this PC, where the browser can list them (Chrome and Edge ask first)
+		const dl = document.createElement('datalist');
+		dl.id = 'clFonts';
+		for (const f of ['Segoe UI', 'Arial', 'Bahnschrift', 'Calibri', 'Cambria', 'Consolas', 'Georgia', 'Impact', 'Tahoma', 'Trebuchet MS', 'Verdana'])
+			dl.append(Object.assign(document.createElement('option'), { value: f }));
+		box.append(dl);
+	}
+
+	function renderChatLook() {
+		const look = cl;
+		const sh = state.chatLook?.shared;
+		$('#clShared').hidden = !sh;
+		if (sh) $('#clShared').innerHTML = `<b>Shared with ${sh}.</b> ${sh}'s settings change this same look: a change here shows there too, and on every chat either one draws.`;
+		for (const b of $$('#clTabs button')) {
+			const on = b.dataset.tab === clTab;
+			b.classList.toggle('on', on);
+			b.setAttribute('aria-selected', String(on));
+		}
+		if (!look) return;
+		for (const set of $$('#clRows [data-cl]')) {
+			const k = set.dataset.cl, v = look[k];
+			set.hidden = set.dataset.cltab !== clTab || (set._when && !set._when());
+			if (set.hidden) continue;
+			const kind = set._kind;
+			if (kind === 'seg') for (const b of set.querySelectorAll('.seg button')) b.classList.toggle('on', String(v) === b.dataset.v);
+			else if (kind === 'range') { const r = set.querySelector('input'); if (document.activeElement !== r) { r.value = v; set._show(); } }
+			else if (kind === 'toggle') set.querySelector('input').checked = !!v;
+			else if (kind === 'color' || kind === 'alpha') {
+				const c = set.querySelector('input[type=color]'), a = set.querySelector('.alpha');
+				c.value = obsToHex(v >>> 0);
+				if (a && document.activeElement !== a) { a.value = (v >>> 24) & 255; a.style.setProperty('--pct', (+a.value / 255 * 100) + '%'); }
+			} else { const t = set.querySelector('input'); if (document.activeElement !== t) t.value = v ?? ''; }
+		}
+	}
+
+	function bindChatLook() {
+		buildChatLook();
+		for (const b of $$('#clTabs button')) {
+			b.onclick = () => {
+				clTab = b.dataset.tab;
+				try { localStorage.setItem('chatLookTab', clTab); } catch { /* no storage */ }
+				renderChatLook();
+			};
+		}
+		$('#clReset').onclick = async () => {
+			if (!confirm('Put the chat look back to how it came? Every Sintools Chat that uses the shared look changes.')) return;
+			try {
+				const r = await fetch(`/settings/api/chatlook?${new URLSearchParams({ k: KEY })}`, { method: 'POST', body: 'reset' });
+				const j = await r.json();
+				if (j.chatLook) { cl = j.chatLook.look; state.chatLook = j.chatLook; }
+				renderChatLook();
+				clPreview(0);
+				toast('The chat look is back to how it came.');
+			} catch { toast("Can't reach OBS", true); }
+		};
+	}
+
+	// ------------------------------------------------------------ Alerts
+
+	// Sintools Alerts' settings (the same for every source): what every alert does, each look's
+	// ("paper", "onyx") and each kind's ("ev"). Each change goes to the plugin at once; every source
+	// takes it on its next frame.
+	let al = null, alBusy = 0, alChain = Promise.resolve();
+	let alTab = 'events', alLook = 'paper', alPrevKind = 'follow';
+	const alOpen = new Set(); // the kinds opened for editing
+	try {
+		alTab = localStorage.getItem('alertsTab') || alTab;
+		alLook = localStorage.getItem('alertsLook') === 'onyx' ? 'onyx' : 'paper';
+	} catch { /* no storage */ }
+	const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+	function merge(into, patch) {
+		for (const [k, v] of Object.entries(patch)) {
+			if (v && typeof v === 'object' && !Array.isArray(v)) into[k] = merge({ ...(into[k] || {}) }, v);
+			else into[k] = v;
+		}
+		return into;
+	}
+
+	function alChange(patch) {
+		merge(al, patch);
+		renderAlerts();
+		saved('busy', 'Saving…');
+		alBusy++;
+		alChain = alChain.then(async () => {
+			try {
+				const j = await api('alerts', { method: 'POST', body: patch });
+				if (alBusy === 1 && j.alerts) al = j.alerts;
+				saved('ok', 'Saved');
+			} catch (e) {
+				saved('err', e.status ? 'Not saved' : "Can't reach OBS");
+			} finally {
+				alBusy--;
+				renderAlerts();
+				preview();
+			}
+		});
+	}
+
+	async function alDo(what, kind) {
+		try {
+			const j = await api('alerts/do', { method: 'POST', query: { what, ...(kind ? { kind } : {}) } });
+			if (j.alerts) al = j.alerts;
+			renderAlerts();
+			return true;
+		} catch (e) {
+			toast(e.status ? e.message : "Can't reach OBS", true);
+			return false;
+		}
+	}
+
+	// the picture of the chosen kind in the chosen look, drawn by the plugin
+	let prevTimer = null, prevN = 0;
+	function preview() {
+		clearTimeout(prevTimer);
+		prevTimer = setTimeout(() => {
+			const img = $('#alPrev');
+			img.classList.add('busy');
+			img.onload = img.onerror = () => img.classList.remove('busy');
+			img.src = `/settings/api/alerts/preview?${new URLSearchParams({ look: alLook, kind: alPrevKind, k: KEY, n: ++prevN })}`;
+		}, 200);
+	}
+
+	// a kind's text in the list: its {vars} bold, [ ... ] kept, {s} as an s
+	function lineOf(kind) {
+		const t = al.ev?.[kind]?.text || '';
+		return esc(t).replace(/\[|\]/g, '').replace(/\{s\}/g, 's').replace(/\{(\w+)\}/g, '<b>{$1}</b>');
+	}
+
+	const fileName = f => f && f !== 'none' ? f.replace(/^[a-z]+-(sound|image)-[0-9a-f]+\./, 'uploaded .') : '';
+
+	function buildEvents() {
+		const box = $('#alEvents');
+		box.replaceChildren(...(state.alertKinds || []).map(k => {
+			const row = document.createElement('div');
+			row.className = 'al-ev';
+			row.dataset.kind = k.id;
+			row.innerHTML = `
+				<div class="al-ev-head">
+					<label class="toggle" title="${esc(k.label)} alerts on or off"><input type="checkbox" data-e="on" aria-label="${esc(k.label)} alerts"><span class="toggle-track"></span></label>
+					<div class="al-ev-name">${esc(k.label)}</div>
+					<div class="al-ev-line"></div>
+					<button type="button" class="small" data-test>Test</button>
+					<button type="button" class="small ghost al-ev-more" aria-expanded="false">Edit</button>
+				</div>
+				<div class="al-ev-body" hidden>
+					<div class="set wide">
+						<div class="set-name">Text</div>
+						<div class="set-hint">The line under the name. Can use ${['name', ...k.vars.split(',').map(s => s.trim()).filter(Boolean)].map(v => `<code>{${v}}</code>`).join(' ')}. Words in <code>[ ]</code> go when a value in them is empty, and <code>{s}</code> is an s after any number but 1.</div>
+						<div class="ctl"><input type="text" data-e="text" maxlength="200" spellcheck="false" aria-label="${esc(k.label)} text"></div>
+					</div>
+					<div class="set">
+						<div class="set-name">Seal</div>
+						<div class="set-hint">Paper's red seal, up to 6 letters. Empty: no seal.</div>
+						<div class="ctl"><input type="text" data-e="seal" maxlength="6" spellcheck="false" style="width:90px" aria-label="${esc(k.label)} seal"></div>
+					</div>
+					${k.min ? `<div class="set">
+						<div class="set-name">${esc(k.min)}</div>
+						<div class="set-hint">Smaller ones get no alert.</div>
+						<div class="ctl"><input type="number" data-e="min" min="0" max="1000000" step="1" aria-label="${esc(k.min)}"></div>
+					</div>` : ''}
+					<div class="set">
+						<div class="set-name">Stays for</div>
+						<div class="set-hint">0: the same as every alert (Timing and filters).</div>
+						<div class="ctl slider"><input type="range" data-e="hold" min="0" max="30" step="0.5" aria-label="${esc(k.label)} stays for"><span class="value"></span></div>
+					</div>
+					<div class="set">
+						<div class="set-name">Message</div>
+						<div class="set-hint">The viewer's own words under it, when there are any.</div>
+						<div class="ctl"><label class="toggle"><input type="checkbox" data-e="msg" aria-label="${esc(k.label)} message"><span class="toggle-track"></span></label></div>
+					</div>
+					<div class="set">
+						<div class="set-name">Read it out</div>
+						<div class="set-hint">The message, in the voice set under Sound and voice.</div>
+						<div class="ctl"><label class="toggle"><input type="checkbox" data-e="tts" aria-label="${esc(k.label)} read out"><span class="toggle-track"></span></label></div>
+					</div>
+					<div class="set">
+						<div class="set-name">Sound</div>
+						<div class="set-hint" data-sound-hint></div>
+						<div class="ctl"><div class="seg" data-e="sound"><button type="button" data-v="">The look's</button><button type="button" data-v="none">None</button><button type="button" data-v="*">Your own…</button></div><input type="file" accept=".wav,audio/wav,audio/x-wav" hidden data-up="sound"></div>
+					</div>
+					<div class="set">
+						<div class="set-name">Its volume</div>
+						<div class="set-hint">On top of every alert's volume. Over 100%: louder than the file.</div>
+						<div class="ctl slider"><input type="range" data-e="volume" min="0" max="200" step="5" aria-label="${esc(k.label)} volume"><span class="value"></span></div>
+					</div>
+					<div class="set">
+						<div class="set-name">Picture</div>
+						<div class="set-hint" data-image-hint></div>
+						<div class="ctl"><button type="button" class="small" data-pick="image">Choose…</button><button type="button" class="small ghost" data-clear="image" hidden>Remove</button><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden data-up="image"></div>
+					</div>
+				</div>`;
+			const put = (key, v) => alChange({ ev: { [k.id]: { [key]: v } } });
+			const look = () => { if (alPrevKind !== k.id) { alPrevKind = k.id; $('#alPrevKind').value = k.id; preview(); } };
+			row.querySelector('[data-e="on"]').onchange = e => put('on', e.target.checked);
+			row.querySelector('[data-test]').onclick = async () => {
+				look();
+				if (await alDo('test', k.id)) toast(`A made-up ${k.label.toLowerCase()} went to every Sintools Alerts source.`);
+			};
+			const more = row.querySelector('.al-ev-more');
+			more.onclick = () => {
+				alOpen.has(k.id) ? alOpen.delete(k.id) : alOpen.add(k.id);
+				if (alOpen.has(k.id)) look();
+				renderAlerts();
+			};
+			for (const inp of row.querySelectorAll('input[type=text][data-e]')) {
+				let t = null;
+				const commit = () => { clearTimeout(t); const key = inp.dataset.e; if (inp.value !== (al.ev[k.id][key] ?? '')) { look(); put(key, inp.value); } };
+				inp.oninput = () => { clearTimeout(t); t = setTimeout(commit, 700); };
+				inp.onchange = commit;
+			}
+			const min = row.querySelector('[data-e="min"]');
+			if (min) min.onchange = () => { const v = Math.max(0, Math.round(+min.value || 0)); put('min', v); };
+			for (const r of row.querySelectorAll('input[type=range][data-e]')) {
+				r.oninput = () => paintRange(r, 'al.' + r.dataset.e);
+				r.onchange = () => { look(); put(r.dataset.e, +r.value); };
+			}
+			for (const key of ['msg', 'tts']) row.querySelector(`[data-e="${key}"]`).onchange = e => { look(); put(key, e.target.checked); };
+			const upSound = row.querySelector('[data-up="sound"]'), upImage = row.querySelector('[data-up="image"]');
+			for (const b of row.querySelectorAll('[data-e="sound"] button')) {
+				b.onclick = () => {
+					if (b.dataset.v === '*') upSound.click();
+					else put('sound', b.dataset.v);
+				};
+			}
+			row.querySelector('[data-pick="image"]').onclick = () => upImage.click();
+			row.querySelector('[data-clear="image"]').onclick = () => { look(); put('image', ''); };
+			for (const up of [upSound, upImage]) {
+				up.onchange = async () => {
+					const f = up.files?.[0];
+					up.value = '';
+					if (!f) return;
+					if (f.size > 24 * 1024 * 1024) { toast('That file is over 24 MB.', true); return; }
+					look();
+					saved('busy', 'Uploading…');
+					try {
+						const r = await fetch(`/settings/api/alerts/file?${new URLSearchParams({ kind: k.id, slot: up.dataset.up, k: KEY })}`, { method: 'POST', body: f, cache: 'no-store' });
+						const j = await r.json().catch(() => ({}));
+						if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status });
+						al = j.alerts;
+						saved('ok', 'Saved');
+						renderAlerts();
+						preview();
+					} catch (e) {
+						saved('err', 'Not saved');
+						toast(e.status ? e.message : "Can't reach OBS", true);
+					}
+				};
+			}
+			return row;
+		}));
+		const sel = $('#alPrevKind');
+		sel.replaceChildren(...(state.alertKinds || []).map(k => { const o = document.createElement('option'); o.value = k.id; o.textContent = k.label; return o; }));
+		sel.value = alPrevKind;
+	}
+
+	function fmtAl(k, v) {
+		if (k === 'scale' || k === 'speed' || k === 'volume' || k === 'ttsVolume' || k === 'al.volume') return v + '%';
+		if (k === 'hold' || k === 'gap' || k === 'al.hold') return +v === 0 && k === 'al.hold' ? 'Same' : (+v).toFixed(1).replace(/\.0$/, '') + ' s';
+		if (k === 'ttsRate') return (+v > 0 ? '+' : '') + v;
+		return String(v);
+	}
+
+	function renderAlerts() {
+		if (!al) return;
+		for (const b of $$('#alTabs button')) {
+			const on = b.dataset.tab === alTab;
+			b.classList.toggle('on', on);
+			b.setAttribute('aria-selected', String(on));
+		}
+		for (const el of $$('#alerts [data-alpane]')) el.hidden = el.dataset.alpane !== alTab;
+		for (const b of $$('#alLookPick button')) b.classList.toggle('on', b.dataset.v === alLook);
+		$('#alLookName').textContent = alLook === 'onyx' ? 'Onyx' : 'Paper';
+		$('#alPause').textContent = al.paused ? 'Resume' : 'Pause';
+		$('#alPause').classList.toggle('primary', !!al.paused);
+		$('#alState').textContent = al.paused ? 'Paused: alerts wait in line' : '';
+
+		// every alert's
+		for (const set of $$('#alerts [data-al]')) {
+			const k = set.dataset.al, v = al[k];
+			const box = set.querySelector('input[type=checkbox]'), r = set.querySelector('input[type=range]');
+			const text = set.querySelector('input[type=text]'), sel = set.querySelector('select');
+			if (box) box.checked = !!v;
+			if (r && document.activeElement !== r) { r.value = v; paintRange(r, k); }
+			if (text && document.activeElement !== text) text.value = v ?? '';
+			if (sel && document.activeElement !== sel) {
+				const voices = state.voices || [];
+				const want = ['', ...voices, ...(v && !voices.includes(v) ? [v] : [])];
+				if (sel.options.length !== want.length)
+					sel.replaceChildren(...want.map(n => { const o = document.createElement('option'); o.value = n; o.textContent = n ? n.replace(/^Microsoft /, '') : "Windows' default"; return o; }));
+				sel.value = v ?? '';
+			}
+		}
+		for (const k of ['volume', 'petCheck']) $(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.sound);
+		for (const k of ['msgMax']) $(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.msgs);
+		if (!(state.voices || []).length) $('#alVoiceHint').textContent = "This PC has no Windows voices, so nothing is read out.";
+
+		// this look's
+		const L = al[alLook] || {};
+		for (const set of $$('#alerts [data-alook]')) {
+			const k = set.dataset.alook, v = L[k];
+			const hint = set.querySelector('.set-hint');
+			if (hint?.dataset.hintPaper) hint.textContent = alLook === 'onyx' ? hint.dataset.hintOnyx : hint.dataset.hintPaper;
+			const col = set.querySelector('input[type=color]'), r = set.querySelector('input[type=range]'), text = set.querySelector('input[type=text]');
+			if (col && document.activeElement !== col) col.value = v || '#000000';
+			if (r && document.activeElement !== r) { r.value = v; paintRange(r, k); }
+			if (text && document.activeElement !== text) text.value = v ?? '';
+			for (const b of set.querySelectorAll('.seg button')) b.classList.toggle('on', String(v) === b.dataset.v);
+		}
+		$('#alerts [data-alook="scrim"]').hidden = alLook !== 'onyx';
+
+		// each kind's
+		for (const row of $$('#alEvents .al-ev')) {
+			const id = row.dataset.kind, e = al.ev?.[id] || {};
+			const open = alOpen.has(id);
+			row.classList.toggle('off', !e.on);
+			row.classList.toggle('open', open);
+			row.querySelector('.al-ev-body').hidden = !open;
+			const more = row.querySelector('.al-ev-more');
+			more.textContent = open ? 'Close' : 'Edit';
+			more.setAttribute('aria-expanded', String(open));
+			row.querySelector('[data-e="on"]').checked = !!e.on;
+			row.querySelector('.al-ev-line').innerHTML = lineOf(id);
+			for (const inp of row.querySelectorAll('input[type=text][data-e], input[type=number][data-e]'))
+				if (document.activeElement !== inp) inp.value = e[inp.dataset.e] ?? '';
+			for (const r of row.querySelectorAll('input[type=range][data-e]'))
+				if (document.activeElement !== r) { r.value = e[r.dataset.e]; paintRange(r, 'al.' + r.dataset.e); }
+			row.querySelector('[data-e="msg"]').checked = !!e.msg;
+			row.querySelector('[data-e="tts"]').checked = !!e.tts;
+			const own = e.sound && e.sound !== 'none';
+			for (const b of row.querySelectorAll('[data-e="sound"] button')) {
+				b.classList.toggle('on', b.dataset.v === '*' ? !!own : b.dataset.v === (e.sound || ''));
+				if (b.dataset.v === '*') b.textContent = own ? 'Your own (replace…)' : 'Your own…';
+			}
+			row.querySelector('[data-sound-hint]').textContent = own ? `Your ${fileName(e.sound)} file.` : e.sound === 'none' ? 'No sound.' : "The look's own sound, or the source's if it has one in its Properties. Your own: a .wav.";
+			row.querySelector('[data-image-hint]').textContent = e.image ? `Your ${fileName(e.image)} picture, above the card.` : 'A picture or an animated GIF above the card (PNG, JPEG, GIF or WebP).';
+			row.querySelector('[data-pick="image"]').textContent = e.image ? 'Replace…' : 'Choose…';
+			row.querySelector('[data-clear="image"]').hidden = !e.image;
+		}
+	}
+
+	function bindAlerts() {
+		for (const b of $$('#alTabs button')) {
+			b.onclick = () => {
+				alTab = b.dataset.tab;
+				try { localStorage.setItem('alertsTab', alTab); } catch { /* no storage */ }
+				renderAlerts();
+			};
+		}
+		for (const b of $$('#alLookPick button')) {
+			b.onclick = () => {
+				alLook = b.dataset.v;
+				try { localStorage.setItem('alertsLook', alLook); } catch { /* no storage */ }
+				renderAlerts();
+				preview();
+			};
+		}
+		$('#alPrevKind').onchange = e => { alPrevKind = e.target.value; preview(); };
+		$('#alTestPrev').onclick = async () => {
+			if (await alDo('test', alPrevKind)) toast('A made-up alert went to every Sintools Alerts source.');
+		};
+		$('#alPause').onclick = () => alDo(al?.paused ? 'resume' : 'pause');
+		$('#alSkip').onclick = () => alDo('skip');
+		$('#alReplay').onclick = () => alDo('replay');
+		$('#alClear').onclick = async () => { if (await alDo('clear')) toast('The waiting alerts are gone.'); };
+		const reset = async (part, ask, done) => {
+			if (!confirm(ask)) return;
+			try {
+				const j = await api('alerts/reset', { method: 'POST', query: { part } });
+				al = j.alerts;
+				renderAlerts();
+				preview();
+				toast(done);
+			} catch { toast("Can't reach OBS", true); }
+		};
+		$('#alLookReset').onclick = () => reset(alLook, `Put the ${alLook === 'onyx' ? 'Onyx' : 'Paper'} look's colours, size, place and motion back to the defaults?`, 'That look is back to the defaults.');
+		$('#alResetAll').onclick = () => reset('all', 'Put every alert setting back to the defaults, and delete the sounds and pictures you uploaded?', 'Alerts are back to the defaults.');
+
+		for (const set of $$('#alerts [data-al]')) {
+			const k = set.dataset.al;
+			const put = v => alChange({ [k]: v });
+			const box = set.querySelector('input[type=checkbox]'), r = set.querySelector('input[type=range]');
+			const text = set.querySelector('input[type=text]'), sel = set.querySelector('select');
+			if (box) box.onchange = () => put(box.checked);
+			if (r) { r.oninput = () => paintRange(r, k); r.onchange = () => put(+r.value); }
+			if (sel) sel.onchange = () => put(sel.value);
+			if (text) {
+				let t = null;
+				const commit = () => { clearTimeout(t); if (text.value !== (al[k] ?? '')) put(text.value); };
+				text.oninput = () => { clearTimeout(t); t = setTimeout(commit, 900); };
+				text.onchange = commit;
+			}
+		}
+		for (const set of $$('#alerts [data-alook]')) {
+			const k = set.dataset.alook;
+			const put = v => alChange({ [alLook]: { [k]: v } });
+			const col = set.querySelector('input[type=color]'), r = set.querySelector('input[type=range]'), text = set.querySelector('input[type=text]');
+			const seg = set.querySelector('.seg');
+			if (col) col.onchange = () => put(col.value);
+			if (r) { r.oninput = () => paintRange(r, k); r.onchange = () => put(+r.value); }
+			if (text) {
+				let t = null;
+				const commit = () => { clearTimeout(t); if (text.value !== ((al[alLook] || {})[k] ?? '')) put(text.value.trim()); };
+				text.oninput = () => { clearTimeout(t); t = setTimeout(commit, 900); };
+				text.onchange = commit;
+			}
+			if (seg) {
+				for (const pair of seg.dataset.choices.split(',')) {
+					const [v, label] = pair.split(':');
+					const b = document.createElement('button');
+					b.type = 'button';
+					b.dataset.v = v;
+					b.textContent = label;
+					b.onclick = () => put(v);
+					seg.append(b);
+				}
+			}
+		}
+	}
+
+	function renderVersion() {
+		const u = window.SINTOOLS_UPDATE_STATE?.();
+		$('#version').textContent = `Version ${state.version}` + (u?.available ? ` · ${u.latest} is out` : u?.checked ? ' · up to date' : '');
+	}
+
+	// ------------------------------------------------------------ boot and refresh
+
+	async function refresh() {
+		try {
+			state = await api('state');
+			if (gone) { gone = false; banner(''); }
+			// keep what's on its way, show the rest as the plugin has it
+			chat = { ...state.chat, ...pending };
+			$('#app').hidden = false;
+			renderAccounts();
+			renderChats();
+			paint();
+			if (!ovBusy && state.overlay) ov = state.overlay;
+			renderOverlay();
+			if (!clBusy && state.chatLook) {
+				const was = JSON.stringify(cl);
+				cl = state.chatLook.look;
+				if (JSON.stringify(cl) !== was) clPreview(was === 'null' ? 0 : 120); // (changed in OBSPETS too)
+			}
+			renderChatLook();
+			const first = !al;
+			if (!alBusy && state.alerts) al = state.alerts;
+			if (first && al) { buildEvents(); preview(); }
+			renderAlerts();
+			renderVersion();
+		} catch (e) {
+			if (e.status === 403) banner('This page is out of date: open it again from OBS (Tools → Sintools: Settings).');
+			else { gone = true; banner("Can't reach OBS. Is it open? This page carries on once it is."); }
+		}
+	}
+
+	// Asks again often while a sign-in waits for the browser, else now and then (the dock and the
+	// sign-in can change in OBS too).
+	function schedule(ms) {
+		clearTimeout(pollTimer);
+		const waiting = state && ['twitch', 'kick'].some(pf => state.accounts?.[pf]?.waiting);
+		pollTimer = setTimeout(async () => { await refresh(); schedule(); }, ms ?? (gone ? 3000 : waiting ? 1500 : 8000));
+	}
+
+	async function boot() {
+		if (!KEY) { banner('Open this page from OBS: Tools → Sintools: Settings.'); return; }
+		bind();
+		bindOverlay();
+		bindChatLook();
+		bindAlerts();
+		await refresh();
+		// the section to show: #chat, or ?s=chat (from /settings/open?s=chat)
+		const sec = location.hash.slice(1) || new URLSearchParams(location.search).get('s') || '';
+		// (from a Sintools Chat source's "Change the look": its look is On stream's)
+		if (sec === 'overlay' && tab !== 'stream') { tab = 'stream'; renderOverlay(); }
+		if (sec) document.getElementById(sec)?.scrollIntoView({ block: 'start' });
+		schedule();
+		window.addEventListener('focus', () => { refresh(); schedule(); });
+	}
+
+	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+	else boot();
+})();

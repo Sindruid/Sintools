@@ -1,0 +1,266 @@
+// Sintools Alerts' sounds (see audio.hpp).
+#include "audio.hpp"
+#include "util.hpp"
+
+#include <QFile>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <sapi.h>
+#endif
+
+namespace ov {
+
+namespace {
+
+uint32_t le32(const uint8_t *p)
+{
+	return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+uint16_t le16(const uint8_t *p)
+{
+	return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+} // namespace
+
+std::shared_ptr<Pcm> decode_wav(const QByteArray &b)
+{
+	auto *d = reinterpret_cast<const uint8_t *>(b.constData());
+	size_t n = (size_t)b.size();
+	if (n < 12 || memcmp(d, "RIFF", 4) || memcmp(d + 8, "WAVE", 4))
+		return nullptr;
+	uint16_t tag = 0, ch = 0, bits = 0;
+	uint32_t rate = 0;
+	const uint8_t *data = nullptr;
+	size_t data_n = 0;
+	for (size_t at = 12; at + 8 <= n;) {
+		uint32_t sz = le32(d + at + 4);
+		const uint8_t *body = d + at + 8;
+		size_t avail = std::min<size_t>(sz, n - at - 8);
+		if (!memcmp(d + at, "fmt ", 4) && avail >= 16) {
+			tag = le16(body);
+			ch = le16(body + 2);
+			rate = le32(body + 4);
+			bits = le16(body + 14);
+			if (tag == 0xFFFE && avail >= 26)
+				tag = le16(body + 24);
+		} else if (!memcmp(d + at, "data", 4)) {
+			data = body;
+			data_n = avail;
+		}
+		at += 8 + (size_t)sz + (sz & 1);
+	}
+	if (!data || !ch || rate < 8000 || rate > 384000 || (tag != 1 && tag != 3) || (tag == 3 && bits != 32) ||
+	    (bits != 8 && bits != 16 && bits != 24 && bits != 32))
+		return nullptr;
+	size_t bps = bits / 8, frames = data_n / (bps * ch);
+	if (!frames)
+		return nullptr;
+	auto out = std::make_shared<Pcm>();
+	out->rate = rate;
+	out->l.resize(frames);
+	out->r.resize(frames);
+	auto sample = [&](const uint8_t *p) -> float {
+		if (tag == 3) {
+			float v;
+			memcpy(&v, p, 4);
+			return std::isfinite(v) ? std::clamp(v, -1.f, 1.f) : 0.f;
+		}
+		switch (bits) {
+		case 8:
+			return (p[0] - 128) / 128.f;
+		case 16:
+			return (int16_t)le16(p) / 32768.f;
+		case 24:
+			return (int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24) / 2147483648.f;
+		case 32:
+			return (int32_t)le32(p) / 2147483648.f;
+		}
+		return 0;
+	};
+	for (size_t i = 0; i < frames; i++) {
+		const uint8_t *fr = data + i * bps * ch;
+		out->l[i] = sample(fr);
+		out->r[i] = ch > 1 ? sample(fr + bps) : out->l[i];
+	}
+	return out;
+}
+
+std::shared_ptr<Pcm> load_wav(const QString &path)
+{
+	QFile f(path);
+	if (path.isEmpty() || !f.open(QIODevice::ReadOnly) || f.size() > (64 << 20))
+		return nullptr;
+	return decode_wav(f.readAll());
+}
+
+#ifdef _WIN32
+
+namespace {
+
+template<class T> struct Com {
+	T *p = nullptr;
+	~Com()
+	{
+		if (p)
+			p->Release();
+	}
+	T **operator&() { return &p; }
+	T *operator->() { return p; }
+	explicit operator bool() const { return p != nullptr; }
+};
+
+struct ComInit {
+	bool un;
+	ComInit() { un = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)); }
+	~ComInit()
+	{
+		if (un)
+			CoUninitialize();
+	}
+};
+
+// The desktop voices, then the OneCore ones (Windows 10 and 11's), each name once
+const wchar_t *VOICE_KEYS[] = {L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices",
+			       L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices"};
+
+// Calls `fn(name, token)` for every voice until it returns true.
+template<class F> void each_voice(F fn)
+{
+	QStringList seen;
+	for (const wchar_t *key : VOICE_KEYS) {
+		Com<ISpObjectTokenCategory> cat;
+		if (FAILED(CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL, IID_ISpObjectTokenCategory,
+					    (void **)&cat)) ||
+		    FAILED(cat->SetId(key, FALSE)))
+			continue;
+		Com<IEnumSpObjectTokens> en;
+		ULONG count = 0;
+		if (FAILED(cat->EnumTokens(nullptr, nullptr, &en)) || FAILED(en->GetCount(&count)))
+			continue;
+		for (ULONG i = 0; i < count; i++) {
+			Com<ISpObjectToken> tok;
+			if (FAILED(en->Item(i, &tok)))
+				continue;
+			WCHAR *desc = nullptr;
+			if (FAILED(tok->GetStringValue(nullptr, &desc)) || !desc)
+				continue;
+			QString name = QString::fromWCharArray(desc);
+			CoTaskMemFree(desc);
+			if (name.isEmpty() || seen.contains(name))
+				continue;
+			seen << name;
+			if (fn(name, tok.p))
+				return;
+		}
+	}
+}
+
+} // namespace
+
+QStringList tts_voices()
+{
+	static std::mutex mu;
+	static QStringList voices;
+	static bool asked = false;
+	std::lock_guard<std::mutex> g(mu);
+	if (!asked) {
+		asked = true;
+		ComInit com;
+		each_voice([](const QString &name, ISpObjectToken *) {
+			voices << name;
+			return false;
+		});
+	}
+	return voices;
+}
+
+std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, int rate)
+{
+	if (text.trimmed().isEmpty())
+		return nullptr;
+	ComInit com;
+	Com<ISpVoice> v;
+	if (FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, (void **)&v)))
+		return nullptr;
+	if (!voice.isEmpty())
+		each_voice([&](const QString &name, ISpObjectToken *tok) {
+			if (name != voice)
+				return false;
+			if (FAILED(v->SetVoice(tok)))
+				st::warn("alerts: couldn't use the voice %s; the default speaks", voice.toUtf8().constData());
+			return true;
+		});
+	v->SetRate(std::clamp(rate, -10, 10));
+	v->SetVolume(100);
+	Com<IStream> mem;
+	if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &mem)))
+		return nullptr;
+	Com<ISpStream> out;
+	if (FAILED(CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_ISpStream, (void **)&out)))
+		return nullptr;
+	WAVEFORMATEX fmt = {};
+	fmt.wFormatTag = WAVE_FORMAT_PCM;
+	fmt.nChannels = 1;
+	fmt.nSamplesPerSec = 48000;
+	fmt.wBitsPerSample = 16;
+	fmt.nBlockAlign = 2;
+	fmt.nAvgBytesPerSec = 96000;
+	if (FAILED(out->SetBaseStream(mem.p, SPDFID_WaveFormatEx, &fmt)) || FAILED(v->SetOutput(out.p, TRUE)))
+		return nullptr;
+	std::wstring w = text.toStdWString();
+	// SPF_IS_NOT_XML: a viewer's "<volume level=...>" is read, not obeyed
+	HRESULT hr = v->Speak(w.c_str(), SPF_IS_NOT_XML | SPF_PURGEBEFORESPEAK, nullptr);
+	v->SetOutput(nullptr, FALSE);
+	if (FAILED(hr))
+		return nullptr;
+	STATSTG stat = {};
+	if (FAILED(mem->Stat(&stat, STATFLAG_NONAME)))
+		return nullptr;
+	size_t bytes = (size_t)std::min<ULONGLONG>(stat.cbSize.QuadPart, 96000ull * 120); // (2 minutes at most)
+	LARGE_INTEGER zero = {};
+	mem->Seek(zero, STREAM_SEEK_SET, nullptr);
+	std::vector<int16_t> s(bytes / 2);
+	ULONG got = 0;
+	if (s.empty() || FAILED(mem->Read(s.data(), (ULONG)(s.size() * 2), &got)))
+		return nullptr;
+	s.resize(got / 2);
+	auto pcm = std::make_shared<Pcm>();
+	pcm->rate = 48000;
+	pcm->l.resize(s.size());
+	// Voices come out at very different levels (some near full scale): each is brought to the
+	// built-in alert sounds' peak, so the voice volume means the same with every voice.
+	int peak = 1;
+	for (int16_t v : s)
+		peak = std::max(peak, std::abs((int)v));
+	float k = .52f / (peak / 32768.f);
+	for (size_t i = 0; i < s.size(); i++)
+		pcm->l[i] = std::clamp(s[i] / 32768.f * k, -1.f, 1.f);
+	pcm->r = pcm->l;
+	return pcm;
+}
+
+#else
+
+QStringList tts_voices()
+{
+	return {};
+}
+
+std::shared_ptr<Pcm> tts_render(const QString &, const QString &, int)
+{
+	return nullptr;
+}
+
+#endif
+
+} // namespace ov
