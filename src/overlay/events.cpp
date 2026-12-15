@@ -67,6 +67,9 @@ const EvSub EV_SUBS[] = {
 	{"channel.bits.use", "1", "bits:read", false},
 	{"channel.charity_campaign.donate", "1", "channel:read:charity", false},
 	{"channel.shoutout.receive", "1", "moderator:read:shoutouts", true},
+	// the Activity dock's (alerts leave them out)
+	{"channel.channel_points_automatic_reward_redemption.add", "2", "channel:read:redemptions", false},
+	{"channel.ad_break.begin", "1", "channel:read:ads", false},
 };
 
 void ev_open(const QString &url, bool fresh);

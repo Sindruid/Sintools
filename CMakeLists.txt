@@ -90,6 +90,12 @@ target_sources(
     src/screen/screen.hpp
     src/ads/dock.cpp
     src/ads/dock.hpp
+    src/activity/activity.cpp
+    src/activity/activity.hpp
+    src/activity/collect.cpp
+    src/activity/collect.hpp
+    src/activity/dock.cpp
+    src/activity/dock.hpp
     src/streaminfo/service.cpp
     src/streaminfo/service.hpp
     src/streaminfo/dock.cpp

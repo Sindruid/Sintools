@@ -1,6 +1,9 @@
 // What the settings page asks of Sintools Alerts (alert-source.cpp). Any thread.
 #pragma once
 
+#include <QHash>
+#include <QString>
+
 #include <string>
 
 namespace ov {
@@ -15,5 +18,8 @@ std::string alert_file_ext(bool image, const std::string &bytes);
 // "test" (a made-up alert of `kind` on every Sintools Alerts source), "skip" (the one on screen
 // goes), "replay" (the last real one again), "clear" (the waiting ones go). False: unknown.
 bool alerts_do(const std::string &what, const std::string &kind);
+// UI thread: this alert on every Sintools Alerts source, queued like a real one (the Activity dock's
+// Replay alert). `vars` are its text's {vars}. -> how many sources took it.
+int alerts_show(const QString &kind, const QString &name, const QString &msg, const QHash<QString, QString> &vars);
 
 } // namespace ov

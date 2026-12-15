@@ -1,8 +1,9 @@
 # Sintools plugin
 
-An OBS Studio plugin (Windows, OBS 32+) with four docks, all in **Docks → Sintools** and all native Qt (no browser):
+An OBS Studio plugin (Windows, OBS 32+) with five docks, all in **Docks → Sintools** and all native Qt (no browser):
 
 - **Chat+**: Twitch and Kick chat in one dock, with moderation, an activity feed and a chat sound that only you hear.
+- **Activity**: follows, subs, gifts, raids, cheers and the rest in a list of their own, for when chat moves too fast to spot them.
 - **Stream Info**: your title, category and tags on Twitch, Kick or both at once.
 - **Multistream**: more platforms at once (Kick, YouTube, Facebook, any RTMP, RTMPS, SRT or RIST server), next to OBS's own stream and without encoding again.
 - **Ads**: run an ad on Twitch and Kick at once, see when Twitch's next auto ad is, and snooze it.
@@ -11,7 +12,7 @@ It also adds sources for your scenes, drawn natively and not as browser sources:
 
 It replaces three separate plugins from this repo (`streaminfo`, `multistream` and `ears`). The installer removes them. Their settings move in by themselves the first time it loads (see *Where things are kept*).
 
-**Tools → Sintools: Settings** opens the settings page in your browser. It has the Twitch and Kick sign-in, every Chat+ setting with a preview, the chat overlays' look and Screen chat's link, every alert setting with a preview, the update check, and Uninstall.
+**Tools → Sintools: Settings** opens the settings page in your browser. It has the Twitch and Kick sign-in, every Chat+ setting with a preview, the Activity dock's settings, the chat overlays' look and Screen chat's link, every alert setting with a preview, the update check, and Uninstall.
 
 Its page is [sindruid.com/streamtools/sintools](https://sindruid.com/streamtools/sintools) (`sindruidToolsPage` in `streamtools/backend/src/pages.js`, product `sintools`). The backend also serves its sign-in and update check.
 
@@ -46,6 +47,20 @@ CallVendorRequest {
 }
 // responseData.responseData: { ok: true }, or { ok: false, error: "file not found" }
 ```
+
+## Activity
+
+**Docks → Sintools → Activity.** One line per event: the time, the platform, a coloured tag, who and what (the amount in bold), and the viewer's message under it. It's meant for channels whose chat moves too fast to catch these in Chat+'s activity feed.
+
+- **What it shows:** Twitch and Kick follows, subs, resubs, gift subs, gift bombs (with who got them, on one line), raids, Kick hosts, cheers, Kicks, channel-point redemptions, emote unlocks and other automatic rewards, hype trains (start, each level, end and the top contributor), power-ups, charity, shoutouts, ad breaks, watch streaks and first messages.
+- **No sockets of its own.** It listens to the ones Sintools Alerts uses (`overlay/events.cpp` and the shared chat feed): Twitch's and Kick's anonymous chat, Twitch's EventSub with the sign-in (the signed-in channel's) and Kick's follows through sindruid.com. Kick's follows are only asked for while follows are shown. EventSub also carries `channel.channel_points_automatic_reward_redemption.add` and `channel.ad_break.begin` for it; Alerts ignores them.
+- **The dock:** search, a filter menu (each kind, only unread, only highlighted), **Mark all read**, **Pause** (new events wait, counted on the button) and the gear (**Settings…**, **Test event**, **Clear**). Scrolled away from the newest, the list holds still and a pill counts what came. Click a line to mark it read. Right-click it for **Replay alert** (on every Sintools Alerts source, through `ov::alerts_show`), **Copy name**, **Copy line**, **Open channel** and **Remove**.
+- **Drawn by hand** like Chat+: each line is laid out once per width and settings, and only the lines in view are painted. "Time ago" repaints every 30 s; nothing else ticks.
+- **Settings** are on the settings page (**Activity dock**), in `activity.json`, and the dock takes a change at once:
+  - **Events:** per kind, show or hide, its colour, a smallest amount, a highlight from an amount, and its sound.
+  - **Feed:** Twitch and Kick (a channel, or the signed-in one), newest on top or at the bottom, how many it keeps, what going live does (nothing, a divider or a clear), keeping the list after a restart (`activity-events.json`, saved at most 3 s after a change), unread marks and gift bomb recipients.
+  - **Look:** text size, spacing, the time (off, 12-hour, 24-hour, time ago), the platform icon, the tag, the colour bar, alternate rows, messages and how many lines, the toolbar, and the background and text colours (the OBS theme's by default).
+  - **Sound:** on or off, Chime, Low or an uploaded `.wav` (`activity-sound.wav`), its volume, and how often at most. It's played by Ears, so only you hear it.
 
 ## Stream Info
 
@@ -185,6 +200,7 @@ The settings page checks sindruid.com (`/streamtools/api/sindruidtools/update`) 
 - `streaminfo.json`: Stream Info's ticks, whether tags show, and recent titles.
 - `targets.json`: the Multistream destinations and hotkeys. Stream keys are encrypted with DPAPI.
 - `ads.json`: the Ads dock's ad length.
+- `activity.json`: the Activity dock's settings. `activity-events.json`: the events it keeps between restarts. `activity-sound.wav`: its uploaded sound.
 - `screen-overlay.json`: the Screen overlay's switches, place and hotkeys (show or hide, move, moderate), and its chat's settings (`source`).
 - `server.json`: the local page server's port and key (DPAPI), so the docks' addresses stay the same between runs, whether Screen chat is on and its port, and whether moderating from it is on and its moderation key (DPAPI).
 
@@ -209,6 +225,7 @@ For testing, use a portable OBS copy (not the real install):
 - `SINTOOLS_PAGES=<folder>`: serve the pages from that folder (live edits) instead of `data/`. The page server also starts with OBS then, and while Screen chat is on; otherwise it starts when the settings page opens.
 - `SINTOOLS_CHAT_TEST=1`: Chat+ opens its dock and shows a made-up chat. Nothing goes to Twitch or Kick: mod actions and sending play back what the platform would send.
 - `SINTOOLS_ADS_TEST=1`: the Ads dock floats open with a made-up schedule and Kick status. Run Ad and Snooze only pretend; nothing goes to Twitch or Kick.
+- `SINTOOLS_ACTIVITY_TEST=1`: the Activity dock floats open and gets a made-up event every 1.5 s. Any other value only floats it open.
 - `/settings/open` on the page server redirects to the settings page with its key.
 
 ## Layout
@@ -222,6 +239,7 @@ For testing, use a portable OBS copy (not the real install):
 | `src/chat/view.cpp` | The chat list, drawn by hand. |
 | `src/chat/api.cpp` | Moderation and API calls as the signed-in channel. |
 | `src/ads/dock.cpp` | The Ads dock (its calls go through Chat+'s `api.cpp`). |
+| `src/activity/` | The Activity dock (`dock.cpp`: the list, the toolbar and menus), what it hears (`collect.cpp`), and its kinds, settings and the settings page's side of them (`activity.cpp`). |
 | `../../obs-shared/sintools-chat/` | Sintools Chat, shared with OBSPETS (which builds a copy, `tools/sync-shared-chat.py`): the source (`engine.cpp`), its look (`look.cpp`), the chat sockets (`feed.cpp`, `twitch.cpp`, `kick.cpp`, `ws.cpp`), drawing a line with Qt (`chat-paint.cpp`) and on the GPU every frame (`gfx.cpp`, `data/overlay.effect`), and the pets' calls (`pet-link.hpp`). Chat+ uses its Twitch, Kick and WebSocket code too, and its images (`images.cpp`), worker threads (`async.cpp`), HTTP over OBS's libcurl (`net.cpp`) and helpers (`util.cpp`). |
 | `src/overlay/` | Sintools Alerts (`alert-source.cpp`, `paint.cpp`, `audio.cpp`, `alerts.hpp`), the EventSub socket and Kick follows (`events.cpp`), and what Sintools Chat asks this plugin for (`provider.cpp`: the sign-ins and channel badges). |
 | `src/ears.cpp` | The sound only you hear, and the obs-websocket vendor. |

@@ -467,6 +467,141 @@
 			</div>
 		</section>
 
+		<section class="card" id="activity">
+			<div class="card-head">
+				<h2>Activity dock</h2>
+				<button type="button" class="small" id="acShow">Show the dock</button>
+				<button type="button" class="small primary" id="acTest">Test event</button>
+			</div>
+
+			<div class="seg tabs" id="acTabs" role="tablist" aria-label="Activity dock settings">
+				<button type="button" role="tab" data-tab="events">Events</button>
+				<button type="button" role="tab" data-tab="feed">Feed</button>
+				<button type="button" role="tab" data-tab="look">Look</button>
+				<button type="button" role="tab" data-tab="sound">Sound</button>
+			</div>
+
+			<div data-acpane="events">
+				<div class="ac-ev ac-ev-head muted small"><span></span><span>Event</span><span>Colour</span><span>Min</span><span>Highlight at</span><span>Sound</span></div>
+				<div id="acEvents"></div>
+			</div>
+
+			<div data-acpane="feed">
+				<div class="set" data-ac="twitch" data-chan="twitchChannel">
+					<div class="set-name">Twitch</div>
+					<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" placeholder="Signed-in channel" aria-label="Twitch channel"><label class="toggle"><input type="checkbox" aria-label="Twitch"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="kick" data-chan="kickChannel">
+					<div class="set-name">Kick</div>
+					<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" placeholder="Signed-in channel" aria-label="Kick channel"><label class="toggle"><input type="checkbox" aria-label="Kick"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="newestTop">
+					<div class="set-name">Newest</div>
+					<div class="ctl seg" data-choices="true:On top,false:At the bottom"></div>
+				</div>
+				<div class="set" data-ac="keep">
+					<div class="set-name">Keep</div>
+					<div class="ctl seg" data-choices="100:100,250:250,500:500,1000:1,000,2500:2,500,5000:5,000"></div>
+				</div>
+				<div class="set" data-ac="onLive">
+					<div class="set-name">When you go live</div>
+					<div class="ctl seg" data-choices="0:Nothing,1:Add a divider,2:Clear"></div>
+				</div>
+				<div class="set" data-ac="persist">
+					<div class="set-name">Keep after restart</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Keep after restart"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="unread">
+					<div class="set-name">Mark new events unread</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Mark new events unread"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="groupGifts">
+					<div class="set-name">List gift bomb recipients</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="List gift bomb recipients"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set">
+					<div class="set-name">Feed</div>
+					<div class="ctl"><button type="button" class="small" id="acRead">Mark all read</button><button type="button" class="small" id="acClear">Clear</button></div>
+				</div>
+			</div>
+
+			<div data-acpane="look">
+				<div class="set" data-ac="textSize">
+					<div class="set-name">Text size</div>
+					<div class="ctl slider"><input type="range" min="8" max="24" step="1" aria-label="Text size"><span class="value"></span></div>
+				</div>
+				<div class="set" data-ac="density">
+					<div class="set-name">Spacing</div>
+					<div class="ctl seg" data-choices="0:Compact,1:Normal,2:Roomy"></div>
+				</div>
+				<div class="set" data-ac="time">
+					<div class="set-name">Time</div>
+					<div class="ctl seg" data-choices="0:Off,1:12-hour,2:24-hour,3:Time ago"></div>
+				</div>
+				<div class="set" data-ac="icon">
+					<div class="set-name">Platform icon</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Platform icon"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="tag">
+					<div class="set-name">Event tag</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Event tag"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="bar">
+					<div class="set-name">Colour bar</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Colour bar"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="altRows">
+					<div class="set-name">Alternate rows</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Alternate rows"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="messages">
+					<div class="set-name">Messages</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Messages"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="msgLines">
+					<div class="set-name">Message lines</div>
+					<div class="ctl seg" data-choices="1:1,2:2,3:3,5:5,0:All"></div>
+				</div>
+				<div class="set" data-ac="toolbar">
+					<div class="set-name">Toolbar</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Toolbar"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-ac="bg">
+					<div class="set-name">Background</div>
+					<div class="ctl"><input type="color" aria-label="Background colour"><button type="button" class="small ghost" data-theme>OBS theme</button></div>
+				</div>
+				<div class="set" data-ac="text">
+					<div class="set-name">Text</div>
+					<div class="ctl"><input type="color" aria-label="Text colour"><button type="button" class="small ghost" data-theme>OBS theme</button></div>
+				</div>
+			</div>
+
+			<div data-acpane="sound">
+				<div class="set" data-ac="sound">
+					<div class="set-name">Sound</div>
+					<div class="set-hint">Only you hear it. Pick which events under Events.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Activity sound"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" id="acSoundPick">
+					<div class="set-name">File</div>
+					<div class="set-hint" id="acSoundName"></div>
+					<div class="ctl"><div class="seg"><button type="button" data-v="chime">Chime</button><button type="button" data-v="low">Low</button><button type="button" data-v="*">Your own…</button></div><input type="file" accept=".wav,audio/wav,audio/x-wav" hidden id="acSoundUp"></div>
+				</div>
+				<div class="set" data-ac="volume">
+					<div class="set-name">Volume</div>
+					<div class="ctl"><div class="slider"><input type="range" min="0" max="100" step="5" aria-label="Activity sound volume"><span class="value"></span></div><button type="button" class="small" id="acPlay">Play</button></div>
+				</div>
+				<div class="set" data-ac="soundGap">
+					<div class="set-name">At most every</div>
+					<div class="ctl slider"><input type="range" min="0" max="10" step="0.5" aria-label="At most every"><span class="value"></span></div>
+				</div>
+			</div>
+
+			<div class="ac-foot">
+				<button type="button" class="small ghost" id="acReset">Reset the Activity dock</button>
+			</div>
+		</section>
+
 		<footer class="foot">
 			<button id="reset" type="button" class="ghost small">Reset Chat+ to defaults</button>
 			<span class="grow"></span>

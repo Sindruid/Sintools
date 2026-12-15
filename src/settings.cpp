@@ -4,6 +4,7 @@
 #include "chat/chat.hpp"
 #include "ears.hpp"
 #include "net.hpp"
+#include "activity/activity.hpp"
 #include "overlay/alerts.hpp"
 #include "overlay/sources.hpp"
 #include "engine.hpp"
@@ -996,7 +997,8 @@ HttpResp settings_api(const HttpReq &r)
 				 ",\"screenChat\":" + screen_chat_json() + ",\"overlay\":" + overlay_json() +
 				 ",\"chatLook\":" + chat_look_state() +
 				 ",\"alerts\":" + alerts_json() + ",\"alertKinds\":" + alert_kinds_json() +
-				 ",\"voices\":" + ov::tts_voices_json() + "}");
+				 ",\"voices\":" + ov::tts_voices_json() + ",\"activity\":" + act::page_json() +
+				 ",\"activityKinds\":" + act::page_kinds_json() + "}");
 	}
 	if (p == "/settings/api/alerts/preview" && r.method == "GET") { // ?look=paper|onyx&kind=&w=&h=
 		HttpResp out;
@@ -1105,6 +1107,21 @@ HttpResp settings_api(const HttpReq &r)
 		else if (!ov::alerts_do(what, r.q("kind")))
 			return json_resp("{\"error\":\"unknown\"}", 404);
 		return json_resp("{\"ok\":true,\"alerts\":" + alerts_json() + "}");
+	}
+	if (p == "/settings/api/activity") // the Activity dock: a patch of activity.json's keys
+		return json_resp("{\"ok\":true,\"activity\":" + act::page_patch(r.body) + "}");
+	if (p == "/settings/api/activity/reset")
+		return json_resp("{\"ok\":true,\"activity\":" + act::page_reset() + "}");
+	if (p == "/settings/api/activity/do") { // ?what=test|clear|read|show|play
+		if (!act::page_do(r.q("what")))
+			return json_resp("{\"error\":\"unknown\"}", 404);
+		return json_resp("{\"ok\":true}");
+	}
+	if (p == "/settings/api/activity/file") { // a .wav as the body: the Activity dock's sound
+		std::string j = r.body.size() <= 24u * 1024 * 1024 ? act::page_sound_file(r.body) : "";
+		if (j.empty())
+			return json_resp("{\"error\":\"That isn't a .wav file OBS can read.\"}", 400);
+		return json_resp("{\"ok\":true,\"activity\":" + j + "}");
 	}
 	if (p == "/settings/api/dock") { // show the Chat+ dock (it may be closed)
 		chat_dock_show();

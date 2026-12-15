@@ -1,4 +1,4 @@
-// Sintools' alerts' events, beside the shared chat feed (feed.hpp): Twitch's over EventSub and
+// Sintools Alerts' and the Activity dock's events, beside the shared chat feed (feed.hpp): Twitch's over EventSub and
 // Kick's follows through sindruid.com. UI thread, except want_events() and want_kick_follows().
 #pragma once
 
@@ -15,7 +15,8 @@ namespace ov {
 // The signed-in Twitch channel's EventSub events, whatever channel the overlay shows:
 // channel.follow, channel.channel_points_custom_reward_redemption.add,
 // channel.hype_train.begin/progress/end, channel.bits.use, channel.charity_campaign.donate and
-// channel.shoutout.receive. One socket for every overlay; each type the sign-in has no scope for is
+// channel.shoutout.receive, and for the Activity dock
+// channel.channel_points_automatic_reward_redemption.add and channel.ad_break.begin. One socket for every overlay; each type the sign-in has no scope for is
 // left out (and logged). A follow comes once per follower per OBS run.
 struct EventLink {
 	std::function<void(const QString &type, const QJsonObject &event)> on_event; // UI thread

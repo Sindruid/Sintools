@@ -1506,4 +1506,23 @@ bool alerts_do(const std::string &what, const std::string &kind)
 	return true;
 }
 
+int alerts_show(const QString &kind, const QString &name, const QString &msg, const QHash<QString, QString> &vars)
+{
+	if (!st::ALERT_KIND_COUNT || kind.isEmpty())
+		return 0;
+	auto uis = live_uis();
+	for (auto &u : uis) {
+		Alert a;
+		a.kind = kind;
+		a.name = name.isEmpty() ? QString("Someone") : name;
+		a.msg = msg;
+		a.v = vars;
+		a.made_up = true; // (asked for: no smallest amount, no pet check)
+		u->q.push_back(std::move(a));
+		if (!u->busy)
+			u->next();
+	}
+	return (int)uis.size();
+}
+
 } // namespace ov

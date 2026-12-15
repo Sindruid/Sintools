@@ -1,5 +1,5 @@
 /*
-Sintools: Chat+, Stream Info, Multistream and Ads for OBS Studio
+Sintools: Chat+, Activity, Stream Info, Multistream and Ads for OBS Studio
 Copyright (C) 2026 Sindruid
 
 This program is free software; you can redistribute it and/or modify it under the terms of the GNU
@@ -14,18 +14,20 @@ You should have received a copy of the GNU General Public License along with thi
 not, see <https://www.gnu.org/licenses/>
 */
 
-// One plugin, four docks (Docks → Sintools) and two sources, all native (no browser):
+// One plugin, five docks (Docks → Sintools) and two sources, all native (no browser):
 //  - Chat+ (chat/): Twitch and Kick chat with moderation, the activity feed, and a chat sound only
 //    you hear (ears.cpp);
 //  - Stream Info (streaminfo/): the title, category and tags on Twitch and Kick at once;
 //  - Multistream (multistream/): OBS's own stream to more platforms, without encoding again;
 //  - Ads (ads/): Twitch's next scheduled ad, Run Ad and Snooze; Kick's ad breaks;
+//  - Activity (activity/): follows, subs, gifts, raids, cheers and the rest, in a list of their own;
 //  - the sources Sintools Chat and Sintools Alerts (overlay/): chat and alerts on stream;
 //  - Sintools Hex Backdrop and the Hex Wave transition (hex/): the Onyx hex menu handoff.
 // Chat+, Stream Info and Ads share one sign-in (streaminfo/service.cpp, Stream Tools on sindruid.com).
 // The settings page (settings.cpp, data/settings/) holds Chat+'s settings, the sign-in and the
 // Update card (core/updater.cpp).
 
+#include "activity/dock.hpp"
 #include "ads/dock.hpp"
 #include "chat/chat.hpp"
 #include "ears.hpp"
@@ -58,7 +60,7 @@ OBS_DECLARE_MODULE()
 
 MODULE_EXPORT const char *obs_module_description(void)
 {
-	return "Sintools: Chat+ (Twitch and Kick chat with moderation), Stream Info (title, category and tags "
+	return "Sintools: Chat+ (Twitch and Kick chat with moderation), Activity (follows, subs, raids and the rest), Stream Info (title, category and tags "
 	       "on Twitch and Kick at once), Multistream (more platforms without encoding again) and Ads (Run Ad, "
 	       "the next scheduled ad).";
 }
@@ -73,6 +75,7 @@ static const char *MENU = "Sintools: Settings";
 static QPointer<si::Dock> info_dock;
 static QPointer<ms::Dock> multi_dock;
 static QPointer<ads::Dock> ads_dock;
+static QPointer<act::Dock> activity_dock;
 
 static void on_event(enum obs_frontend_event ev, void *)
 {
@@ -92,6 +95,8 @@ static void on_event(enum obs_frontend_event ev, void *)
 		scr::loaded(); // (after the chat engine: the screen overlay draws a Sintools Chat)
 		if (ads_dock)
 			ads_dock->obs_ready(); // (after Chat+: its workers make the calls)
+		if (activity_dock)
+			activity_dock->obs_ready(); // (after the overlays: it shares their sockets)
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
 		// OBS has set its stream encoders up by now, so every destination shares them.
@@ -99,6 +104,8 @@ static void on_event(enum obs_frontend_event ev, void *)
 			multi_dock->update_main();
 		m.main_started();
 		st::updater_output_changed();
+		if (activity_dock)
+			activity_dock->stream_started();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
 		// Only a deliberate Stop gets here (libobs signals "stopping" from obs_output_stop alone).
@@ -133,6 +140,9 @@ static void on_event(enum obs_frontend_event ev, void *)
 		if (ads_dock)
 			ads_dock->shutdown();
 		ads_dock = nullptr;
+		if (activity_dock)
+			activity_dock->shutdown(); // (before the overlays' sockets stop)
+		activity_dock = nullptr;
 		scr::exit(); // (before the chat engine stops: it frees its Sintools Chat)
 		ov::exit();
 		st::chat_exit();
@@ -195,6 +205,8 @@ bool obs_module_load(void)
 		ov::account_changed();
 		if (ads_dock)
 			ads_dock->account_changed();
+		if (activity_dock)
+			activity_dock->account_changed();
 	};
 
 	// Multistream
@@ -236,6 +248,15 @@ bool obs_module_load(void)
 		st::warn("couldn't add the Ads dock");
 	} else {
 		ads_dock = ad;
+	}
+
+	// Activity (the events, away from chat; it shares Sintools Alerts' sockets)
+	auto *av = new act::Dock();
+	if (!sintools::add_dock("activity", "Activity", av)) {
+		delete av;
+		st::warn("couldn't add the Activity dock");
+	} else {
+		activity_dock = av;
 	}
 
 	st::updater_start();

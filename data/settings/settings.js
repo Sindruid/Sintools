@@ -11,6 +11,9 @@
 //   POST /settings/api/alerts/do    ?what=test|skip|replay|pause|resume|clear&kind=
 //   POST /settings/api/alerts/reset ?part=all|paper|onyx
 //   GET  /settings/api/alerts/preview?look=&kind=   a PNG of that alert
+//   POST /settings/api/activity     the Activity dock's settings: {"keep": 500} | {"kinds": {"raid": {"min": 50}}}
+//   POST /settings/api/activity/do  ?what=test|clear|read|show|play
+//   POST /settings/api/activity/reset, /settings/api/activity/file (a .wav as the body)
 // The Update card and the Uninstall dialog are update.js's and uninstall.js's.
 'use strict';
 
@@ -182,6 +185,9 @@
 	}
 
 	function fmt(k, v) {
+		if (k === 'ac.textSize') return v + ' px';
+		if (k === 'ac.volume') return v + '%';
+		if (k === 'ac.soundGap') return +v === 0 ? 'Always' : (+v).toFixed(1).replace(/\.0$/, '') + ' s';
 		if (['scale', 'speed', 'volume', 'ttsVolume', 'ttsRate', 'hold', 'gap', 'al.hold', 'al.volume'].includes(k)) return fmtAl(k, v);
 		if (k === 'textSize') return v + ' px';
 		if (k === 'soundVolume') return v + '%';
@@ -1068,6 +1074,177 @@
 		}
 	}
 
+	// ------------------------------------------------------------ the Activity dock
+
+	let ac = null, acBusy = 0, acChain = Promise.resolve();
+	let acTab = (() => { try { return localStorage.getItem('activityTab') || 'events'; } catch { return 'events'; } })();
+
+	function acChange(patch) {
+		merge(ac, patch);
+		renderActivity();
+		saved('busy', 'Saving…');
+		acBusy++;
+		acChain = acChain.then(async () => {
+			try {
+				const j = await api('activity', { method: 'POST', body: patch });
+				if (acBusy === 1 && j.activity) ac = j.activity;
+				saved('ok', 'Saved');
+			} catch (e) {
+				saved('err', e.status ? 'Not saved' : "Can't reach OBS");
+			} finally {
+				acBusy--;
+				renderActivity();
+			}
+		});
+	}
+
+	async function acDo(what, done) {
+		try {
+			await api('activity/do', { method: 'POST', query: { what } });
+			if (done) toast(done);
+		} catch (e) {
+			toast(e.status ? e.message : "Can't reach OBS", true);
+		}
+	}
+
+	function buildActivity() {
+		$('#acEvents').replaceChildren(...(state.activityKinds || []).map(k => {
+			const row = document.createElement('div');
+			row.className = 'ac-ev';
+			row.dataset.kind = k.id;
+			const num = key => k.unit ? `<div class="ac-num"><input type="number" data-e="${key}" min="0" max="100000000" step="1" placeholder="${key === 'min' ? 'Any' : 'Off'}" aria-label="${esc(k.label)} ${key}"><span>${esc(k.unit)}</span></div>` : '<span></span>';
+			row.innerHTML = `
+				<label class="toggle"><input type="checkbox" data-e="show" aria-label="${esc(k.label)}"><span class="toggle-track"></span></label>
+				<div class="ac-ev-name">${esc(k.label)}</div>
+				<input type="color" data-e="color" aria-label="${esc(k.label)} colour">
+				${num('min')}
+				${num('highlight')}
+				<label class="toggle snd"><input type="checkbox" data-e="sound" aria-label="${esc(k.label)} sound"><span class="toggle-track"></span></label>`;
+			const put = (key, v) => acChange({ kinds: { [k.id]: { [key]: v } } });
+			for (const key of ['show', 'sound']) row.querySelector(`[data-e="${key}"]`).onchange = e => put(key, e.target.checked);
+			row.querySelector('[data-e="color"]').onchange = e => put('color', e.target.value);
+			for (const inp of row.querySelectorAll('input[type=number]'))
+				inp.onchange = () => put(inp.dataset.e, Math.max(0, Math.round(+inp.value || 0)));
+			return row;
+		}));
+	}
+
+	function renderActivity() {
+		if (!ac) return;
+		for (const b of $$('#acTabs button')) {
+			const on = b.dataset.tab === acTab;
+			b.classList.toggle('on', on);
+			b.setAttribute('aria-selected', String(on));
+		}
+		for (const el of $$('#activity [data-acpane]')) el.hidden = el.dataset.acpane !== acTab;
+		for (const set of $$('#activity [data-ac]')) {
+			const k = set.dataset.ac, v = ac[k];
+			const box = set.querySelector('input[type=checkbox]'), r = set.querySelector('input[type=range]');
+			const col = set.querySelector('input[type=color]'), text = set.querySelector('input[type=text]');
+			if (box) box.checked = !!v;
+			if (r && document.activeElement !== r) { r.value = v; paintRange(r, 'ac.' + k); }
+			if (col && document.activeElement !== col) col.value = v || (k === 'bg' ? '#1f1f23' : '#efeff1');
+			if (text && document.activeElement !== text) text.value = ac[set.dataset.chan] ?? '';
+			if (text) text.disabled = !v;
+			const theme = set.querySelector('[data-theme]');
+			if (theme) theme.hidden = !v;
+			for (const b of set.querySelectorAll('.seg button')) b.classList.toggle('on', String(v) === b.dataset.v);
+		}
+		$('#activity [data-ac="msgLines"]').classList.toggle('off', !ac.messages);
+		for (const k of ['volume', 'soundGap']) $(`#activity [data-ac="${k}"]`).classList.toggle('off', !ac.sound);
+		$('#acSoundPick').classList.toggle('off', !ac.sound);
+		const own = ac.soundFile !== 'chime' && ac.soundFile !== 'low';
+		for (const b of $$('#acSoundPick .seg button')) {
+			b.classList.toggle('on', b.dataset.v === '*' ? own : b.dataset.v === ac.soundFile);
+			if (b.dataset.v === '*') b.textContent = own ? 'Your own (replace…)' : 'Your own…';
+		}
+		$('#acSoundName').textContent = own ? ac.soundName : '';
+		$('#acSoundName').hidden = !own;
+		$('#acRead').disabled = !ac.unread;
+		for (const row of $$('#acEvents .ac-ev')) {
+			const e = ac.kinds?.[row.dataset.kind] || {};
+			row.classList.toggle('off', !e.show);
+			row.querySelector('[data-e="show"]').checked = !!e.show;
+			row.querySelector('[data-e="sound"]').checked = !!e.sound;
+			const col = row.querySelector('[data-e="color"]');
+			if (document.activeElement !== col) col.value = e.color || '#ffffff';
+			for (const inp of row.querySelectorAll('input[type=number]'))
+				if (document.activeElement !== inp) inp.value = e[inp.dataset.e] || '';
+		}
+	}
+
+	function bindActivity() {
+		for (const b of $$('#acTabs button')) {
+			b.onclick = () => {
+				acTab = b.dataset.tab;
+				try { localStorage.setItem('activityTab', acTab); } catch { /* no storage */ }
+				renderActivity();
+			};
+		}
+		$('#acTest').onclick = () => acDo('test');
+		$('#acShow').onclick = () => acDo('show');
+		$('#acRead').onclick = () => acDo('read');
+		$('#acClear').onclick = () => { if (confirm('Clear the Activity dock?')) acDo('clear'); };
+		$('#acPlay').onclick = () => acDo('play');
+		$('#acReset').onclick = async () => {
+			if (!confirm('Put every Activity dock setting back to the defaults?')) return;
+			try {
+				ac = (await api('activity/reset', { method: 'POST' })).activity;
+				renderActivity();
+				toast('The Activity dock is back to the defaults.');
+			} catch { toast("Can't reach OBS", true); }
+		};
+		const up = $('#acSoundUp');
+		for (const b of $$('#acSoundPick .seg button')) b.onclick = () => (b.dataset.v === '*' ? up.click() : acChange({ soundPick: b.dataset.v, soundFile: b.dataset.v }));
+		up.onchange = async () => {
+			const f = up.files?.[0];
+			up.value = '';
+			if (!f) return;
+			if (f.size > 24 * 1024 * 1024) { toast('That file is over 24 MB.', true); return; }
+			saved('busy', 'Uploading…');
+			try {
+				const r = await fetch(`/settings/api/activity/file?${new URLSearchParams({ k: KEY })}`, { method: 'POST', body: f, cache: 'no-store' });
+				const j = await r.json().catch(() => ({}));
+				if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status });
+				ac = j.activity;
+				saved('ok', 'Saved');
+				renderActivity();
+			} catch (e) {
+				saved('err', 'Not saved');
+				toast(e.status ? e.message : "Can't reach OBS", true);
+			}
+		};
+		for (const set of $$('#activity [data-ac]')) {
+			const k = set.dataset.ac;
+			const put = v => acChange({ [k]: v });
+			const box = set.querySelector('input[type=checkbox]'), r = set.querySelector('input[type=range]');
+			const col = set.querySelector('input[type=color]'), text = set.querySelector('input[type=text]');
+			const seg = set.querySelector('.seg[data-choices]'), theme = set.querySelector('[data-theme]');
+			if (box) box.onchange = () => put(box.checked);
+			if (r) { r.oninput = () => paintRange(r, 'ac.' + k); r.onchange = () => put(+r.value); }
+			if (col) col.onchange = () => put(col.value);
+			if (theme) theme.onclick = () => put('');
+			if (text) {
+				const ck = set.dataset.chan;
+				let t = null;
+				const commit = () => { clearTimeout(t); if (text.value.trim() !== (ac[ck] ?? '')) acChange({ [ck]: text.value.trim() }); };
+				text.oninput = () => { clearTimeout(t); t = setTimeout(commit, 900); };
+				text.onchange = commit;
+			}
+			if (seg) {
+				for (const pair of seg.dataset.choices.split(/,(?=[^,]*:)/)) {
+					const [v, label] = pair.split(':');
+					const b = document.createElement('button');
+					b.type = 'button';
+					b.dataset.v = v;
+					b.textContent = label;
+					b.onclick = () => put(v === 'true' ? true : v === 'false' ? false : +v);
+					seg.append(b);
+				}
+			}
+		}
+	}
+
 	function renderVersion() {
 		const u = window.SINTOOLS_UPDATE_STATE?.();
 		$('#version').textContent = `Version ${state.version}` + (u?.available ? ` · ${u.latest} is out` : u?.checked ? ' · up to date' : '');
@@ -1097,6 +1274,10 @@
 			if (!alBusy && state.alerts) al = state.alerts;
 			if (first && al) { buildEvents(); preview(); }
 			renderAlerts();
+			const firstAc = !ac;
+			if (!acBusy && state.activity) ac = state.activity;
+			if (firstAc && ac) buildActivity();
+			renderActivity();
 			renderVersion();
 		} catch (e) {
 			if (e.status === 403) banner('This page is out of date: open it again from OBS (Tools → Sintools: Settings).');
@@ -1118,6 +1299,7 @@
 		bindOverlay();
 		bindChatLook();
 		bindAlerts();
+		bindActivity();
 		await refresh();
 		// the section to show: #chat, or ?s=chat (from /settings/open?s=chat)
 		const sec = location.hash.slice(1) || new URLSearchParams(location.search).get('s') || '';

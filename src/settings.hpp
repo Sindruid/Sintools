@@ -19,6 +19,10 @@
 // POST /settings/api/alerts/file?kind=&slot=sound|image   the file as the body (24 MB at most)
 // POST /settings/api/alerts/do?what=test|skip|replay|pause|resume|clear&kind=
 // GET  /settings/api/alerts/preview?look=paper|onyx&kind=&w=&h=   a PNG of that alert
+// POST /settings/api/activity                 a patch of the Activity dock's settings (activity.hpp)
+// POST /settings/api/activity/reset           its settings back to the defaults
+// POST /settings/api/activity/do?what=test|clear|read|show|play
+// POST /settings/api/activity/file            a .wav as the body: its sound
 #pragma once
 
 #include "server.hpp"

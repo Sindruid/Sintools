@@ -295,3 +295,21 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .al-ev-body .set:first-of-type { border-top: 0; }
 .al-ev-body .file { font-size: 12px; color: var(--muted); max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .al-ev-body code { font: 12px ui-monospace, Consolas, monospace; color: var(--text); }
+
+/* ---- the Activity dock's card ---- */
+.ac-ev { display: grid; grid-template-columns: 40px 1fr 52px 150px 150px 52px; gap: 12px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+.ac-ev:first-child, .ac-ev-head + #acEvents .ac-ev:first-child { border-top: 0; }
+.ac-ev-head { padding: 0 0 6px; border-top: 0; }
+.ac-ev-name { font-weight: 600; font-size: 13.5px; }
+.ac-ev.off .ac-ev-name { color: var(--faint); }
+.ac-ev input[type=color] { width: 40px; height: 26px; padding: 2px; background: var(--bg); border: 1px solid var(--line2); cursor: pointer; }
+.ac-num { display: flex; align-items: center; gap: 6px; }
+.ac-num input { width: 84px; }
+.ac-num span { font-size: 12px; color: var(--muted); }
+.ac-ev .toggle.snd { justify-self: start; }
+.ac-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+#activity .set input[type=text] { width: 180px; }
+@media (max-width: 760px) {
+	.ac-ev { grid-template-columns: 40px 1fr 44px 110px 110px 44px; gap: 8px; }
+	.ac-num input { width: 64px; }
+}
