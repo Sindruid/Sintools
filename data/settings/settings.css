@@ -313,3 +313,46 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 	.ac-ev { grid-template-columns: 40px 1fr 44px 110px 110px 44px; gap: 8px; }
 	.ac-num input { width: 64px; }
 }
+
+/* Direct Mic */
+.dm-steps { margin: 2px 0 0; padding-left: 20px; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+.dm-steps b, .dm-steps i { color: var(--text); }
+
+/* ---- the menu: one section at a time, and Find a setting ---- */
+.rail { max-height: calc(100vh - 104px); overflow-y: auto; scrollbar-width: thin; }
+.nav { padding: 12px; }
+.find { position: relative; display: flex; align-items: center; }
+.find svg { position: absolute; left: 10px; width: 15px; height: 15px; color: var(--muted); pointer-events: none; }
+.find input { width: 100%; padding: 8px 34px 8px 32px; background: var(--well); }
+.find input::-webkit-search-cancel-button { display: none; }
+.find kbd { position: absolute; right: 8px; font: 11px ui-monospace, Consolas, monospace; color: var(--faint); border: 1px solid var(--line2); padding: 0 5px; }
+.find input:focus + kbd, .find input:not(:placeholder-shown) + kbd { display: none; }
+.find-results { margin-top: 8px; display: flex; flex-direction: column; max-height: 360px; overflow-y: auto; }
+.find-results button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; background: none; border: 0; border-left: 2px solid transparent; padding: 6px 10px; cursor: pointer; }
+.find-results button:hover, .find-results button.on { background: var(--hover); border-left-color: var(--accent); }
+.find-results .fr-name { font-size: 13px; font-weight: 600; }
+.find-results .fr-where { font-size: 11.5px; color: var(--muted); }
+.find-results mark { background: var(--accent-dim); color: var(--text); }
+.find-results .fr-none { padding: 6px 10px; font-size: 12.5px; color: var(--muted); }
+.pages { display: flex; flex-direction: column; margin-top: 10px; }
+.pages > button { display: flex; flex-direction: column; align-items: flex-start; gap: 0; text-align: left; background: none; border: 0; border-left: 2px solid transparent; padding: 7px 10px; cursor: pointer; }
+.pages > button:hover { background: var(--hover); }
+.pages > button.on { background: var(--panel2); border-left-color: var(--accent); }
+.pg-name { font-size: 14px; font-weight: 600; }
+.pages > button:not(.on) .pg-name { color: var(--muted); }
+.pages > button:hover .pg-name { color: var(--text); }
+.pg-sub { font-size: 11.5px; color: var(--faint); }
+.subnav { display: flex; flex-direction: column; padding: 2px 0 6px 22px; }
+.subnav a { font-size: 12.5px; color: var(--muted); padding: 3px 0; }
+.subnav a.on { color: var(--text); }
+.find-active .pages { display: none; }
+@keyframes flash { from { background: var(--accent-dim); } to { background: transparent; } }
+.flash { animation: flash 1.8s ease-out; }
+@media (max-width: 900px) {
+	.rail { max-height: none; overflow: visible; }
+	.pages { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+	.pages > button { border-left: 0; border-bottom: 2px solid transparent; }
+	.pages > button.on { border-bottom-color: var(--accent); }
+	.pg-sub, .subnav { display: none; }
+}
+.content .card { scroll-margin-top: 96px; }

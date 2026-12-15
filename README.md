@@ -8,11 +8,11 @@ An OBS Studio plugin (Windows, OBS 32+) with five docks, all in **Docks → Sint
 - **Multistream**: more platforms at once (Kick, YouTube, Facebook, any RTMP, RTMPS, SRT or RIST server), next to OBS's own stream and without encoding again.
 - **Ads**: run an ad on Twitch and Kick at once, see when Twitch's next auto ad is, and snooze it.
 
-It also adds sources for your scenes, drawn natively and not as browser sources: **Sintools Chat** (chat on stream) and **Sintools Alerts** (follows, subs, raids and the rest). And a transition with its backdrop: **Hex Wave** and **Sintools Hex Backdrop**, the Onyx hex menu handoff (see *Hex Wave* below).
+It also adds sources for your scenes, drawn natively and not as browser sources: **Sintools Chat** (chat on stream) and **Sintools Alerts** (follows, subs, raids and the rest). **Sintools Direct Mic** brings your mic in from AudioCleaner without a virtual cable (see *Sintools Direct Mic* below). And a transition with its backdrop: **Hex Wave** and **Sintools Hex Backdrop**, the Onyx hex menu handoff (see *Hex Wave* below).
 
 It replaces three separate plugins from this repo (`streaminfo`, `multistream` and `ears`). The installer removes them. Their settings move in by themselves the first time it loads (see *Where things are kept*).
 
-**Tools → Sintools: Settings** opens the settings page in your browser. It has the Twitch and Kick sign-in, every Chat+ setting with a preview, the Activity dock's settings, the chat overlays' look and Screen chat's link, every alert setting with a preview, the update check, and Uninstall.
+**Tools → Sintools: Settings** opens the settings page in your browser. A menu on the left shows one section at a time (Chat+, Chat overlays, Alerts, Activity dock, Direct Mic), and **Find a setting** (or `/`) searches every setting, then opens its section and tab and lights it up. It has the Twitch and Kick sign-in, every Chat+ setting with a preview, the Activity dock's settings, the chat overlays' look and Screen chat's link, every alert setting with a preview, the Direct Mic setup, the update check, and Uninstall.
 
 Its page is [sindruid.com/streamtools/sintools](https://sindruid.com/streamtools/sintools) (`sindruidToolsPage` in `streamtools/backend/src/pages.js`, product `sintools`). The backend also serves its sign-in and update check.
 
@@ -141,6 +141,17 @@ The Onyx hex menu handoff (from Onyx2D-Small's main menu), as a transition and a
 - Carrying a wave over mid-switch needs OBS 32.1 or newer. From 32.1, a new switch first cuts the running one to its destination, so the wave starts from what's on screen.
 - **Moving a collection over:** `python tools/obs/native-hex.py --write`, with OBS closed (see the script).
 
+## Sintools Direct Mic (source)
+
+Your mic from **AudioCleaner** straight into OBS, with no virtual cable. AudioCleaner is Sindruid's Windows mic cleaner (AI noise removal, a room-noise cleaner, low cut, gate, compressor). It isn't released yet, so the settings page's **Direct Mic** card explains it, gives the setup and says it's unreleased, with no link. Link it there once AudioCleaner is out.
+
+- **How:** AudioCleaner still plays the clean mic into its virtual cable for Discord and other apps. It also writes every cleaned 10 ms block into shared memory (`Local\AudioCleaner.DirectMic`), stamped with the moment it was spoken: the mic's own capture time, less the cleaning's delay. The source reads that on one thread that waits on AudioCleaner's event, and hands it to OBS with those timestamps.
+- **Why:** it skips the cable's output buffer and a Windows audio engine pass. And OBS places the voice when it was said, not when it arrived, because a WASAPI source with *Use device timestamps* off stamps arrival less the packet length. Measured on this PC against the cable (Safety buffer None) on the same samples: the voice gets to OBS 22 ms sooner, and OBS places it 37 ms closer to when it was spoken.
+- **Clock drift:** the mic runs on its own crystal (the AT2020USB+ is 43 ppm off the PC, about 2.6 ms a minute) and OBS counts samples. The reader keeps a sample clock. When the clock is more than 1 ms off the stamps, it adds or drops up to 24 samples in a near-silent block, or one sample a block over speech once it's 5 ms off. More than 60 ms off, it starts the clock over (logged).
+- **USB timestamps:** WASAPI says a capture packet's timestamp is its first frame's, but the AT2020USB+ stamps the end. A packet arrived ~3 ms after its stamp. So AudioCleaner takes the packet length off a stamp that is less than a packet old.
+- **The contract:** the shared memory's layout is in AudioCleaner's `src/AudioCleaner/Core/DirectMicFeed.cs` and in `src/directmic/directmic.cpp`. Change both together and bump the version. A reader that sees another version says so in the log and waits.
+- **Status:** the source's properties and the settings page (`GET /settings/api/directmic`) show whether AudioCleaner is feeding and how many ms after you speak your voice gets to OBS.
+
 ## Screen overlay
 
 Your chat in a see-through window over your game, drawn by Sintools itself (`src/screen/`): no second app and no browser. Your stream can't see it, even with Display Capture.
@@ -244,6 +255,7 @@ For testing, use a portable OBS copy (not the real install):
 | `src/overlay/` | Sintools Alerts (`alert-source.cpp`, `paint.cpp`, `audio.cpp`, `alerts.hpp`), the EventSub socket and Kick follows (`events.cpp`), and what Sintools Chat asks this plugin for (`provider.cpp`: the sign-ins and channel badges). |
 | `src/ears.cpp` | The sound only you hear, and the obs-websocket vendor. |
 | `src/hex/` | Hex Wave (`wave.cpp`: the transition and the handoff it drives) and Sintools Hex Backdrop (`backdrop.cpp`), drawn by `data/hex/*.effect`. |
+| `src/directmic/` | Sintools Direct Mic: reads AudioCleaner's shared-memory feed and hands it to OBS with its timestamps (`directmic.cpp`). |
 | `src/streaminfo/` | The sign-in (`service.cpp`: device sign-in, token renewal, the worker thread, Twitch and Kick calls) and the Stream Info dock. |
 | `src/multistream/` | The destinations (`targets.cpp`), Enhanced Broadcasting (`multitrack.cpp`) and the Multistream dock. |
 | `src/core/` | The local page server (and Screen chat's port) and the updater. |

@@ -30,6 +30,7 @@ not, see <https://www.gnu.org/licenses/>
 #include "activity/dock.hpp"
 #include "ads/dock.hpp"
 #include "chat/chat.hpp"
+#include "directmic/directmic.hpp"
 #include "ears.hpp"
 #include "hex/hex.hpp"
 #include "multistream/dock.hpp"
@@ -238,6 +239,9 @@ bool obs_module_load(void)
 	// Sintools Hex Backdrop and the Hex Wave transition: the Onyx hex handoff (hex/)
 	hex::register_sources();
 
+	// Sintools Direct Mic: the mic from AudioCleaner without a virtual cable (directmic/)
+	dm::register_source();
+
 	// Screen overlay: chat over your game, left out of captures (screen/)
 	scr::load();
 
@@ -286,6 +290,7 @@ void obs_module_unload(void)
 	st::server::stop();
 	si::Service::get().shutdown();
 	scr::unload();
+	dm::unload();
 	ov::unload();
 	st::chat_unload(); // (after the sign-in's worker: a Chat+ thread may be waiting on it for a token)
 	ms::Manager::get().shutdown();

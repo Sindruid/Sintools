@@ -84,6 +84,8 @@ target_sources(
     src/hex/hex.hpp
     src/hex/backdrop.cpp
     src/hex/wave.cpp
+    src/directmic/directmic.cpp
+    src/directmic/directmic.hpp
     src/screen/mod.cpp
     src/screen/mod.hpp
     src/screen/screen.cpp

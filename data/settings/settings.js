@@ -1293,6 +1293,211 @@
 		pollTimer = setTimeout(async () => { await refresh(); schedule(); }, ms ?? (gone ? 3000 : waiting ? 1500 : 8000));
 	}
 
+	// ------------------------------------------------------------ the menu: one section at a time, and Find a setting
+
+	const PAGES = ['chat', 'overlay', 'alerts', 'activity', 'directmic'];
+	let page = 'chat';
+	try { const p = localStorage.getItem('page'); if (PAGES.includes(p)) page = p; } catch { /* no storage */ }
+
+	const pageOf = el => el.closest('[data-page]')?.dataset.page;
+
+	function showPage(p, { top = true } = {}) {
+		if (!PAGES.includes(p)) return;
+		page = p;
+		try { localStorage.setItem('page', p); } catch { /* no storage */ }
+		for (const el of $$('[data-page]')) el.hidden = el.dataset.page !== p;
+		for (const b of $$('#pages [data-go]')) b.classList.toggle('on', b.dataset.go === p);
+		for (const n of $$('#pages .subnav')) n.hidden = n.dataset.for !== p;
+		if (top) window.scrollTo({ top: 0 });
+		spy();
+	}
+
+	// A section by id (#alerts, ?s=overlay, a card's id): its page, then scroll to it.
+	function goTo(id) {
+		const el = document.getElementById(id === 'chat' ? 'sec-chats' : id);
+		if (!el) return false;
+		const p = pageOf(el);
+		if (p) showPage(p, { top: false });
+		el.scrollIntoView({ block: 'start' });
+		return true;
+	}
+
+	// Chat+'s sub-menu follows the scroll.
+	function spy() {
+		const links = $$('#pages .subnav a');
+		if (page !== 'chat') { links.forEach(a => a.classList.remove('on')); return; }
+		let cur = links[0];
+		for (const a of links) {
+			const el = $(a.getAttribute('href'));
+			if (el && el.getBoundingClientRect().top < 140) cur = a;
+		}
+		if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 4) cur = links[links.length - 1];
+		links.forEach(a => a.classList.toggle('on', a === cur));
+	}
+
+	// The tab buttons that show an element, outermost first (a look row sits in On stream › Look).
+	const TAB_BARS = [['pane', '#ovTabs'], ['alpane', '#alTabs'], ['acpane', '#acTabs'], ['cltab', '#clTabs']];
+	function tabsOf(el) {
+		const out = [];
+		for (let n = el; n && n !== document.body; n = n.parentElement) {
+			for (const [key, bar] of TAB_BARS) {
+				const v = n.dataset?.[key];
+				const b = v && $(bar)?.querySelector(`[data-tab="${CSS.escape(v)}"]`);
+				if (b) out.unshift(b);
+			}
+		}
+		return out;
+	}
+
+	const text = el => (el?.textContent || '').replace(/\s+/g, ' ').trim();
+	const tabLabel = b => text(b.childNodes[0]) || text(b);
+
+	// Everything findable, read from the page each time (alert and activity rows are drawn later).
+	function findables() {
+		const items = [];
+		const add = (el, name, more = '') => {
+			if (!name || el.closest('.rail')) return;
+			const card = el.closest('section.card');
+			const p = pageOf(el);
+			const where = [text($(`#pages [data-go="${p}"] .pg-name`))];
+			const h2 = text(card?.querySelector('h2'));
+			if (h2 && h2 !== where[0] && el.tagName !== 'H2') where.push(h2);
+			for (const b of tabsOf(el)) if (b !== el) where.push(tabLabel(b));
+			items.push({ el, name, more, where: where.filter(Boolean).join(' › ') });
+		};
+		for (const h of $$('.content section.card h2')) add(h, text(h), text(h.closest('section.card')?.querySelector('.card-head + p')));
+		for (const b of $$('.content .seg.tabs [data-tab]')) add(b, tabLabel(b));
+		for (const r of $$('.content .set')) add(r, text($('.set-name', r)), text($('.set-hint', r)));
+		for (const r of $$('.content .al-ev')) add(r, text($('.al-ev-name', r)), text($('.al-ev-line', r)));
+		for (const r of $$('.content .ac-ev:not(.ac-ev-head)')) add(r, text($('.ac-ev-name', r)));
+		return items;
+	}
+
+	const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	function marked(s, terms) {
+		if (!terms.length) return esc(s);
+		const re = new RegExp(`(${terms.map(reEsc).join('|')})`, 'ig');
+		return s.split(re).map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
+	}
+
+	let results = [], sel = 0;
+	function find(q) {
+		const box = $('#findResults');
+		const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+		document.body.classList.toggle('find-active', terms.length > 0);
+		box.hidden = !terms.length;
+		if (!terms.length) { results = []; box.innerHTML = ''; return; }
+		const seen = new Set();
+		results = findables()
+			.map(it => {
+				const name = it.name.toLowerCase(), all = `${name} ${it.more} ${it.where}`.toLowerCase();
+				if (!terms.every(t => all.includes(t))) return null;
+				const score = (name.startsWith(terms[0]) ? 0 : terms.every(t => name.includes(t)) ? 1 : 2) + (it.el.tagName === 'H2' ? -0.5 : 0);
+				return { ...it, score };
+			})
+			.filter(r => r && !seen.has(r.name + r.where) && seen.add(r.name + r.where))
+			.sort((a, b) => a.score - b.score)
+			.slice(0, 14);
+		sel = 0;
+		box.innerHTML = results.length
+			? results.map((r, i) => `<button type="button" role="option" data-i="${i}"${i === 0 ? ' class="on"' : ''}><span class="fr-name">${marked(r.name, terms)}</span><span class="fr-where">${esc(r.where)}</span></button>`).join('')
+			: '<div class="fr-none">No setting matches.</div>';
+	}
+
+	function reveal(el) {
+		const p = pageOf(el);
+		if (p) showPage(p, { top: false });
+		for (const b of tabsOf(el)) b.click();
+		const d = el.closest('details');
+		if (d) d.open = true;
+		const target = el.offsetParent ? el : el.closest('section.card');
+		target?.scrollIntoView({ block: el.tagName === 'H2' ? 'start' : 'center' });
+		const glow = el.tagName === 'H2' || el.matches('.seg.tabs [data-tab]') ? el.closest('section.card') : target;
+		if (!glow) return;
+		glow.classList.remove('flash');
+		void glow.offsetWidth; // restart the animation
+		glow.classList.add('flash');
+	}
+
+	function pick(i) {
+		const r = results[i];
+		if (!r) return;
+		const f = $('#find');
+		f.value = '';
+		find('');
+		f.blur();
+		reveal(r.el);
+	}
+
+	function bindNav() {
+		for (const b of $$('#pages [data-go]')) b.addEventListener('click', () => showPage(b.dataset.go));
+		for (const a of $$('#pages .subnav a')) a.addEventListener('click', e => {
+			e.preventDefault();
+			$(a.getAttribute('href'))?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+		});
+		window.addEventListener('scroll', spy, { passive: true });
+
+		const f = $('#find'), box = $('#findResults');
+		f.addEventListener('input', () => find(f.value));
+		f.addEventListener('keydown', e => {
+			const btns = $$('button', box);
+			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+				e.preventDefault();
+				if (!btns.length) return;
+				sel = (sel + (e.key === 'ArrowDown' ? 1 : btns.length - 1)) % btns.length;
+				btns.forEach((b, i) => b.classList.toggle('on', i === sel));
+				btns[sel].scrollIntoView({ block: 'nearest' });
+			} else if (e.key === 'Enter') {
+				e.preventDefault();
+				pick(sel);
+			} else if (e.key === 'Escape') {
+				f.value = '';
+				find('');
+			}
+		});
+		box.addEventListener('mousedown', e => e.preventDefault()); // keep the focus in the box
+		box.addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) pick(+b.dataset.i); });
+		document.addEventListener('keydown', e => {
+			if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+			if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+			e.preventDefault();
+			f.focus();
+			f.select();
+		});
+	}
+
+	// ------------------------------------------------------------ Direct Mic
+
+	// Its live state, every 2 s while the page shows (directmic/directmic.cpp).
+	function bindDirectMic() {
+		const st = $('#dmStatus'), chip = $('#dmState');
+		if (!st) return;
+		let timer = null;
+		async function poll() {
+			clearTimeout(timer);
+			if (!document.hidden) {
+				try {
+					const d = await api('directmic');
+					chip.classList.toggle('live', !!(d.sources && d.connected));
+					if (!d.sources) {
+						chip.textContent = '';
+						st.textContent = 'No Sintools Direct Mic source in OBS yet.';
+					} else if (!d.connected) {
+						chip.textContent = 'Waiting';
+						st.textContent = 'Waiting for AudioCleaner. Start it, and keep its mic running.';
+					} else {
+						chip.textContent = 'Live';
+						st.textContent = `Connected at ${d.rate / 1000} kHz. Your voice reaches OBS ${Math.round(d.lateMs)} ms after you speak (${Math.round(d.cleanMs)} ms of that is the cleaning), stamped with the moment you spoke.`;
+					}
+				} catch {
+					st.textContent = "Can't reach OBS.";
+				}
+			}
+			timer = setTimeout(poll, 2000);
+		}
+		poll();
+	}
+
 	async function boot() {
 		if (!KEY) { banner('Open this page from OBS: Tools → Sintools: Settings.'); return; }
 		bind();
@@ -1300,12 +1505,15 @@
 		bindChatLook();
 		bindAlerts();
 		bindActivity();
+		bindDirectMic();
+		bindNav();
 		await refresh();
-		// the section to show: #chat, or ?s=chat (from /settings/open?s=chat)
+		// the section to show: #chat, or ?s=chat (from /settings/open?s=chat); else the last one
 		const sec = location.hash.slice(1) || new URLSearchParams(location.search).get('s') || '';
 		// (from a Sintools Chat source's "Change the look": its look is On stream's)
 		if (sec === 'overlay' && tab !== 'stream') { tab = 'stream'; renderOverlay(); }
-		if (sec) document.getElementById(sec)?.scrollIntoView({ block: 'start' });
+		showPage(page);
+		if (sec) goTo(sec);
 		schedule();
 		window.addEventListener('focus', () => { refresh(); schedule(); });
 	}

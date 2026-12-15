@@ -24,6 +24,25 @@
 
 <main id="app" class="layout" hidden>
 	<aside class="rail">
+		<nav class="card nav" aria-label="Settings">
+			<div class="find">
+				<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10.4 10.4 3.4 3.4" stroke="currentColor" stroke-width="1.6"/></svg>
+				<input type="search" id="find" placeholder="Find a setting" autocomplete="off" spellcheck="false" aria-label="Find a setting" aria-controls="findResults">
+				<kbd>/</kbd>
+			</div>
+			<div class="find-results" id="findResults" role="listbox" hidden></div>
+			<div class="pages" id="pages">
+				<button type="button" data-go="chat"><span class="pg-name">Chat+</span><span class="pg-sub">The chat dock</span></button>
+				<div class="subnav" data-for="chat">
+					<a href="#sec-chats">Chats</a><a href="#sec-look">Look</a><a href="#sec-feed">Activity feed</a><a href="#sec-sound">Chat sound</a><a href="#sec-highlights">Highlights and hidden users</a>
+				</div>
+				<button type="button" data-go="overlay"><span class="pg-name">Chat overlays</span><span class="pg-sub">Chat on stream, and Screen chat</span></button>
+				<button type="button" data-go="alerts"><span class="pg-name">Alerts</span><span class="pg-sub">Follows, subs, raids and the rest</span></button>
+				<button type="button" data-go="activity"><span class="pg-name">Activity dock</span><span class="pg-sub">The events, away from chat</span></button>
+				<button type="button" data-go="directmic"><span class="pg-name">Direct Mic</span><span class="pg-sub">Your mic from AudioCleaner</span></button>
+			</div>
+		</nav>
+
 		<section class="card" id="account">
 			<div class="card-head">
 				<h2>Twitch and Kick</h2>
@@ -32,7 +51,7 @@
 			<p class="side-note" style="margin:12px 0 0">Chat+, Stream Info and Ads share this sign-in. It goes through <b>Stream Tools</b> on sindruid.com.</p>
 		</section>
 
-		<section class="card">
+		<section class="card" data-page="chat">
 			<div class="card-head">
 				<h2>Chat+ looks like this</h2>
 			</div>
@@ -45,7 +64,7 @@
 	</aside>
 
 	<section class="content" id="chat">
-		<section class="card">
+		<section class="card" id="sec-chats" data-page="chat">
 			<div class="card-head">
 				<h2>Chats</h2>
 				<span class="muted small">Both in one list, each line marked</span>
@@ -54,7 +73,7 @@
 			<p class="muted small" style="margin:10px 0 0">In the dock, Tab completes names and emotes, @names open their card, and typing / lists the mod commands (/ban, /timeout, /slow, /marker, …).</p>
 		</section>
 
-		<section class="card">
+		<section class="card" id="sec-look" data-page="chat">
 			<div class="card-head">
 				<h2>Look</h2>
 				<span class="muted small">Of the Chat+ dock</span>
@@ -126,7 +145,7 @@
 			</details>
 		</section>
 
-		<section class="card">
+		<section class="card" id="sec-feed" data-page="chat">
 			<div class="card-head">
 				<h2>Activity feed</h2>
 				<label class="toggle" data-k="activity" title="The activity feed on or off"><input type="checkbox"><span class="toggle-track"></span></label>
@@ -143,7 +162,7 @@
 			</div>
 		</section>
 
-		<section class="card">
+		<section class="card" id="sec-sound" data-page="chat">
 			<div class="card-head">
 				<h2>Chat sound</h2>
 				<span class="muted small">Only you hear it</span>
@@ -171,7 +190,7 @@
 			</div>
 		</section>
 
-		<section class="card">
+		<section class="card" id="sec-highlights" data-page="chat">
 			<div class="card-head">
 				<h2>Highlights and hidden users</h2>
 			</div>
@@ -187,7 +206,7 @@
 			</div>
 		</section>
 
-		<section class="card" id="overlay">
+		<section class="card" id="overlay" data-page="overlay">
 			<div class="card-head">
 				<h2>Chat overlays</h2>
 				<span class="muted small">Chat on your stream, and on your own screen</span>
@@ -284,7 +303,7 @@
 			<p class="muted small" data-pane="screen" style="margin:10px 0 0">Your stream won't show the window when OBS captures your game with <b>Game Capture</b> and the game runs borderless windowed. Display Capture and Window Capture of the desktop do show it.</p>
 		</section>
 
-		<section class="card" id="alerts">
+		<section class="card" id="alerts" data-page="alerts">
 			<div class="card-head">
 				<h2>Alerts</h2>
 				<span id="alState" class="muted small"></span>
@@ -467,7 +486,7 @@
 			</div>
 		</section>
 
-		<section class="card" id="activity">
+		<section class="card" id="activity" data-page="activity">
 			<div class="card-head">
 				<h2>Activity dock</h2>
 				<button type="button" class="small" id="acShow">Show the dock</button>
@@ -600,6 +619,33 @@
 			<div class="ac-foot">
 				<button type="button" class="small ghost" id="acReset">Reset the Activity dock</button>
 			</div>
+		</section>
+
+		<section class="card" id="directmic" data-page="directmic">
+			<div class="card-head">
+				<h2>Direct Mic</h2>
+				<span class="chip" id="dmState"></span>
+				<span class="chip">Unreleased</span>
+			</div>
+			<p class="muted small" style="margin:-6px 0 12px">Your mic from <b>AudioCleaner</b> straight into OBS, with no virtual cable in between. It comes in as the <b>Sintools Direct Mic</b> source.</p>
+			<div class="set wide">
+				<div class="set-name">AudioCleaner</div>
+				<div class="set-hint">A Windows app by Sindruid that cleans your mic as you talk: AI noise removal (DeepFilterNet 3), a room-noise cleaner, a low cut, a gate and a compressor. It plays the clean mic into a virtual cable for Discord and other apps, and hands it to OBS directly through Direct Mic. It isn't released yet.</div>
+			</div>
+			<div class="set wide">
+				<div class="set-name">About 20–35 ms less latency</div>
+				<div class="set-hint">An estimate, against recording AudioCleaner's virtual cable. Measured on one PC: the voice reached OBS 22 ms sooner, and OBS placed it 37 ms closer to the moment it was spoken (more with AudioCleaner's Full safety buffer). Direct Mic skips the cable's output buffer and a Windows audio pass, and tells OBS when you spoke instead of when the sound arrived, so your voice lines up with your game. The cable's dropouts are gone too.</div>
+			</div>
+			<div class="set wide">
+				<div class="set-name">Set it up</div>
+				<ol class="dm-steps">
+					<li>Run AudioCleaner with your mic as its input.</li>
+					<li>In OBS, add <b>Sintools Direct Mic</b> (Sources → +). For every scene, add it to one and use <i>Add Existing</i> in the rest.</li>
+					<li>Copy the filters from your old mic source (the one that records AudioCleaner's virtual cable) to Direct Mic: right-click → Copy Filters, then Paste Filters. Then remove the old source, or you'll be heard twice.</li>
+					<li>Keep the virtual cable as your mic in Discord and other apps.</li>
+				</ol>
+			</div>
+			<div class="note" id="dmStatus">Checking…</div>
 		</section>
 
 		<footer class="foot">

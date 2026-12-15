@@ -5,6 +5,7 @@
 #include "ears.hpp"
 #include "net.hpp"
 #include "activity/activity.hpp"
+#include "directmic/directmic.hpp"
 #include "overlay/alerts.hpp"
 #include "overlay/sources.hpp"
 #include "engine.hpp"
@@ -1017,6 +1018,8 @@ HttpResp settings_api(const HttpReq &r)
 		return json_resp("{\"png\":" + jstr(QByteArray::fromStdString(png).toBase64().toStdString()) +
 				 ",\"pending\":" + (pending ? "true" : "false") + "}");
 	}
+	if (p == "/settings/api/directmic" && r.method == "GET") // Direct Mic's live state (directmic/)
+		return json_resp(dm::status_json());
 	if (p == "/settings/api/chatlook/sources" && r.method == "GET")
 		return json_resp(ov::chat_sources_json());
 	// Screen overlay (screen/screen.cpp): GET its state; POST a patch, or ?do=look|center
