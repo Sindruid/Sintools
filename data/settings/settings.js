@@ -1470,15 +1470,16 @@
 
 	// Its live state, every 2 s while the page shows (directmic/directmic.cpp).
 	function bindDirectMic() {
-		const st = $('#dmStatus'), chip = $('#dmState'), add = $('#dmAdd');
+		const st = $('#dmStatus'), chip = $('#dmState'), add = $('#dmAdd'), mixer = $('#dmMixer');
 		if (!st) return;
 		let timer = null;
 		function show(d) {
 			const live = !!(d.connected && (d.mixer || d.sources));
 			chip.classList.toggle('live', live);
 			chip.textContent = live ? 'Live' : d.mixer || d.sources ? 'Waiting' : '';
-			add.disabled = !!d.mixer;
-			add.textContent = d.mixer ? 'In the audio mixer' : 'Add to audio mixer';
+			add.hidden = !!d.mixer;
+			mixer.hidden = !d.mixer;
+			if (d.mixer) mixer.innerHTML = `In the audio mixer as <b>${esc(d.mixerName || 'Direct Mic')}</b> ✓`;
 			st.textContent = !d.connected ? 'Waiting for AudioCleaner.'
 				: `Live at ${d.rate / 1000} kHz. Your voice reaches OBS ${Math.round(d.lateMs)} ms after you speak.`;
 		}
@@ -1491,8 +1492,9 @@
 		}
 		add.addEventListener('click', async () => {
 			add.disabled = true;
-			try { show(await api('directmic/mixer', { method: 'POST' })); toast('Direct Mic is in the audio mixer.'); }
-			catch (e) { add.disabled = false; toast(e.message, true); }
+			try { show(await api('directmic/mixer', { method: 'POST' })); }
+			catch (e) { toast(e.message, true); }
+			add.disabled = false;
 		});
 		poll();
 	}

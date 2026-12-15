@@ -9,7 +9,7 @@ namespace dm {
 void register_source();
 void unload();
 
-// For the settings page: {"sources":n,"mixer":channel or 0,"connected":bool,"rate":..,"cleanMs":..,"lateMs":..,"driftPpm":..}
+// For the settings page: {"sources":n,"mixer":channel or 0,"mixerName":..,"connected":bool,"rate":..,"cleanMs":..,"lateMs":..,"driftPpm":..}
 std::string status_json();
 
 // Puts a Direct Mic in a free Mic/Aux slot (Settings → Audio), so it's in the audio mixer without being

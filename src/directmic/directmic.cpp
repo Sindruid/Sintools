@@ -423,16 +423,34 @@ constexpr const char *ID = "sintools_direct_mic";
 // scene collection (as DesktopAudioDevice1..2 / AuxAudioDevice1..4).
 constexpr int FIRST_AUX = 3, LAST_CHANNEL = 6;
 
-int find_channel() // the slot holding a Direct Mic, or 0
+int find_channel(std::string *name = nullptr) // the slot holding a Direct Mic (and its name), or 0
 {
 	for (int ch = 1; ch <= LAST_CHANNEL; ch++) {
 		obs_source_t *s = obs_get_output_source(ch);
 		bool ours = s && strcmp(obs_source_get_unversioned_id(s), ID) == 0;
+		if (ours && name)
+			*name = obs_source_get_name(s) ? obs_source_get_name(s) : "";
 		obs_source_release(s);
 		if (ours)
 			return ch;
 	}
 	return 0;
+}
+
+std::string json_string(const std::string &v)
+{
+	std::string o = "\"";
+	for (unsigned char c : v) {
+		if (c == '"' || c == '\\')
+			o += '\\', o += (char)c;
+		else if (c < 0x20) {
+			char b[8];
+			snprintf(b, sizeof b, "\\u%04x", c);
+			o += b;
+		} else
+			o += (char)c;
+	}
+	return o + "\"";
 }
 
 struct MixerTask {
@@ -497,7 +515,8 @@ std::string add_to_mixer()
 
 std::string status_json()
 {
-	int ch = find_channel();
+	std::string mixer_name;
+	int ch = find_channel(&mixer_name);
 	Reader &r = R();
 	std::lock_guard<std::mutex> lk(r.mx);
 	char buf[320];
@@ -507,7 +526,9 @@ std::string status_json()
 		 "\"blocks\":%llu,\"restarts\":%llu}",
 		 r.sources.size(), ch, r.connected ? "true" : "false", r.st_rate, r.clean_ms, std::max(0.0, r.late_ms), ppm,
 		 (unsigned long long)r.blocks, (unsigned long long)r.reanchors);
-	return buf;
+	std::string j = buf;
+	j.insert(j.size() - 1, ",\"mixerName\":" + json_string(mixer_name));
+	return j;
 }
 
 } // namespace dm
