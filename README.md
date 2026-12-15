@@ -7,7 +7,7 @@ An OBS Studio plugin (Windows, OBS 32+) with four docks, all in **Docks → Sint
 - **Multistream**: more platforms at once (Kick, YouTube, Facebook, any RTMP, RTMPS, SRT or RIST server), next to OBS's own stream and without encoding again.
 - **Ads**: run an ad on Twitch and Kick at once, see when Twitch's next auto ad is, and snooze it.
 
-It also adds two sources for your scenes, drawn natively and not as browser sources: **Sintools Chat** (chat on stream) and **Sintools Alerts** (follows, subs, raids and the rest).
+It also adds sources for your scenes, drawn natively and not as browser sources: **Sintools Chat** (chat on stream) and **Sintools Alerts** (follows, subs, raids and the rest). And a transition with its backdrop: **Hex Wave** and **Sintools Hex Backdrop**, the Onyx hex menu handoff (see *Hex Wave* below).
 
 It replaces three separate plugins from this repo (`streaminfo`, `multistream` and `ears`). The installer removes them. Their settings move in by themselves the first time it loads (see *Where things are kept*).
 
@@ -115,6 +115,17 @@ These are the native versions of the browser overlays `sources/chat/` and `sourc
   - Up to 0.3.0 the plugin was **Sindruid Tools** (`sindruid-tools.dll`). Its settings move from `plugin_config/sindruid-tools` to `plugin_config/sintools` the first time this version loads, and the installer removes the old folder.
 - **Moving the scenes over:** `python tools/obs/native-overlays.py --write`, run with OBS closed, turns the Chat Overlay and Alert Overlay browser sources into these sources. It keeps their names, sizes, filters, volume and place in every scene, and turns the page's URL parameters into settings. A chat page whose address set a look keeps it as the source's own; the others take the settings page's.
 
+## Hex Wave and Sintools Hex Backdrop
+
+The Onyx hex menu handoff (from Onyx2D-Small's main menu), as a transition and a source. They replace the browser page `sources/menu-backdrop/`, the obs-shaderfilter transition `transitions/hex-wave.shader` and the Lua script that drove it; the repo's top README describes the look and the modes.
+
+- **Sintools Hex Backdrop** (source): the animated hex lattice with its sweep, twinkling cells and tracers. One full-screen pass and one draw of about 40 quads a frame (`data/hex/backdrop.effect`), only while it's on screen. It has no tick, so it costs nothing while hidden. Palette: Onyx (teal, blue, violet) or Crimson (black and red).
+- **Hex Wave (Sintools)** (transition): any scene holding a Sintools Hex Backdrop is a menu scene. Going into one, hex cells pop in already showing the live backdrop. Leaving one, the UI fades out and the backdrop's own cells spin away. Between two, only the UI fades. Between two other scenes, cells cover and then reveal. The transition also fades each menu scene's UI (a private Color Correction filter, "Onyx UI Fade", or the source's own "Ink Reveal" filter), restarts the two sound sources on the wave's beats, and carries a wave over when you switch mid-way. Its tick does nothing unless a handoff is running.
+- Both draw the lattice on OBS's frame clock, so the cells land on the backdrop's lines exactly.
+- Only the run on program fades the UI and plays the sounds. The preview in the transition's Properties, and a scene item's show or hide transition, only draw.
+- Carrying a wave over mid-switch needs OBS 32.1 or newer. From 32.1, a new switch first cuts the running one to its destination, so the wave starts from what's on screen.
+- **Moving a collection over:** `python tools/obs/native-hex.py --write`, with OBS closed (see the script).
+
 ## Screen overlay
 
 Your chat in a see-through window over your game, drawn by Sintools itself (`src/screen/`): no second app and no browser. Your stream can't see it, even with Display Capture.
@@ -208,16 +219,16 @@ For testing, use a portable OBS copy (not the real install):
 | `src/settings.cpp` | The Chat+ settings, the settings page's API, moving old settings in, the chime. |
 | `src/chat/chat.cpp` | The Chat+ dock in OBS: made, started, told about settings and sign-ins, stopped. |
 | `src/chat/panel.cpp`, `session.cpp`, `session_ui.cpp` | Chat+'s widgets, and the chat itself (lines, moderation, the activity feed, the card, commands). |
-| `src/chat/view.cpp`, `images.cpp` | The chat list, drawn by hand, and its images. |
-| `src/chat/twitch.cpp`, `kick.cpp`, `ws.cpp` | Twitch's and Kick's chat, and the WebSocket they use. |
-| `src/chat/api.cpp`, `async.cpp` | Moderation and API calls as the signed-in channel, and Chat+'s threads. |
+| `src/chat/view.cpp` | The chat list, drawn by hand. |
+| `src/chat/api.cpp` | Moderation and API calls as the signed-in channel. |
 | `src/ads/dock.cpp` | The Ads dock (its calls go through Chat+'s `api.cpp`). |
-| `../../obs-shared/sintools-chat/` | Sintools Chat, shared with OBSPETS (which builds a copy, `tools/sync-shared-chat.py`): the source (`engine.cpp`), its look (`look.cpp`), the chat sockets (`feed.cpp`, `twitch.cpp`, `kick.cpp`, `ws.cpp`), drawing a line with Qt (`chat-paint.cpp`) and on the GPU every frame (`gfx.cpp`, `data/overlay.effect`), and the pets' calls (`pet-link.hpp`). |
+| `../../obs-shared/sintools-chat/` | Sintools Chat, shared with OBSPETS (which builds a copy, `tools/sync-shared-chat.py`): the source (`engine.cpp`), its look (`look.cpp`), the chat sockets (`feed.cpp`, `twitch.cpp`, `kick.cpp`, `ws.cpp`), drawing a line with Qt (`chat-paint.cpp`) and on the GPU every frame (`gfx.cpp`, `data/overlay.effect`), and the pets' calls (`pet-link.hpp`). Chat+ uses its Twitch, Kick and WebSocket code too, and its images (`images.cpp`), worker threads (`async.cpp`), HTTP over OBS's libcurl (`net.cpp`) and helpers (`util.cpp`). |
 | `src/overlay/` | Sintools Alerts (`alert-source.cpp`, `paint.cpp`, `audio.cpp`, `alerts.hpp`), the EventSub socket and Kick follows (`events.cpp`), and what Sintools Chat asks this plugin for (`provider.cpp`: the sign-ins and channel badges). |
 | `src/ears.cpp` | The sound only you hear, and the obs-websocket vendor. |
+| `src/hex/` | Hex Wave (`wave.cpp`: the transition and the handoff it drives) and Sintools Hex Backdrop (`backdrop.cpp`), drawn by `data/hex/*.effect`. |
 | `src/streaminfo/` | The sign-in (`service.cpp`: device sign-in, token renewal, the worker thread, Twitch and Kick calls) and the Stream Info dock. |
 | `src/multistream/` | The destinations (`targets.cpp`), Enhanced Broadcasting (`multitrack.cpp`) and the Multistream dock. |
-| `src/core/` | The local page server (and Screen chat's port), the updater, HTTP over OBS's libcurl, and helpers. |
+| `src/core/` | The local page server (and Screen chat's port) and the updater. |
 | `data/chat/` | The browser version of Chat+ that the native dock replaced. Only its `twitch.js` and `kick.js` are still used, by Screen chat. |
 | `src/screen/` | The Screen overlay: its window, the capture setting, the graphics-thread readback of its private Sintools Chat, and its viewer card (`screen.cpp`). The moderating both it and Screen chat's moderation link do (`mod.cpp`). |
 | `data/screenchat/` | Screen chat's page. |

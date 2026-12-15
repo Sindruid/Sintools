@@ -20,7 +20,8 @@ not, see <https://www.gnu.org/licenses/>
 //  - Stream Info (streaminfo/): the title, category and tags on Twitch and Kick at once;
 //  - Multistream (multistream/): OBS's own stream to more platforms, without encoding again;
 //  - Ads (ads/): Twitch's next scheduled ad, Run Ad and Snooze; Kick's ad breaks;
-//  - the sources Sintools Chat and Sintools Alerts (overlay/): chat and alerts on stream.
+//  - the sources Sintools Chat and Sintools Alerts (overlay/): chat and alerts on stream;
+//  - Sintools Hex Backdrop and the Hex Wave transition (hex/): the Onyx hex menu handoff.
 // Chat+, Stream Info and Ads share one sign-in (streaminfo/service.cpp, Stream Tools on sindruid.com).
 // The settings page (settings.cpp, data/settings/) holds Chat+'s settings, the sign-in and the
 // Update card (core/updater.cpp).
@@ -28,6 +29,7 @@ not, see <https://www.gnu.org/licenses/>
 #include "ads/dock.hpp"
 #include "chat/chat.hpp"
 #include "ears.hpp"
+#include "hex/hex.hpp"
 #include "multistream/dock.hpp"
 #include "multistream/targets.hpp"
 #include "net.hpp"
@@ -220,6 +222,9 @@ bool obs_module_load(void)
 
 	// Sintools Chat and Sintools Alerts: the on-stream sources (overlay/)
 	ov::register_sources();
+
+	// Sintools Hex Backdrop and the Hex Wave transition: the Onyx hex handoff (hex/)
+	hex::register_sources();
 
 	// Screen overlay: chat over your game, left out of captures (screen/)
 	scr::load();

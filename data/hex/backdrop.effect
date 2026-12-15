@@ -1,0 +1,399 @@
+// Sintools Hex Backdrop (src/hex/backdrop.cpp): the native port of sources/menu-backdrop/index.html
+// (Onyx2D-Small menu_backdrop.rs + hex_grid.rs). Two techniques:
+//  - Draw: the full-screen pass (gradient, corner glows, the drifting lattice, the radar sweep and
+//    twinkling cells, the light pools, film grain);
+//  - Prims: the tracers' comets, landing nodes and rings, added on top (blend ONE, ONE).
+// Colours are worked out in sRGB like the page. u_linear = 1 writes linear values instead, for
+// 16-bit or HDR canvases.
+// (OBS's effect parser: no local variable may share a uniform's name.)
+
+uniform float4x4 ViewProj;
+
+uniform float2 u_css;      // the source's size, px
+uniform float4 u_drift;    // columns (x, y) and (z, w) of the 2x2 that undoes the drift's rotate * scale
+uniform float u_latticeA;
+uniform float u_k;         // px per view unit (drift scale excluded)
+uniform float2 u_box;      // the drift box's half-size, view units
+uniform float4 u_blob[6];  // per light pool: box (centre xy, half size zw), then colour (rgb, alpha)
+uniform float4 u_blobK[3]; // per light pool: 1 / scale, gradient stop
+uniform float u_time;      // sweep and twinkle clock, s (wraps on a whole number of sweeps)
+uniform float u_cells;     // the hex layers' fade-in, 0..1
+uniform float u_reveal;    // seconds since the hex layers began fading in
+uniform float4 u_bg[3];    // gradient stops (rgb)
+uniform float4 u_g1;
+uniform float4 u_g2;
+uniform float4 u_line;     // lattice line rgb, gain
+uniform float4 u_fill[5];  // lit cells: fill rgb + gain (sweep teal, blue, violet; twinkle common, rare)
+uniform float4 u_stroke[5];
+uniform float2 u_grain;    // amount, seed
+uniform float u_soft;
+uniform float u_linear;
+
+uniform float u_pxPerView;
+uniform float u_fade;
+uniform float u_glowGain;
+
+#define S 48.0
+#define SQ3 1.7320508
+#define APO 41.569219
+#define PI 3.14159265
+#define TAU 6.2831853
+
+// sRGB transfer (as OBS's own color.effect, which plugin effects can't include)
+float3 srgb_to_lin(float3 v)
+{
+	return float3(v.r <= 0.04045 ? v.r / 12.92 : pow((v.r + 0.055) / 1.055, 2.4),
+		      v.g <= 0.04045 ? v.g / 12.92 : pow((v.g + 0.055) / 1.055, 2.4),
+		      v.b <= 0.04045 ? v.b / 12.92 : pow((v.b + 0.055) / 1.055, 2.4));
+}
+
+float3 lin_to_srgb(float3 v)
+{
+	return float3(v.r <= 0.0031308 ? 12.92 * v.r : 1.055 * pow(v.r, 1.0 / 2.4) - 0.055,
+		      v.g <= 0.0031308 ? 12.92 * v.g : 1.055 * pow(v.g, 1.0 / 2.4) - 0.055,
+		      v.b <= 0.0031308 ? 12.92 * v.b : 1.055 * pow(v.b, 1.0 / 2.4) - 0.055);
+}
+
+struct VertFull {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+// A light primitive's corner. q: its point in hex view space; qp.zw: ring apothem (0: a comet piece),
+// core half width; ab: the comet piece's ends (a ring's centre in ab.xy); glp: glow sigma, intensity
+// at a and at b; glowc: glow colour; corec: core colour (the glow colour mixed toward the palette's core).
+struct VertPrimIn {
+	float4 pos  : POSITION;
+	float4 qp   : TEXCOORD0;
+	float4 ab   : TEXCOORD1;
+	float4 glp  : TEXCOORD2;
+	float4 glowc: TEXCOORD3;
+	float4 corec: TEXCOORD4;
+};
+
+struct VertPrim {
+	float4 pos  : POSITION;
+	float4 qp   : TEXCOORD0;
+	float4 ab   : TEXCOORD1;
+	float4 glp  : TEXCOORD2;
+	float4 glowc: TEXCOORD3;
+	float4 corec: TEXCOORD4;
+	float2 css  : TEXCOORD5;
+};
+
+VertFull VSFull(VertFull v_in)
+{
+	VertFull v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv = v_in.uv;
+	return v_out;
+}
+
+VertPrim VSPrim(VertPrimIn v_in)
+{
+	VertPrim v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.qp = v_in.qp;
+	v_out.ab = v_in.ab;
+	v_out.glp = v_in.glp;
+	v_out.glowc = v_in.glowc;
+	v_out.corec = v_in.corec;
+	v_out.css = v_in.pos.xy;
+	return v_out;
+}
+
+float maskAt(float2 css)
+{
+	float md = length((css - u_css * float2(0.5, 0.46)) / (u_css * float2(0.78, 0.68)));
+	return 1.0 - saturate((md - 0.12) / 0.66);
+}
+
+// A line of half-width h px at distance d px, filtered with a ~0.6 px gaussian.
+float lineAA(float d, float h)
+{
+	float va = 0.36 + h * h / 3.0;
+	return min(2.0 * h * 0.3989423 * rsqrt(va) * exp(-d * d / (2.0 * va)), 1.0);
+}
+
+float dither(float2 px)
+{
+	return (frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+}
+
+float3 to_out(float3 c)
+{
+	return u_linear > 0.5 ? srgb_to_lin(max(c, 0.0)) : c;
+}
+
+float2 gmod(float2 x, float2 y)
+{
+	return x - y * floor(x / y);
+}
+
+float hash12(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+float2 hash22(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * float3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.xx + p3.yz) * p3.zy);
+}
+
+// Pointy-top lattice, circumradius 48, a cell on the origin: xy the offset from the cell's centre,
+// zw the centre (view units).
+float4 hexCell(float2 p)
+{
+	float2 rr = float2(1.0, SQ3);
+	float2 q = p / (S * SQ3);
+	float2 ca = gmod(q, rr) - rr * 0.5;
+	float2 cb = gmod(q - rr * 0.5, rr) - rr * 0.5;
+	float2 g = dot(ca, ca) < dot(cb, cb) ? ca : cb;
+	return float4(g, q - g) * (S * SQ3);
+}
+
+// Apothem metric: APO on the cell's edge.
+float hexRad(float2 g)
+{
+	float2 aa = abs(g);
+	return max(dot(aa, float2(0.5, 0.8660254)), aa.x);
+}
+
+float cornerDist(float2 g)
+{
+	float2 aa = abs(g);
+	return min(length(aa - float2(0.0, S)), length(aa - float2(APO, S * 0.5)));
+}
+
+// A cell centre's axial (q, r): whole numbers, the same however the centre was reached.
+float2 axialOf(float2 c)
+{
+	float r = floor(c.y / (1.5 * S) + 0.5);
+	return float2(floor(c.x / (S * SQ3) - r * 0.5 + 0.5), r);
+}
+
+float ringOf(float2 c)
+{
+	float2 aq = axialOf(c);
+	return max(max(abs(aq.x), abs(aq.y)), abs(aq.x + aq.y));
+}
+
+float easeOut(float x)
+{
+	return 1.0 - (1.0 - x) * (1.0 - x);
+}
+
+// Radar sweep: sharp attack and a long comet tail.
+float aurora(float p)
+{
+	if (p < 0.04)
+		return lerp(0.05, 0.95, p / 0.04);
+	if (p < 0.14)
+		return lerp(0.95, 0.45, (p - 0.04) / 0.10);
+	if (p < 0.42)
+		return lerp(0.45, 0.12, (p - 0.14) / 0.28);
+	return lerp(0.12, 0.05, (p - 0.42) / 0.58);
+}
+
+float twinkle(float p)
+{
+	if (p < 0.7)
+		return 0.0;
+	if (p < 0.74)
+		return easeOut((p - 0.7) / 0.04);
+	if (p < 0.88)
+		return lerp(1.0, 0.15, easeOut((p - 0.74) / 0.14));
+	return lerp(0.15, 0.0, easeOut((p - 0.88) / 0.12));
+}
+
+// The sweep's teal, blue or violet slot by hue.
+int sweepSlot(float hue)
+{
+	return hue > 0.82 ? 2 : (hue > 0.5 ? 1 : 0);
+}
+
+// A lit cell, premultiplied: glassy fill brightening toward the edge, the edge stroke, and a white
+// flash as it lights.
+float4 cellLit(float rad, float pxv, int slot, float amt, float flash)
+{
+	float4 fc = u_fill[slot];
+	float4 sc = u_stroke[slot];
+	float x = smoothstep(0.0, APO, rad);
+	float f = min(0.15 * fc.a * amt * (0.2 + 0.8 * x * x), 1.0) * saturate((APO - rad) * pxv + 0.5);
+	float s = min(lineAA((APO - rad) * pxv, 0.55 * pxv) * amt * 0.7 * sc.a, 1.0);
+	float3 sw = lerp(sc.rgb, float3(1.0, 1.0, 1.0), 0.6 * saturate(flash));
+	return float4(fc.rgb * f + sw * s, saturate(f + s));
+}
+
+// The animated light of the cell centred at cc (the spiral sweep in rings 0..3, twinkles further
+// out), at offset g from its centre.
+float4 cellFx(float2 cc, float2 g, float pxv)
+{
+	float rad = hexRad(g);
+	float ring = ringOf(cc);
+	if (ring <= 3.0) {
+		float an = ring < 0.5 ? 0.0 : atan2(cc.y, cc.x);
+		float ph = frac((u_time - ((an + PI) / TAU * 8.0 + ring * 0.45)) / 8.0);
+		return cellLit(rad, pxv, sweepSlot((sin(an * 2.0 + ring) + 1.0) * 0.5), aurora(ph), exp(-ph * 45.0));
+	}
+	if (ring <= 9.0 && abs(cc.x) < 760.0 && abs(cc.y) < 420.0) {
+		// A different handful of cells each cycle; they pop in from 80% size, then settle.
+		float2 id = axialOf(cc) * 7.0 + 0.5;
+		float2 hh = hash22(id);
+		float dur = 5.0 + 7.0 * hh.x;
+		float x = u_time / dur + hh.y;
+		float p = frac(x);
+		float amt = step(hash12(id + floor(x) * 3.7), 0.11) * twinkle(p);
+		if (amt > 0.0) {
+			float grow = 0.8 + 0.2 * easeOut(saturate((p - 0.7) / 0.07));
+			return cellLit(rad / grow, pxv * grow, hash12(id + 9.1) < 0.3 ? 4 : 3, amt, smoothstep(0.8, 0.72, p));
+		}
+	}
+	return float4(0.0, 0.0, 0.0, 0.0);
+}
+
+float4 over(float4 a, float4 b)
+{
+	return a + b * (1.0 - a.a);
+}
+
+// One light pool screen-blended over g.
+float4 blob(float4 g, float2 css, float4 box, float4 col, float4 bk)
+{
+	float2 d = (css - box.xy) * bk.x;
+	float ba = col.a * (1.0 - saturate(length(d) / bk.y));
+	float el = length(d / box.zw);
+	ba *= lerp(saturate((1.0 - el) * min(box.z, box.w) / bk.x + 0.5), smoothstep(1.0, 0.45, el), u_soft);
+	float4 s = float4(col.rgb * ba, ba);
+	return s + g - s * g;
+}
+
+// Film grain (crimson), luminance-scaled so the blacks stay black, then the dither.
+float4 finish(float3 col, float2 px)
+{
+	float2 gp = floor(px) + u_grain.y;
+	float n = frac(sin(dot(gp, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+	col += col * n * u_grain.x * 6.0 + n * u_grain.x * 0.02;
+	return float4(to_out(col + dither(px)), 1.0);
+}
+
+float4 PSFull(VertFull f_in) : TARGET
+{
+	float2 css = f_in.uv * u_css;
+	float2 uv = f_in.uv;
+	float3 c = uv.y < 0.55 ? lerp(u_bg[0].rgb, u_bg[1].rgb, uv.y / 0.55) : lerp(u_bg[1].rgb, u_bg[2].rgb, (uv.y - 0.55) / 0.45);
+	float w2 = u_g2.a * (1.0 - saturate(length((css - u_css * float2(0.84, 0.82)) / float2(720.0, 440.0)) / 0.60));
+	c = c * (1.0 - w2) + u_g2.rgb * w2;
+	float w1 = u_g1.a * (1.0 - saturate(length((css - u_css * float2(0.2, 0.18)) / float2(880.0, 480.0)) / 0.62));
+	c = c * (1.0 - w1) + u_g1.rgb * w1;
+	// Outside the focus mask only the gradient shows.
+	float m = maskAt(css);
+	if (m <= 0.0)
+		return finish(c, css);
+	float2 rel = css - u_css * 0.5;
+	float2 v = float2(u_drift.x * rel.x + u_drift.z * rel.y, u_drift.y * rel.x + u_drift.w * rel.y) / u_k;
+	float pxv = u_k / length(u_drift.xy);
+	float4 h = hexCell(v);
+	float2 g = h.xy;
+	float2 cc = h.zw;
+	float rad = hexRad(g);
+	// The hex layers grow out from the middle as they first fade in.
+	float rev = smoothstep(0.0, 1.0, u_reveal * 1.7 - length(v) / 650.0);
+	// Lattice: a 1px line with a faint halo and small joints at the corners, inside the drift box.
+	float inBox = step(abs(v.x), u_box.x) * step(abs(v.y), u_box.y) * smoothstep(1100.0, 1000.0, length(v)) * rev;
+	float e = (APO - rad) * pxv;
+	float ln = lineAA(e, 0.45 * pxv);
+	float halo = exp(-e * e / 12.0);
+	float jd = cornerDist(g) * pxv;
+	float joint = exp(-jd * jd / 3.0);
+	float la = min(u_latticeA * u_line.a * (0.5 * ln + 0.05 * halo + 0.38 * joint), 1.0) * inBox;
+	// The sweep, per pixel too, so its light spills smoothly along the edges near it (it only
+	// reaches 4.3 cells out, so the angle is only worked out there).
+	float rF = length(v) / (S * SQ3);
+	float spill = 0.0;
+	float3 ss = float3(0.0, 0.0, 0.0);
+	if (rF < 4.3) {
+		float ang = atan2(v.y, v.x);
+		float sw = frac((u_time - ((ang + PI) / TAU * 8.0 + rF * 0.45)) / 8.0);
+		float4 st = u_stroke[sweepSlot((sin(ang * 2.0 + rF) + 1.0) * 0.5)];
+		spill = max(aurora(sw) - 0.05, 0.0) / 0.9 * smoothstep(4.3, 2.7, rF) * 0.6 * inBox * u_cells * min(st.a, 1.0);
+		ss = st.rgb;
+	}
+	float4 lat = float4(u_line.rgb * la + ss * spill * (0.55 * ln + 0.22 * halo + 0.5 * joint),
+			    saturate(la + spill * (0.55 * ln + 0.22 * halo)));
+	lat = blob(lat, css, u_blob[0], u_blob[1], u_blobK[0]);
+	lat = blob(lat, css, u_blob[2], u_blob[3], u_blobK[1]);
+	lat = blob(lat, css, u_blob[4], u_blob[5], u_blobK[2]);
+	float3 col = c * (1.0 - m * lat.a) + m * lat.rgb;
+
+	// Animated cells. A lit cell's edge stroke straddles the edge, so pixels next to an edge also
+	// take the light of the cell across it (no hard cut where one cell ends).
+	float4 fx = float4(0.0, 0.0, 0.0, 0.0);
+	if (ringOf(cc) <= 10.0) {
+		fx = cellFx(cc, g, pxv);
+		float2 ag = abs(g);
+		float2 sg = float2(g.x < 0.0 ? -1.0 : 1.0, g.y < 0.0 ? -1.0 : 1.0);
+		float3 de = APO - float3(ag.x, dot(ag, float2(0.5, 0.8660254)), dot(ag, float2(-0.5, 0.8660254)));
+		float nearE = 3.0 / pxv;
+		if (de.x < nearE) {
+			float2 n = float2(2.0 * APO * sg.x, 0.0);
+			fx = over(fx, cellFx(cc + n, g - n, pxv));
+		}
+		if (de.y < nearE) {
+			float2 n = float2(APO * sg.x, 2.0 * APO * 0.8660254 * sg.y);
+			fx = over(fx, cellFx(cc + n, g - n, pxv));
+		}
+		if (de.z < nearE) {
+			float2 n = float2(-APO * sg.x, 2.0 * APO * 0.8660254 * sg.y);
+			fx = over(fx, cellFx(cc + n, g - n, pxv));
+		}
+	}
+	fx *= m * u_cells * rev;
+	return finish(col * (1.0 - fx.a) + fx.rgb, css);
+}
+
+// Additive light: a comet piece (intensity graded from a to b) or a hex ring, a crisp core over a
+// soft coloured glow.
+float4 PSPrim(VertPrim f_in) : TARGET
+{
+	float2 q = f_in.qp.xy;
+	float2 pa = f_in.ab.xy;
+	float2 pb = f_in.ab.zw;
+	float d;
+	float i;
+	if (f_in.qp.z < 0.5) {
+		float2 seg = pb - pa;
+		float tt = saturate(dot(q - pa, seg) / max(dot(seg, seg), 1e-4));
+		d = length(q - pa - seg * tt);
+		i = lerp(f_in.glp.y, f_in.glp.z, tt);
+	} else {
+		d = abs(hexRad(q - pa) - f_in.qp.z);
+		i = f_in.glp.y;
+	}
+	float kc = lineAA(d * u_pxPerView, max(f_in.qp.w * u_pxPerView, 0.55));
+	float kg = exp(-d * d / (2.0 * f_in.glp.x * f_in.glp.x));
+	float3 c = (f_in.corec.rgb * kc + f_in.glowc.rgb * kg * 0.55 * u_glowGain) * i;
+	return float4(to_out(c * maskAt(f_in.css) * u_fade), 0.0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSFull(v_in);
+		pixel_shader  = PSFull(f_in);
+	}
+}
+
+technique Prims
+{
+	pass
+	{
+		vertex_shader = VSPrim(v_in);
+		pixel_shader  = PSPrim(f_in);
+	}
+}

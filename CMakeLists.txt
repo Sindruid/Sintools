@@ -81,6 +81,9 @@ target_sources(
     src/overlay/alerts.hpp
     src/overlay/audio.cpp
     src/overlay/audio.hpp
+    src/hex/hex.hpp
+    src/hex/backdrop.cpp
+    src/hex/wave.cpp
     src/screen/mod.cpp
     src/screen/mod.hpp
     src/screen/screen.cpp

@@ -1,0 +1,224 @@
+// Sintools Hex Wave (src/hex/wave.cpp): the native port of transitions/hex-wave.shader (Onyx2D-Small
+// client-rs/src/ui/hex_transition.rs). The cells sit on Sintools Hex Backdrop's lattice: the CPU
+// works out the backdrop's drift for this frame (u_dir, u_unit) from the clock both share.
+//
+// wave.cpp picks what to draw. Plain draws A or B as they are. Wave draws one wave:
+//   u_reveal 0: cells pop in (cover), 1: cells shrink and spin away (reveal); u_t: seconds into it.
+//   u_content: what the cells show (0 the menu gradient, 1 A, 2 B); u_under_b: the gaps show B, not A.
+// Textures are read as stored (sRGB) and the result goes out linear, with OBS's sRGB framebuffer on;
+// u_linear_in = 1 when the textures hold linear values (16-bit or HDR canvases).
+// (OBS's effect parser: no local variable may share a uniform's name.)
+
+uniform float4x4 ViewProj;
+uniform texture2d image_a;
+uniform texture2d image_b;
+uniform float2 u_size;
+uniform float u_reveal;
+uniform float u_t;
+uniform float u_content;
+uniform float u_under_b;
+uniform float2 u_dir;    // (cos, sin) of the drift angle
+uniform float u_unit;    // px per lattice unit (the drift's scale included)
+uniform float u_reach;
+uniform float u_palette; // 0 Onyx, 1 Crimson
+uniform float u_glow;
+uniform float u_linear_in;
+
+#define HEX_SIZE 48.0
+#define SQRT3 1.7320508075688772
+
+// sRGB transfer (as OBS's own color.effect, which plugin effects can't include)
+float3 srgb_to_lin(float3 v)
+{
+	return float3(v.r <= 0.04045 ? v.r / 12.92 : pow((v.r + 0.055) / 1.055, 2.4),
+		      v.g <= 0.04045 ? v.g / 12.92 : pow((v.g + 0.055) / 1.055, 2.4),
+		      v.b <= 0.04045 ? v.b / 12.92 : pow((v.b + 0.055) / 1.055, 2.4));
+}
+
+float3 lin_to_srgb(float3 v)
+{
+	return float3(v.r <= 0.0031308 ? 12.92 * v.r : 1.055 * pow(v.r, 1.0 / 2.4) - 0.055,
+		      v.g <= 0.0031308 ? 12.92 * v.g : 1.055 * pow(v.g, 1.0 / 2.4) - 0.055,
+		      v.b <= 0.0031308 ? 12.92 * v.b : 1.055 * pow(v.b, 1.0 / 2.4) - 0.055);
+}
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv = v_in.uv;
+	return v_out;
+}
+
+float4 read_tex(float4 c)
+{
+	if (u_linear_in > 0.5)
+		c.rgb = lin_to_srgb(max(c.rgb, 0.0));
+	return c;
+}
+
+float4 to_out(float4 c)
+{
+	c.rgb = srgb_to_lin(max(c.rgb, 0.0));
+	return c;
+}
+
+float hash12(float2 p)
+{
+	return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+// Pointy-top hexagon SDF, inradius r.
+float sd_hex(float2 p, float r)
+{
+	float3 k = float3(-0.866025404, 0.5, 0.577350269);
+	p = abs(float2(p.y, p.x));
+	p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
+	p -= float2(clamp(p.x, -k.z * r, k.z * r), r);
+	return length(p) * sign(p.y);
+}
+
+// x = scale, y = spin (rad), z = glow
+float3 pose(float rev, float tw, float start)
+{
+	float u = saturate((tw - start) / 0.46);
+	float back = 1.25;
+	float a;
+	if (rev > 0.5) {
+		a = (u >= 1.0) ? 0.0 : 1.0 - ((back + 1.0) * u * u * u - back * u * u);
+	} else {
+		float v = u - 1.0;
+		a = (u <= 0.0) ? 0.0 : 1.0 + (back + 1.0) * v * v * v + back * v * v;
+	}
+	float p = rev > 0.5 ? u : 1.0 - u;
+	float spin = (rev > 0.5 ? 0.6632251 : -0.6632251) * p * p;
+	float gl = (u > 0.0 && u < 1.0) ? sin(3.14159265 * u) : 0.0;
+	return float3(1.035 * max(a, 0.0), spin, gl);
+}
+
+// One cell at pixel px. x = fill coverage, y = stroke alpha, z = tint index
+float3 cell(float2 px, float2 qr, float2 centre)
+{
+	float2 v = float2(HEX_SIZE * SQRT3 * (qr.x + qr.y * 0.5), HEX_SIZE * 1.5 * qr.y);
+	float2 cc = centre + u_unit * float2(u_dir.x * v.x - u_dir.y * v.y, u_dir.y * v.x + u_dir.x * v.y);
+	float key = saturate(length(cc - centre) / u_reach);
+	float jitter = hash12(qr) * 0.08;
+	float tint = floor(hash12(qr + float2(17.0, 59.0)) * 3.0);
+	float3 ps = pose(u_reveal, u_t, 0.06 + (u_reveal > 0.5 ? key : 1.0 - key) * 0.62 + jitter);
+	if (ps.x <= 0.001)
+		return float3(0.0, 0.0, tint);
+	float2 d = (px - cc) / u_unit;
+	d = float2(u_dir.x * d.x + u_dir.y * d.y, -u_dir.y * d.x + u_dir.x * d.y); // undo drift rotation
+	float s = sin(-ps.y);
+	float c = cos(-ps.y);
+	float2 local = float2(d.x * c - d.y * s, d.x * s + d.y * c) / ps.x;
+	float dist = sd_hex(local, HEX_SIZE * 0.8660254) * ps.x * u_unit;
+	float fill = saturate(0.5 - dist);
+	float hw = u_unit * 0.85;
+	float ad = abs(dist);
+	float band = saturate(min(ad + 0.5, hw) - max(ad - 0.5, -hw));
+	return float3(fill, (ps.z > 0.02) ? band * ps.z * 0.6 : 0.0, tint);
+}
+
+float3 menu_gradient(float2 uv, float2 px)
+{
+	bool cr = u_palette > 0.5;
+	float3 c0 = cr ? float3(0.047, 0.031, 0.035) : float3(0.039, 0.055, 0.078);
+	float3 c1 = cr ? float3(0.024, 0.016, 0.020) : float3(0.024, 0.031, 0.047);
+	float3 c2 = cr ? float3(0.008, 0.004, 0.004) : float3(0.016, 0.020, 0.027);
+	float3 bg = (uv.y < 0.55) ? lerp(c0, c1, uv.y / 0.55) : lerp(c1, c2, (uv.y - 0.55) / 0.45);
+	float w2 = (cr ? 0.1 : 0.03) * (1.0 - saturate(length((px - u_size * float2(0.84, 0.82)) / float2(720.0, 440.0)) / 0.60));
+	bg = bg * (1.0 - w2) + (cr ? float3(0.745, 0.071, 0.055) : float3(0.353, 0.549, 0.784)) * w2;
+	float w1 = (cr ? 0.04 : 0.028) * (1.0 - saturate(length((px - u_size * float2(0.2, 0.18)) / float2(880.0, 480.0)) / 0.62));
+	return bg * (1.0 - w1) + (cr ? float3(0.667, 0.157, 0.110) : float3(0.369, 0.878, 0.769)) * w1;
+}
+
+float3 glow_tint(float z)
+{
+	if (u_palette > 0.5)
+		return (z < 0.5) ? float3(0.839, 0.173, 0.125) : ((z < 1.5) ? float3(1.0, 0.329, 0.227) : float3(0.965, 0.925, 0.886));
+	return (z < 0.5) ? float3(0.549, 0.922, 0.882) : ((z < 1.5) ? float3(0.510, 0.745, 1.0) : float3(0.745, 0.627, 1.0));
+}
+
+float4 PSPlain(VertData f_in) : TARGET
+{
+	return to_out(read_tex(image_a.Sample(def_sampler, f_in.uv)));
+}
+
+float4 PSWave(VertData f_in) : TARGET
+{
+	float4 a = read_tex(image_a.Sample(def_sampler, f_in.uv));
+	float4 b = read_tex(image_b.Sample(def_sampler, f_in.uv));
+
+	float2 px = f_in.uv * u_size;
+	float2 centre = u_size * 0.5;
+	float2 d = (px - centre) / u_unit;
+	float2 v = float2(u_dir.x * d.x + u_dir.y * d.y, -u_dir.y * d.x + u_dir.x * d.y) / HEX_SIZE;
+	float fq = SQRT3 / 3.0 * v.x - v.y / 3.0;
+	float fr = 2.0 / 3.0 * v.y;
+	float fs = -fq - fr;
+	float rq = round(fq);
+	float rr = round(fr);
+	float rs = round(fs);
+	float dq = abs(rq - fq);
+	float dr = abs(rr - fr);
+	float ds = abs(rs - fs);
+	if (dq > dr && dq > ds)
+		rq = -rr - rs;
+	else if (dr > ds)
+		rr = -rq - rs;
+	float2 h = float2(rq, rr);
+
+	float3 c0 = cell(px, h, centre);
+	float3 c1 = cell(px, h + float2(1.0, 0.0), centre);
+	float3 c2 = cell(px, h + float2(-1.0, 0.0), centre);
+	float3 c3 = cell(px, h + float2(0.0, 1.0), centre);
+	float3 c4 = cell(px, h + float2(0.0, -1.0), centre);
+	float3 c5 = cell(px, h + float2(1.0, -1.0), centre);
+	float3 c6 = cell(px, h + float2(-1.0, 1.0), centre);
+	float cover = max(max(max(c0.x, c1.x), max(c2.x, c3.x)), max(max(c4.x, c5.x), c6.x));
+	float3 best = c0;
+	if (c1.y > best.y) best = c1;
+	if (c2.y > best.y) best = c2;
+	if (c3.y > best.y) best = c3;
+	if (c4.y > best.y) best = c4;
+	if (c5.y > best.y) best = c5;
+	if (c6.y > best.y) best = c6;
+
+	float4 inside = (u_content > 1.5) ? b : ((u_content > 0.5) ? a : float4(menu_gradient(f_in.uv, px), 1.0));
+	float4 rgba = lerp(u_under_b > 0.5 ? b : a, inside, cover);
+	float3 tint = glow_tint(best.z);
+	float sa = saturate(best.y * u_glow);
+	rgba.rgb = lerp(rgba.rgb, tint, sa);
+	rgba.a = max(rgba.a, sa);
+	return to_out(rgba);
+}
+
+technique Plain
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSPlain(f_in);
+	}
+}
+
+technique Wave
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSWave(f_in);
+	}
+}

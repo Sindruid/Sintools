@@ -446,6 +446,19 @@ bool Manager::setup_encoders(Target &t, std::string &err)
 	return own_encoders(t, nullptr, err);
 }
 
+// A copy of an encoder's settings (what's set, not the defaults). An encoder keeps the settings
+// object it's made with, so one made with OBS's own would share it: the changes own_encoders() makes
+// would be OBS's stream encoder's too, and OBS's changes this one's.
+static obs_data_t *settings_copy(obs_encoder_t *e)
+{
+	obs_data_t *d = obs_data_create();
+	if (e) {
+		OBSDataAutoRelease s = obs_encoder_get_settings(e);
+		obs_data_apply(d, s);
+	}
+	return d;
+}
+
 // The fallback pair: one for every destination that can't share OBS's. force_id makes a new pair
 // of that encoder (x264, when a GPU encoder couldn't open).
 bool Manager::own_encoders(Target &t, const char *force_id, std::string &err)
@@ -491,7 +504,7 @@ bool Manager::own_encoders(Target &t, const char *force_id, std::string &err)
 			}
 		}
 		bool same = ref_v && strcmp(obs_encoder_get_id(ref_v), vid) == 0;
-		OBSDataAutoRelease vs = same ? obs_encoder_get_settings(ref_v) : obs_data_create();
+		OBSDataAutoRelease vs = settings_copy(same ? ref_v.Get() : nullptr);
 		if (obs_data_get_int(vs, "bitrate") <= 0 || !obs_data_has_user_value(vs, "bitrate")) {
 			int br = 0;
 			if (mv) {
@@ -521,7 +534,7 @@ bool Manager::own_encoders(Target &t, const char *force_id, std::string &err)
 						    obs_encoder_get_height(ref_v));
 
 		const char *aid = ref_a ? obs_encoder_get_id(ref_a) : "ffmpeg_aac";
-		OBSDataAutoRelease as = ref_a ? obs_encoder_get_settings(ref_a) : obs_data_create();
+		OBSDataAutoRelease as = settings_copy(ref_a);
 		if (obs_data_get_int(as, "bitrate") <= 0)
 			obs_data_set_int(as, "bitrate", 160);
 		size_t mixer = ref_a ? obs_encoder_get_mixer_index(ref_a) : 0;
