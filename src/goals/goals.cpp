@@ -672,7 +672,7 @@ void count(int kind, int pf, double units, const QString &name, const QString &r
 
 void on_ev(const act::Ev &e)
 {
-	if (e.test || e.platform == "youtube") // (YouTube's lines come to on_youtube)
+	if (e.test || e.platform == "youtube" || e.platform == "tips") // (YouTube's lines come to on_youtube; tips from other sites aren't counted yet)
 		return;
 	int pf = e.platform == "kick" ? KK : TW;
 	const QString &k = e.kind;

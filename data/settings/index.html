@@ -329,6 +329,16 @@
 				<button type="button" role="tab" data-tab="look">Look</button>
 				<button type="button" role="tab" data-tab="sound">Sound and voice</button>
 				<button type="button" role="tab" data-tab="rules">Timing and filters</button>
+				<button type="button" role="tab" data-tab="tips">Tips and donations</button>
+			</div>
+
+			<div data-alpane="tips">
+				<p class="muted small pane-intro">Tips from other sites, as alerts and in the Activity dock. Turn on the ones you use. Tokens stay on this PC, encrypted.</p>
+				<div id="tipSvcs"></div>
+				<div class="tip-foot">
+					<p class="muted small">Ko-fi, Buy Me a Coffee, Fourthwall and Throne send tips through <b>sindruid.com</b>. It keeps the name, amount and message for a day, and only this PC can read them.</p>
+					<button type="button" class="small ghost" id="tipNewUrl" hidden>New addresses</button>
+				</div>
 			</div>
 
 			<div data-alpane="events">
@@ -724,5 +734,6 @@
 <script src="settings.js"></script>
 <script src="screen-overlay.js"></script>
 <script src="goals.js"></script>
+<script src="tips.js"></script>
 </body>
 </html>

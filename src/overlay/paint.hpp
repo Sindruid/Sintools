@@ -62,6 +62,19 @@ std::shared_ptr<AlertCard> paint_alert(const AlertText &a, const AlertStyle &st,
 // page's preview).
 QImage alert_still(const AlertCard &card, int w, int h);
 // A picture or an animated GIF from a file, scaled to fit `max_w` x `max_h` (null: unreadable).
+// A video (is_video_file) gives load_alert_video's still.
 std::shared_ptr<const Anim> load_alert_image(const QString &path, int max_w, int max_h);
+
+// Videos as an alert's picture: WebM (with or without transparency) and MP4. OBS's own Media Source
+// plays them (alert-source.cpp); here only their size and length are read, from the file's header.
+struct VideoInfo {
+	int w = 0, h = 0; // its picture's size
+	int ms = 0;       // how long it is (0: unknown)
+};
+bool probe_video(const QByteArray &bytes, VideoInfo &out); // false: not a WebM or MP4 with a picture
+bool is_video_file(const QString &path);                    // .webm or .mp4
+// A video's place on the card: one frame of its size, fitted like a picture. `still`: a dark box
+// with a play sign (the settings page's preview); else clear (the video is drawn over it).
+std::shared_ptr<const Anim> load_alert_video(const QString &path, int max_w, int max_h, bool still, VideoInfo *info = nullptr);
 
 } // namespace ov

@@ -17,8 +17,12 @@
 // POST /settings/api/alerts                   a patch of Sintools Alerts' settings (alerts_json's shape)
 // POST /settings/api/alerts/reset?part=all|paper|onyx
 // POST /settings/api/alerts/file?kind=&slot=sound|image   the file as the body (24 MB at most)
+// POST /settings/api/alerts/link?kind=&slot=sound|image   {"url": "https://..."}: the file, or the picture, video or sound a page shares
 // POST /settings/api/alerts/do?what=test|skip|replay|pause|resume|clear&kind=
 // GET  /settings/api/alerts/preview?look=paper|onyx&kind=&w=&h=   a PNG of that alert
+// GET  /settings/api/tips                     the tip services (tips.hpp: page_json)
+// POST /settings/api/tips                     a patch: {"streamlabs": {"on", "token"}, "kofi": {"on", "verify"}, ...}
+// POST /settings/api/tips/do?what=test&service=|newurl   a made-up tip, or a new webhook address
 // POST /settings/api/activity                 a patch of the Activity dock's settings (activity.hpp)
 // POST /settings/api/activity/reset           its settings back to the defaults
 // POST /settings/api/activity/do?what=test|clear|read|show|play
@@ -90,6 +94,10 @@ bool alerts_reset(const std::string &part); // "all" (and the uploaded files go)
 // Saves an uploaded file as `kind`'s sound or image (the one before goes). -> its name, "" if not.
 std::string alerts_save_file(const std::string &kind, const std::string &slot, const std::string &ext,
 			     const std::string &bytes);
+// The kind's picture or sound from a link (https): the file itself, or the picture, video or sound a
+// page shares (its og: tags: GIPHY, Imgur, ...). At most 24 MB. Blocks (the page server's thread).
+// "" when it's saved, else what went wrong, for the page.
+std::string alerts_from_link(const std::string &kind, const std::string &slot, const std::string &url);
 std::string alert_file_path(const std::string &name); // the uploaded file's path ("" for "" or "none")
 // Before the settings page had alerts, each source had its own hold, smallest cheer, sound switch
 // and follows switch: the first source with any moves them onto the page, once.

@@ -7,6 +7,10 @@
 //    charity donations and shoutouts (feed.cpp).
 //  - Kick, over chat: subs, gifts, hosts, Kicks and channel-point redemptions; its follows through
 //    sindruid.com with the plugin's Kick sign-in (feed.cpp).
+//  - YouTube, from the YouTube reader (youtube/): Super Chats, Super Stickers, new members and
+//    gifted memberships.
+//  - Tips from other sites (tips/): Streamlabs, StreamElements, Ko-fi, Buy Me a Coffee, Fourthwall
+//    and Throne as tips, Extra Life and Streamlabs Charity as charity.
 //
 // What each kind says, its sound, picture, voice and smallest amount, and each look's colours,
 // size, place and motion, are the settings page's (settings.hpp: alerts_json), the same for every
@@ -24,12 +28,16 @@
 #include "settings.hpp"
 #include "util.hpp"
 #include "async.hpp"
+#include "tips/tips.hpp"
+#include "youtube/youtube.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
+#include <graphics/vec4.h>
 #include <util/platform.h>
 
 #include <QBuffer>
+#include <QDateTime>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -168,7 +176,7 @@ AlertCfg read_alerts()
 
 struct Cfg {
 	QString channel, kick;
-	bool twitch_on = true, kick_on = true;
+	bool twitch_on = true, kick_on = true, youtube_on = true, tips_on = true;
 	bool onyx = false;
 	QString sound; // this source's sound for every alert ("" = the settings page's)
 	QString pet;   // "" = any OBSPETS pet in the program scene
@@ -184,6 +192,8 @@ Cfg read_cfg(obs_data_t *s)
 	c.kick = QString::fromStdString(st::str(s, "kick"));
 	c.twitch_on = obs_data_get_bool(s, "twitch_on");
 	c.kick_on = obs_data_get_bool(s, "kick_on");
+	c.youtube_on = obs_data_get_bool(s, "youtube_on");
+	c.tips_on = obs_data_get_bool(s, "tips_on");
 	c.onyx = st::str(s, "style") == "onyx";
 	c.sound = QString::fromStdString(st::str(s, "sound"));
 	c.pet = QString::fromStdString(st::trim(st::str(s, "pet")));
@@ -370,12 +380,22 @@ Alert sample_of(const QString &kind)
 		set("DryWash", {{"viewers", "212"}});
 	else if (kind == "power")
 		set("Kurobune", {{"power", "Gigantify"}, {"amount", "50"}});
+	else if (kind == "tip")
+		set("Inkwell", {{"amount", "$5.00"}, {"via", "Ko-fi"}}, "coffee's on me");
+	else if (kind == "superchat")
+		set("MossGarden", {{"what", "Super Chat"}, {"amount", "$10.00"}}, "love the stream, keep it up!");
+	else if (kind == "member")
+		set("paperlantern", {{"level", "Member"}});
+	else if (kind == "ytgift")
+		set("Kurobune", {{"count", "5"}, {"level", "Member"}});
 	else
 		set("paperlantern", {});
 	QString digits = a.v.value(kind == "resub" ? "months" : kind == "bomb" ? "count" : kind == "hype" ? "level"
 							      : kind == "redeem" ? "cost"
-							      : kind == "raid" || kind == "host" ? "viewers" : "amount");
-	a.n = digits.toLongLong();
+							      : kind == "raid" || kind == "host" ? "viewers"
+							      : kind == "ytgift"                 ? "count"
+												 : "amount");
+	a.n = kind == "tip" || kind == "superchat" ? std::llround(digits.toDouble() / 100) : digits.toLongLong();
 	return a;
 }
 
@@ -469,11 +489,19 @@ bool pet_speaks(const QString &pet, const QString &kind)
 
 // ------------------------------------------------------------------ UI side -> graphics side
 
+// A video picture's Media Source, for the graphics side to draw (a weak reference: the UI side owns it)
+using WeakSrc = std::shared_ptr<obs_weak_source_t>;
+WeakSrc weak_of(obs_source_t *s)
+{
+	return s ? WeakSrc(obs_source_get_weak_source(s), obs_weak_source_release) : nullptr;
+}
+
 struct Cmd {
 	enum K { Show, Out, Clear } k;
 	std::shared_ptr<AlertCard> card;
 	int anim = 0;
 	double speed = 1;
+	WeakSrc video; // Show: the picture is this video
 };
 
 struct Shared {
@@ -497,6 +525,9 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	std::shared_ptr<Link> tw, kk;
 	std::shared_ptr<EventLink> evl;
 	std::shared_ptr<KickFollowLink> kfl;
+	std::shared_ptr<tips::TipLink> tl;
+	int yt_listen = 0;
+	QSet<QString> yt_seen;
 	QString tw_on, kk_on;
 	std::deque<Alert> q;
 	bool busy = false;
@@ -510,10 +541,66 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	int hype_level = 0;
 	std::map<QString, std::shared_ptr<Pcm>> sounds; // path -> sound ("" for unreadable)
 	std::map<QString, std::shared_ptr<const Anim>> images;
+	// Video pictures: a private Media Source each (OBS's own decoder, so WebM keeps its
+	// transparency), muted (the alert's sound is its sound), played while its alert shows
+	std::map<QString, obs_source_t *> videos;
+	std::map<QString, int> video_ms; // path -> its length (0: unknown)
+	obs_source_t *playing = nullptr;  // (one of videos)
 	QTimer *test = nullptr;
 	int test_i = 0;
 
-	~Ui() { obs_weak_source_release(weak); }
+	~Ui()
+	{
+		if (yt_listen)
+			yt::unlisten(yt_listen);
+		drop_videos();
+		obs_weak_source_release(weak);
+	}
+
+	obs_source_t *video(const QString &path)
+	{
+		auto it = videos.find(path);
+		if (it != videos.end())
+			return it->second;
+		obs_data_t *d = obs_data_create();
+		obs_data_set_bool(d, "is_local_file", true);
+		obs_data_set_string(d, "local_file", path.toUtf8().constData());
+		obs_data_set_bool(d, "looping", true);
+		obs_data_set_bool(d, "restart_on_activate", false);
+		obs_data_set_bool(d, "clear_on_media_end", true);
+		// (hardware decoding drops a WebM's transparency)
+		obs_data_set_bool(d, "hw_decode", !path.endsWith(".webm", Qt::CaseInsensitive));
+		obs_source_t *v = obs_source_create_private("ffmpeg_source", "Sintools Alerts video", d);
+		obs_data_release(d);
+		if (v) {
+			obs_source_set_muted(v, true);
+			obs_source_inc_showing(v); // (a Media Source plays only while it's shown: this source shows it)
+			obs_source_media_stop(v);  // (it starts by itself: from the start when its alert shows)
+		} else {
+			st::warn("overlays: OBS's Media Source isn't there, so the alert video %s can't play",
+				 path.toUtf8().constData());
+		}
+		videos[path] = v;
+		return v;
+	}
+
+	void stop_video()
+	{
+		if (playing)
+			obs_source_media_stop(playing);
+		playing = nullptr;
+	}
+
+	void drop_videos()
+	{
+		stop_video();
+		for (auto &[p, v] : videos)
+			if (v) {
+				obs_source_dec_showing(v);
+				obs_source_release(v);
+			}
+		videos.clear();
+	}
 
 	void push(Cmd c)
 	{
@@ -534,9 +621,9 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		auto it = sounds.find(path);
 		if (it != sounds.end())
 			return it->second;
-		auto p = load_wav(path);
+		auto p = load_sound(path);
 		if (!p)
-			st::warn("overlays: couldn't read the alert sound %s (a .wav is needed)", path.toUtf8().constData());
+			st::warn("overlays: couldn't read the alert sound %s", path.toUtf8().constData());
 		sounds[path] = p;
 		return p;
 	}
@@ -550,7 +637,14 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		auto it = images.find(key);
 		if (it != images.end())
 			return it->second;
-		auto a = load_alert_image(path, (int)(cfg.width * .6), (int)(cfg.height * .5));
+		std::shared_ptr<const Anim> a;
+		if (is_video_file(path)) {
+			VideoInfo vi;
+			a = load_alert_video(path, (int)(cfg.width * .6), (int)(cfg.height * .5), false, &vi);
+			video_ms[path] = vi.ms;
+		} else {
+			a = load_alert_image(path, (int)(cfg.width * .6), (int)(cfg.height * .5));
+		}
 		if (!a)
 			st::warn("overlays: couldn't read the alert picture %s", path.toUtf8().constData());
 		images[key] = a;
@@ -576,6 +670,8 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		cfg = c;
 		has_cfg = true;
 		sounds.clear(); // (read again: a file may have changed)
+		if (images_changed && !now)
+			drop_videos(); // (a video that's gone, or replaced)
 		std::weak_ptr<Ui> w = weak_from_this();
 		QString t = c.twitch_on && !c.test ? channel_of(c.channel, "twitch") : QString();
 		QString k = c.kick_on && !c.test ? channel_of(c.kick, "kick") : QString();
@@ -626,6 +722,29 @@ struct Ui : std::enable_shared_from_this<Ui> {
 				want_kick_follows(kfl);
 			}
 		}
+		bool tips_want = c.tips_on && !c.test;
+		if (tips_want != (tl != nullptr)) {
+			tl = nullptr;
+			if (tips_want) {
+				tl = std::make_shared<tips::TipLink>();
+				tl->on_tip = [w](const tips::Tip &t) {
+					if (auto u = w.lock())
+						u->on_tip(t);
+				};
+				tips::want_tips(tl);
+			}
+		}
+		bool yt_want = c.youtube_on && !c.test;
+		if (yt_want != (yt_listen != 0)) {
+			if (yt_listen)
+				yt::unlisten(yt_listen);
+			yt_listen = 0;
+			if (yt_want)
+				yt_listen = yt::listen([w](const QString &call, const QJsonObject &args) {
+					if (auto u = w.lock())
+						u->on_youtube(call, args);
+				});
+		}
 		if ((relook || images_changed) && now) // the one on screen, again in the new look
 			push({Cmd::Show, card_of(*now), look().anim, look().speed});
 		if (c.test && !test) {
@@ -667,6 +786,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		gen++;
 		busy = false;
 		now.reset();
+		stop_video();
 		push({Cmd::Clear});
 	}
 
@@ -703,7 +823,20 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			last = std::make_unique<Alert>(a);
 		const EvCfg &e = cfg.a.of(a.kind);
 		AlertText t = text_of(a, cfg.a);
-		push({Cmd::Show, card_of(a), look().anim, look().speed});
+		Cmd show{Cmd::Show, card_of(a), look().anim, look().speed};
+		int video_ms_ = 0;
+		stop_video();
+		if (!e.image.isEmpty()) {
+			QString vp = QString::fromStdString(st::alert_file_path(e.image.toStdString()));
+			if (is_video_file(vp) && show.card)
+				if (obs_source_t *v = video(vp)) {
+					obs_source_media_restart(v);
+					playing = v;
+					show.video = weak_of(v);
+					video_ms_ = video_ms[vp];
+				}
+		}
+		push(std::move(show));
 		int id = ++show_id;
 		keep_until = 0;
 
@@ -727,6 +860,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			speak(id, (cfg.a.tts_name ? a.name + ": " : QString()) + t.msg.left(cfg.a.tts_max));
 
 		double stay = (e.hold > 0 ? e.hold : cfg.a.hold) + std::min(4.0, t.msg.size() / 30.0);
+		stay = std::max(stay, std::min(30.0, video_ms_ / 1000.0)); // (a video plays to its end)
 		out_after(id, (int)(stay * 1000));
 	}
 
@@ -783,8 +917,10 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		int g = gen;
 		QTimer::singleShot(out_ms(look()) + (int)(cfg.a.gap * 1000), host(), [w, g] {
 			auto u = w.lock();
-			if (u && u->gen == g)
+			if (u && u->gen == g) {
+				u->stop_video();
 				u->next();
+			}
 		});
 	}
 
@@ -976,6 +1112,68 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		add(std::move(a));
 	}
 
+	// ---- a tip from another site (tips/)
+	void on_tip(const tips::Tip &t)
+	{
+		Alert a;
+		a.kind = t.kind == "charity" ? "charity" : "tip";
+		a.name = t.name;
+		a.msg = t.msg;
+		a.n = std::llround(t.usd);
+		a.made_up = t.test;
+		a.v.insert("amount", t.amount_text);
+		a.v.insert("via", tips::service_name(t.service));
+		a.v.insert("gift", t.gift);
+		if (a.kind == "charity")
+			a.v.insert("charity", t.charity);
+		add(std::move(a));
+	}
+
+	// ---- YouTube's, from the YouTube reader (only what happens now: a chat that just started, or the
+	//      reader catching up, also sends old lines)
+	void on_youtube(const QString &call, const QJsonObject &args)
+	{
+		if (call != "youtube")
+			return;
+		qint64 now = QDateTime::currentMSecsSinceEpoch();
+		for (auto v : args.value("lines").toArray()) {
+			QJsonObject l = v.toObject();
+			QString id = l.value("id").toString(), k = l.value("kind").toString();
+			qint64 ts = (qint64)l.value("ts").toDouble();
+			if (k != "superchat" && k != "sticker" && k != "member" && k != "gifting")
+				continue;
+			if (id.isEmpty() || yt_seen.contains(id) || l.value("old").toBool() || (ts > 0 && now - ts > 120000))
+				continue;
+			yt_seen.insert(id);
+			if (yt_seen.size() > 20000)
+				yt_seen.clear();
+			Alert a;
+			a.name = yt::plain_name(l.value("user").toString());
+			if (a.name.isEmpty())
+				a.name = "Someone";
+			QString text = l.value("text").toString();
+			if (k == "superchat" || k == "sticker") {
+				a.kind = "superchat";
+				a.v.insert("what", k == "sticker" ? "Super Sticker" : "Super Chat");
+				a.v.insert("amount", l.value("amount").toString());
+				a.n = std::llround(tips::to_usd(l.value("micros").toDouble() / 1e6, l.value("currency").toString()));
+				if (k == "superchat")
+					a.msg = text;
+			} else if (k == "member") {
+				a.kind = "member";
+				a.v.insert("level", l.value("level").toString());
+			} else {
+				static const QRegularExpression N("(\\d+)");
+				a.kind = "ytgift";
+				a.n = l.contains("count") ? (long long)l.value("count").toDouble()
+							  : std::max(1LL, N.match(text).captured(1).toLongLong());
+				a.v.insert("count", QLocale().toString(a.n));
+				a.v.insert("level", l.value("level").toString());
+			}
+			add(std::move(a));
+		}
+	}
+
 	// ---- made-up alerts, for placing it (the kinds that are on, in turn)
 	void sample(const QString &kind = {})
 	{
@@ -1014,10 +1212,13 @@ std::vector<std::shared_ptr<Ui>> live_uis()
 struct GLayer {
 	AlertLayer::Kind kind;
 	gs_texture_t *tex = nullptr;
-	int x = 0, y = 0, w = 0, bx = 0, bw = 0;
+	int x = 0, y = 0, w = 0, h = 0, bx = 0, bw = 0;
 	std::vector<gs_texture_t *> frames; // Image: every frame (tex is the first)
 	std::vector<int> ends_ms;
 	int loop_ms = 0;
+	WeakSrc video;                // Image: a video, drawn into `tr` every frame
+	gs_texrender_t *tr = nullptr;
+	bool has_frame = false;       // (nothing until its first frame is decoded)
 };
 
 struct GCard {
@@ -1033,6 +1234,7 @@ struct GCard {
 				gfx::free_tex(l.tex);
 			for (auto &f : l.frames)
 				gfx::free_tex(f);
+			gs_texrender_destroy(l.tr);
 		}
 	}
 };
@@ -1172,6 +1374,9 @@ struct AlertSrc {
 					gl.x = l.x;
 					gl.y = l.y;
 					gl.w = l.img.width();
+					gl.h = l.img.height();
+					if (l.kind == AlertLayer::Image)
+						gl.video = c.video;
 					gl.bx = l.bx;
 					gl.bw = l.bw;
 					if (l.anim && l.anim->frames.size() > 1) {
@@ -1196,6 +1401,9 @@ struct AlertSrc {
 			card.reset();
 			return;
 		}
+		for (GLayer &l : card->layers)
+			if (l.video)
+				draw_video(l);
 		if (!gfx::begin())
 			return;
 		if (card->anim == 0)
@@ -1205,8 +1413,40 @@ struct AlertSrc {
 		gfx::end();
 	}
 
+	// The video's current frame, fitted into the picture's place, premultiplied like the rest
+	void draw_video(GLayer &l)
+	{
+		obs_source_t *v = obs_weak_source_get_source(l.video.get());
+		if (!v)
+			return;
+		uint32_t vw = obs_source_get_width(v), vh = obs_source_get_height(v);
+		if (vw && vh && l.w > 0 && l.h > 0) {
+			if (!l.tr)
+				l.tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+			gs_texrender_reset(l.tr);
+			if (gs_texrender_begin(l.tr, (uint32_t)l.w, (uint32_t)l.h)) {
+				vec4 clear;
+				vec4_zero(&clear);
+				gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+				gs_ortho(0.0f, (float)vw, 0.0f, (float)vh, -100.0f, 100.0f);
+				bool srgb = gs_framebuffer_srgb_enabled();
+				gs_enable_framebuffer_srgb(false);
+				gs_blend_state_push();
+				gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+				obs_source_video_render(v);
+				gs_blend_state_pop();
+				gs_enable_framebuffer_srgb(srgb);
+				gs_texrender_end(l.tr);
+				l.has_frame = true;
+			}
+		}
+		obs_source_release(v);
+	}
+
 	gs_texture_t *frame_of(GLayer &l, uint64_t now)
 	{
+		if (l.video)
+			return l.has_frame ? gs_texrender_get_texture(l.tr) : nullptr;
 		if (l.frames.empty())
 			return l.tex;
 		int t = (int)((now - card->t0) % (uint64_t)l.loop_ms);
@@ -1339,11 +1579,13 @@ struct AlertSrc {
 		obs_properties_add_text(p, "channel", "Twitch channel", OBS_TEXT_DEFAULT);
 		obs_properties_add_bool(p, "kick_on", "Kick alerts");
 		obs_properties_add_text(p, "kick", "Kick channel", OBS_TEXT_DEFAULT);
+		obs_properties_add_bool(p, "youtube_on", "YouTube alerts (Super Chats and members)");
+		obs_properties_add_bool(p, "tips_on", "Tips and donations");
 		obs_property_t *sty = obs_properties_add_list(p, "style", "Look", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 		obs_property_list_add_string(sty, "Paper (a red seal and a paper strip)", "paper");
 		obs_property_list_add_string(sty, "Onyx (a centered serif name on a dark scrim)", "onyx");
-		obs_properties_add_path(p, "sound", "This source's sound for every alert (.wav; empty: the settings page's)",
-					OBS_PATH_FILE, "Sound (*.wav)", nullptr);
+		obs_properties_add_path(p, "sound", "This source's sound for every alert (empty: the settings page's)",
+					OBS_PATH_FILE, "Sound (*.wav *.mp3 *.m4a *.flac *.ogg)", nullptr);
 		obs_properties_add_text(p, "pet", "OBSPETS pet whose answer replaces the sound (empty: any in the program scene)",
 					OBS_TEXT_DEFAULT);
 		obs_properties_add_int(p, "width", "Width", 300, 4096, 10);
@@ -1359,6 +1601,8 @@ void defaults(obs_data_t *s)
 	obs_data_set_default_string(s, "kick", "");
 	obs_data_set_default_bool(s, "twitch_on", true);
 	obs_data_set_default_bool(s, "kick_on", true);
+	obs_data_set_default_bool(s, "youtube_on", true);
+	obs_data_set_default_bool(s, "tips_on", true);
 	obs_data_set_default_string(s, "style", "paper");
 	obs_data_set_default_string(s, "sound", "");
 	obs_data_set_default_string(s, "pet", "");
@@ -1475,7 +1719,10 @@ std::string alert_file_ext(bool image, const std::string &bytes)
 {
 	QByteArray b = QByteArray::fromStdString(bytes);
 	if (!image)
-		return decode_wav(b) ? "wav" : "";
+		return sound_file_ext(b);
+	VideoInfo vi;
+	if (probe_video(b, vi))
+		return b.startsWith("\x1A\x45\xDF\xA3") ? "webm" : "mp4";
 	QBuffer buf(&b);
 	buf.open(QIODevice::ReadOnly);
 	QImageReader r(&buf);

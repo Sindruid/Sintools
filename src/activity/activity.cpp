@@ -33,16 +33,18 @@ const Kind KINDS[] = {
 	{"hype", "Hype train", "HYPE", "#ff6a4a", true, "level", 0, "hype"},
 	{"power", "Power-up", "POWER", "#00d6d6", true, "bits", 0, "power"},
 	{"charity", "Charity", "CHARITY", "#ff5fa2", true, "amount", 0, "charity"},
+	// A tip from another site (tips/: Streamlabs, StreamElements, Ko-fi, ...), in rough US dollars
+	{"tip", "Tip", "TIP", "#e8a317", true, "dollars", 20, "tip"},
 	{"shoutout", "Shoutout", "SHOUTOUT", "#5c9dff", true, "viewers", 0, "shoutout"},
 	{"streak", "Watch streak", "STREAK", "#7bd88f", false, "streams", 0, nullptr},
 	{"first", "First message", "FIRST", "#adadb8", false, nullptr, 0, nullptr},
 	{"ad", "Ad break", "AD", "#d29922", true, nullptr, 0, nullptr},
 	// YouTube's (a new subscriber is a follow). Super Chats count in rough US dollars.
-	{"superchat", "Super Chat", "SUPER CHAT", "#ffca28", true, "dollars", 20, nullptr},
-	{"sticker", "Super Sticker", "STICKER", "#ffca28", true, "dollars", 20, nullptr},
-	{"member", "New member", "MEMBER", "#2ba640", true, nullptr, 0, nullptr},
+	{"superchat", "Super Chat", "SUPER CHAT", "#ffca28", true, "dollars", 20, "superchat"},
+	{"sticker", "Super Sticker", "STICKER", "#ffca28", true, "dollars", 20, "superchat"},
+	{"member", "New member", "MEMBER", "#2ba640", true, nullptr, 0, "member"},
 	{"milestone", "Member milestone", "MILESTONE", "#2ba640", true, "months", 0, nullptr},
-	{"gifting", "Gifted memberships", "GIFTED", "#3ecf5a", true, "gifts", 10, nullptr},
+	{"gifting", "Gifted memberships", "GIFTED", "#3ecf5a", true, "gifts", 10, "ytgift"},
 	{"jewels", "Jewels", "JEWELS", "#ff5fa2", true, "Jewels", 0, nullptr},
 };
 static_assert(std::size(KINDS) == KIND_COUNT);
@@ -465,6 +467,13 @@ std::vector<std::pair<QString, bool>> describe(const Ev &e)
 	} else if (k == "ad") {
 		b(v("length") + " s");
 		t(v("auto") == "1" ? " \xC2\xB7 scheduled" : " \xC2\xB7 started");
+	} else if (k == "tip") {
+		t("tipped ");
+		b(v("amount"));
+		if (!v("gift").isEmpty())
+			t(" \xC2\xB7 " + v("gift"));
+		if (!v("via").isEmpty())
+			t(" on " + v("via"));
 	} else if (k == "superchat" || k == "sticker") {
 		t(k == "superchat" ? "sent a Super Chat " : "sent a Super Sticker ");
 		b(v("amount"));

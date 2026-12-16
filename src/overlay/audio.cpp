@@ -15,6 +15,10 @@
 #endif
 #include <windows.h>
 #include <sapi.h>
+#include <shlwapi.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
 #endif
 
 namespace ov {
@@ -101,6 +105,33 @@ std::shared_ptr<Pcm> load_wav(const QString &path)
 	if (path.isEmpty() || !f.open(QIODevice::ReadOnly) || f.size() > (64 << 20))
 		return nullptr;
 	return decode_wav(f.readAll());
+}
+
+std::shared_ptr<Pcm> load_sound(const QString &path)
+{
+	QFile f(path);
+	if (path.isEmpty() || !f.open(QIODevice::ReadOnly) || f.size() > (64 << 20))
+		return nullptr;
+	QByteArray b = f.readAll();
+	if (auto p = decode_wav(b))
+		return p;
+	return decode_media(b);
+}
+
+std::string sound_file_ext(const QByteArray &b)
+{
+	if (decode_wav(b))
+		return "wav";
+	auto at = [&](int i, const char *s) { return b.size() >= i + (int)strlen(s) && !memcmp(b.constData() + i, s, strlen(s)); };
+	const auto *u = reinterpret_cast<const uint8_t *>(b.constData());
+	std::string ext = at(0, "OggS")                                  ? "ogg"
+			  : at(0, "fLaC")                                ? "flac"
+			  : at(4, "ftyp")                                ? "m4a"
+			  : at(0, "\x1A\x45\xDF\xA3")                    ? "webm"
+			  : at(0, "ID3") || (b.size() > 2 && u[0] == 0xFF && (u[1] & 0xE0) == 0xE0) ? "mp3"
+											 : "";
+	// (the name is only a guess from the first bytes: Windows has to be able to play it)
+	return !ext.empty() && decode_media(b) ? ext : "";
 }
 
 #ifdef _WIN32
@@ -249,7 +280,97 @@ std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, int r
 	return pcm;
 }
 
+// ------------------------------------------------------------------ other sound files (Media Foundation)
+
+namespace {
+
+const size_t MAX_SECONDS = 600; // (an alert sound; a longer file is cut here)
+
+// Everything the reader gives, as stereo float at the file's own rate (OBS resamples)
+std::shared_ptr<Pcm> read_all(IMFSourceReader *rd)
+{
+	const DWORD AUDIO = (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM;
+	rd->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
+	if (FAILED(rd->SetStreamSelection(AUDIO, TRUE)))
+		return nullptr;
+	Com<IMFMediaType> want;
+	if (FAILED(MFCreateMediaType(&want)) || FAILED(want->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio)) ||
+	    FAILED(want->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float)) || FAILED(rd->SetCurrentMediaType(AUDIO, nullptr, want.p)))
+		return nullptr;
+	Com<IMFMediaType> got;
+	if (FAILED(rd->GetCurrentMediaType(AUDIO, &got)))
+		return nullptr;
+	UINT32 ch = MFGetAttributeUINT32(got.p, MF_MT_AUDIO_NUM_CHANNELS, 0);
+	UINT32 rate = MFGetAttributeUINT32(got.p, MF_MT_AUDIO_SAMPLES_PER_SECOND, 0);
+	if (!ch || rate < 8000 || rate > 384000)
+		return nullptr;
+	auto out = std::make_shared<Pcm>();
+	out->rate = rate;
+	const size_t most = MAX_SECONDS * rate;
+	while (out->l.size() < most) {
+		DWORD flags = 0;
+		Com<IMFSample> smp;
+		if (FAILED(rd->ReadSample(AUDIO, 0, nullptr, &flags, nullptr, &smp)) || (flags & MF_SOURCE_READERF_ERROR))
+			return nullptr;
+		if (flags & MF_SOURCE_READERF_ENDOFSTREAM)
+			break;
+		if (!smp)
+			continue;
+		Com<IMFMediaBuffer> buf;
+		if (FAILED(smp->ConvertToContiguousBuffer(&buf)))
+			return nullptr;
+		BYTE *p = nullptr;
+		DWORD n = 0;
+		if (FAILED(buf->Lock(&p, nullptr, &n)))
+			return nullptr;
+		const float *f = reinterpret_cast<const float *>(p);
+		size_t frames = std::min(n / (sizeof(float) * ch), most - out->l.size());
+		for (size_t i = 0; i < frames; i++) {
+			float l = f[i * ch], r = ch > 1 ? f[i * ch + 1] : l;
+			out->l.push_back(std::isfinite(l) ? std::clamp(l, -1.f, 1.f) : 0.f);
+			out->r.push_back(std::isfinite(r) ? std::clamp(r, -1.f, 1.f) : 0.f);
+		}
+		buf->Unlock();
+	}
+	return out->l.empty() ? nullptr : out;
+}
+
+struct MfInit {
+	ComInit com;
+	bool ok;
+	MfInit() { ok = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE)); }
+	~MfInit()
+	{
+		if (ok)
+			MFShutdown();
+	}
+};
+
+} // namespace
+
+std::shared_ptr<Pcm> decode_media(const QByteArray &bytes)
+{
+	if (bytes.isEmpty() || bytes.size() > (64 << 20))
+		return nullptr;
+	MfInit mf;
+	if (!mf.ok)
+		return nullptr;
+	Com<IStream> mem;
+	mem.p = SHCreateMemStream(reinterpret_cast<const BYTE *>(bytes.constData()), (UINT)bytes.size());
+	Com<IMFByteStream> bs;
+	Com<IMFSourceReader> rd;
+	if (!mem || FAILED(MFCreateMFByteStreamOnStream(mem.p, &bs)) ||
+	    FAILED(MFCreateSourceReaderFromByteStream(bs.p, nullptr, &rd)))
+		return nullptr;
+	return read_all(rd.p);
+}
+
 #else
+
+std::shared_ptr<Pcm> decode_media(const QByteArray &)
+{
+	return nullptr;
+}
 
 QStringList tts_voices()
 {

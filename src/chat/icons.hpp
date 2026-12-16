@@ -33,5 +33,9 @@ inline constexpr const char *KICK_SVG =
 inline constexpr const char *YOUTUBE_SVG =
 	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect y=\"2.5\" width=\"16\" height=\"11\" rx=\"3.2\" "
 	"fill=\"#ff0033\"/><path fill=\"#fff\" d=\"M6.5 5.4v5.2L10.8 8z\"/></svg>";
+// A tip from another site (Streamlabs, Ko-fi, ...): a heart on a gold coin
+inline constexpr const char *TIP_SVG =
+	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"7.5\" fill=\"#e8a317\"/><path "
+	"fill=\"#fff\" d=\"M8 12.3 4.5 9a2.2 2.2 0 0 1 3.5-2.7A2.2 2.2 0 0 1 11.5 9z\"/></svg>";
 
 } // namespace st::icons

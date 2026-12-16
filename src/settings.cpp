@@ -16,12 +16,17 @@
 #include "updater.hpp"
 #include "util.hpp"
 #include "youtube/youtube.hpp"
+#include "tips/tips.hpp"
 
 #include <obs-frontend-api.h>
 #include <util/platform.h>
 
 #include <algorithm>
+#include <curl/curl.h>
+
 #include <QByteArray>
+#include <QRegularExpression>
+#include <QUrl>
 
 #include <atomic>
 #include <cmath>
@@ -50,6 +55,12 @@ const AlertKind ALERT_KINDS[] = {
 	{"charity", "Charity", "GIVE", "gave {amount}[ to {charity}]", nullptr, true, 0, "amount, charity"},
 	{"shoutout", "Shoutout", "SHOUT", "shouted you out to {viewers} viewer{s}", nullptr, true, 0, "viewers"},
 	{"power", "Power-up", "POWER", "used {power}[ \xC2\xB7 {amount} bits]", "Fewest bits", true, 0, "power, amount"},
+	// tips from other sites (tips/): Streamlabs, StreamElements, Ko-fi, Buy Me a Coffee, Fourthwall, Throne
+	{"tip", "Tip", "TIP", "tipped {amount}[ \xC2\xB7 {gift}][ on {via}]", "Smallest tip ($)", true, 0, "amount, via, gift"},
+	// YouTube's (youtube/): Super Chats and Super Stickers, new members, gifted memberships
+	{"superchat", "Super Chat (YouTube)", "SUPER", "sent a {what} \xC2\xB7 {amount}", "Smallest ($)", true, 0, "what, amount"},
+	{"member", "Member (YouTube)", "MEMBER", "became a member[ \xC2\xB7 {level}]", nullptr, true, 0, "level"},
+	{"ytgift", "Gifted memberships (YouTube)", "GIFT", "gifted {count} membership{s}", "Fewest gifts", true, 1, "count, level"},
 };
 const size_t ALERT_KIND_COUNT = std::size(ALERT_KINDS);
 
@@ -897,6 +908,137 @@ std::string alerts_save_file(const std::string &kind, const std::string &slot, c
 	return name;
 }
 
+namespace {
+
+const int64_t MOST_FROM_LINK = 24ll << 20; // (as the page's own uploads)
+
+// GET `url` (https only, following up to 5 redirects that stay on https) into memory, at most
+// MOST_FROM_LINK. "" and `err` set when it can't.
+std::string download_small(const std::string &url, std::string &err)
+{
+	QUrl u(QString::fromStdString(url));
+	if (!u.isValid() || u.scheme() != "https" || u.host().isEmpty()) {
+		err = "Paste a link that starts with https://";
+		return "";
+	}
+	struct Sink {
+		std::string body;
+		bool too_big = false;
+	} sink;
+	CURL *c = curl_easy_init();
+	if (!c) {
+		err = "Couldn't reach that site.";
+		return "";
+	}
+	std::string full = u.toString(QUrl::FullyEncoded).toStdString();
+	curl_easy_setopt(c, CURLOPT_URL, full.c_str());
+	curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
+	curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+	curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+	curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
+	curl_easy_setopt(c, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Sintools");
+	curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
+	curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
+	curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
+	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)MOST_FROM_LINK);
+	curl_easy_setopt(c, CURLOPT_WRITEDATA, &sink);
+	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, +[](char *p, size_t sz, size_t n, void *ud) -> size_t {
+		auto *s = static_cast<Sink *>(ud);
+		if ((int64_t)(s->body.size() + sz * n) > MOST_FROM_LINK) {
+			s->too_big = true;
+			return 0;
+		}
+		s->body.append(p, sz * n);
+		return sz * n;
+	});
+	CURLcode rc = curl_easy_perform(c);
+	long status = 0;
+	curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+	curl_easy_cleanup(c);
+	if (sink.too_big || rc == CURLE_FILESIZE_EXCEEDED)
+		err = "That file is over 24 MB.";
+	else if (rc == CURLE_TOO_MANY_REDIRECTS || rc == CURLE_UNSUPPORTED_PROTOCOL)
+		err = "That link redirects too often, or away from https. Open it and copy where it ends up.";
+	else if (rc != CURLE_OK)
+		err = "Couldn't reach that site.";
+	else if (status < 200 || status >= 300)
+		err = "That link gave error " + std::to_string(status) + ".";
+	else if (sink.body.empty())
+		err = "That link gave an empty file.";
+	else
+		return std::move(sink.body);
+	return "";
+}
+
+bool looks_html(const std::string &b)
+{
+	size_t i = b.find_first_not_of(" \t\r\n\xEF\xBB\xBF");
+	return i != std::string::npos && b[i] == '<' &&
+	       QByteArray::fromStdString(b.substr(0, 4096)).toLower().contains("<html");
+}
+
+// A page's own picture, video or sound (its og: and twitter: tags): what sharing the link would show
+std::string page_media(const std::string &html, const std::string &slot)
+{
+	QString h = QString::fromUtf8(html.data(), (int)std::min<size_t>(html.size(), 512 * 1024));
+	std::map<QString, QString> meta;
+	static const QRegularExpression TAG("<meta\\s[^>]*>", QRegularExpression::CaseInsensitiveOption);
+	static const QRegularExpression KEY("(?:property|name)\\s*=\\s*[\"']([^\"']+)[\"']", QRegularExpression::CaseInsensitiveOption);
+	static const QRegularExpression VAL("content\\s*=\\s*[\"']([^\"']*)[\"']", QRegularExpression::CaseInsensitiveOption);
+	for (auto it = TAG.globalMatch(h); it.hasNext();) {
+		QString t = it.next().captured(0);
+		auto k = KEY.match(t), v = VAL.match(t);
+		if (k.hasMatch() && v.hasMatch() && !meta.count(k.captured(1).toLower()))
+			meta[k.captured(1).toLower()] = v.captured(1).replace("&amp;", "&").trimmed();
+	}
+	auto get = [&](std::initializer_list<const char *> keys) {
+		for (const char *k : keys) {
+			auto it = meta.find(k);
+			if (it != meta.end() && it->second.startsWith("https://"))
+				return it->second.toStdString();
+		}
+		return std::string();
+	};
+	if (slot == "sound")
+		return get({"og:audio:secure_url", "og:audio", "og:audio:url", "og:video:secure_url", "og:video", "og:video:url"});
+	// a picture: an animated GIF or WebP first (GIPHY's), else the page's video (Imgur's), else its picture
+	std::string img = get({"og:image:secure_url", "og:image", "og:image:url", "twitter:image"});
+	QString path = QUrl(QString::fromStdString(img)).path().toLower();
+	if (!img.empty() && (path.endsWith(".gif") || path.endsWith(".webp")))
+		return img;
+	std::string vid = get({"og:video:secure_url", "og:video", "og:video:url", "twitter:player:stream"});
+	return !vid.empty() ? vid : img;
+}
+
+} // namespace
+
+std::string alerts_from_link(const std::string &kind, const std::string &slot, const std::string &url)
+{
+	if (!alert_kind(kind) || (slot != "sound" && slot != "image"))
+		return "That alert isn't there.";
+	std::string err, bytes = download_small(url, err);
+	if (bytes.empty())
+		return err;
+	if (looks_html(bytes)) {
+		std::string media = page_media(bytes, slot);
+		if (media.empty())
+			return slot == "image" ? "No picture or video found there. Link to the file itself."
+					       : "No sound found there. Link to the file itself.";
+		bytes = download_small(media, err);
+		if (bytes.empty())
+			return err;
+	}
+	std::string ext = ov::alert_file_ext(slot == "image", bytes);
+	if (ext.empty())
+		return slot == "image" ? "That isn't a picture or video Sintools can read (PNG, JPEG, GIF, WebP, WebM or MP4)."
+				       : "That isn't a sound this PC can play (WAV, MP3, M4A, FLAC or Ogg).";
+	if (alerts_save_file(kind, slot, ext, bytes).empty())
+		return "Couldn't save that file.";
+	info("alerts: took the %s %s from a link", kind.c_str(), slot.c_str());
+	return "";
+}
+
 void alerts_import_legacy(double hold, long long minbits, bool sound_on, bool follows)
 {
 	std::string patch;
@@ -1020,7 +1162,8 @@ HttpResp settings_api(const HttpReq &r)
 				 ",\"chatLook\":" + chat_look_state() +
 				 ",\"alerts\":" + alerts_json() + ",\"alertKinds\":" + alert_kinds_json() +
 				 ",\"voices\":" + ov::tts_voices_json() + ",\"activity\":" + act::page_json() +
-				 ",\"activityKinds\":" + act::page_kinds_json() + ",\"goals\":" + goals::page_json() + "}");
+				 ",\"activityKinds\":" + act::page_kinds_json() + ",\"goals\":" + goals::page_json() +
+				 ",\"tips\":" + tips::page_json() + "}");
 	}
 	if (p == "/settings/api/goals" && r.method == "GET") // the goals and their progress (polled while shown)
 		return json_resp("{\"ok\":true,\"goals\":" + goals::page_json() + "}");
@@ -1055,6 +1198,8 @@ HttpResp settings_api(const HttpReq &r)
 		std::string j = dm::add_to_mixer();
 		return json_resp(j, j.rfind("{\"error\"", 0) == 0 ? 409 : 200);
 	}
+	if (p == "/settings/api/tips" && r.method == "GET") // the tip services and how each is doing (polled while shown)
+		return json_resp("{\"ok\":true,\"tips\":" + tips::page_json() + "}");
 	if (p == "/settings/api/chatlook/sources" && r.method == "GET")
 		return json_resp(ov::chat_sources_json());
 	// Screen overlay (screen/screen.cpp): GET its state; POST a patch, or ?do=look|center
@@ -1131,11 +1276,18 @@ HttpResp settings_api(const HttpReq &r)
 	if (p == "/settings/api/alerts/file") { // ?kind=&slot=sound|image, the file as the body
 		std::string slot = r.q("slot"), ext = ov::alert_file_ext(slot == "image", r.body);
 		if (ext.empty())
-			return json_resp(slot == "image" ? "{\"error\":\"That isn't a picture Sintools can read (PNG, JPEG, GIF or WebP).\"}"
-							 : "{\"error\":\"That isn't a .wav Sintools can read (PCM or float).\"}",
+			return json_resp(slot == "image" ? "{\"error\":\"That isn't a picture or video Sintools can read (PNG, JPEG, GIF, WebP, WebM or MP4).\"}"
+							 : "{\"error\":\"That isn't a sound this PC can play (WAV, MP3, M4A, FLAC or Ogg).\"}",
 					 400);
 		if (alerts_save_file(r.q("kind"), slot, ext, r.body).empty())
 			return json_resp("{\"error\":\"Couldn't save that file.\"}", 500);
+		return json_resp("{\"ok\":true,\"alerts\":" + alerts_json() + "}");
+	}
+	if (p == "/settings/api/alerts/link") { // ?kind=&slot=sound|image, {"url": "https://..."}: the file from a link
+		Data d(obs_data_create_from_json(r.body.c_str()));
+		std::string err = alerts_from_link(r.q("kind"), r.q("slot"), d ? str(d.get(), "url") : "");
+		if (!err.empty())
+			return json_resp("{\"error\":" + jstr(err) + "}", 400);
 		return json_resp("{\"ok\":true,\"alerts\":" + alerts_json() + "}");
 	}
 	if (p == "/settings/api/alerts/do") { // ?what=test|skip|replay|pause|resume|clear&kind=
@@ -1145,6 +1297,16 @@ HttpResp settings_api(const HttpReq &r)
 		else if (!ov::alerts_do(what, r.q("kind")))
 			return json_resp("{\"error\":\"unknown\"}", 404);
 		return json_resp("{\"ok\":true,\"alerts\":" + alerts_json() + "}");
+	}
+	if (p == "/settings/api/tips") // a patch: {"streamlabs": {"on": true, "token": "..."}, ...} (tips.hpp)
+		return json_resp("{\"ok\":true,\"tips\":" + tips::page_patch(r.body) + "}");
+	if (p == "/settings/api/tips/do") { // ?what=test&service= | ?what=newurl
+		std::string what = r.q("what");
+		if (what == "newurl")
+			return json_resp("{\"ok\":true,\"tips\":" + tips::page_new_relay() + "}");
+		if (what != "test" || !tips::page_test(r.q("service")))
+			return json_resp("{\"error\":\"unknown\"}", 404);
+		return json_resp("{\"ok\":true}");
 	}
 	if (p == "/settings/api/activity") // the Activity dock: a patch of activity.json's keys
 		return json_resp("{\"ok\":true,\"activity\":" + act::page_patch(r.body) + "}");

@@ -32,8 +32,8 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND
 # crypt32: DPAPI (the sign-in, stream keys, the page server's key). ws2_32: the page server and the
 # sign-in's way back through 127.0.0.1. shell32, ole32, bcrypt: the updater. dxgi: the GPU list
 # Twitch's Enhanced Broadcasting asks for (multistream/multitrack.cpp). winhttp: Chat+'s sockets
-# (chat/ws.cpp).
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE crypt32 ws2_32 shell32 ole32 bcrypt dxgi winhttp sapi)
+# (chat/ws.cpp). mfplat, mfreadwrite, mfuuid, shlwapi: alert sounds that aren't .wav (overlay/audio.cpp).
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE crypt32 ws2_32 shell32 ole32 bcrypt dxgi winhttp sapi mfplat mfreadwrite mfuuid shlwapi)
 
 # src/ and src/core/ for the shared headers; obs-shared/: code shared by the Sintools plugins (Docks
 # → Sintools); obs-shared/sintools-chat/: Sintools Chat, the chat engine OBSPETS builds in too, with
@@ -81,6 +81,8 @@ target_sources(
     src/overlay/alerts.hpp
     src/overlay/audio.cpp
     src/overlay/audio.hpp
+    src/tips/tips.cpp
+    src/tips/tips.hpp
     src/hex/hex.hpp
     src/hex/backdrop.cpp
     src/hex/wave.cpp

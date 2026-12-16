@@ -526,6 +526,7 @@ protected:
 			if (cfg().icon) {
 				const char *svg = e.platform == "kick"      ? st::icons::KICK_SVG
 						  : e.platform == "youtube" ? st::icons::YOUTUBE_SVG
+						  : e.platform == "tips"    ? st::icons::TIP_SVG
 									    : st::icons::TWITCH_SVG;
 				if (const cp::Img *g = cp::images::find(QString("svg:") + svg, isz, dpr); g && !g->frames.isEmpty()) {
 					QSize s = g->size();

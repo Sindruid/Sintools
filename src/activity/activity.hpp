@@ -35,7 +35,7 @@ struct Kind {
 	int highlight;    // highlighted from this amount by default (0: never)
 	const char *alert; // the Sintools Alerts kind it replays as (nullptr: none)
 };
-inline constexpr size_t KIND_COUNT = 24;
+inline constexpr size_t KIND_COUNT = 25;
 extern const Kind KINDS[KIND_COUNT];
 const Kind *kind(const QString &id);
 
@@ -99,7 +99,7 @@ std::string page_sound_file(const std::string &bytes);
 // One thing that happened
 struct Ev {
 	QString kind;     // a KINDS id, or "_live" (a divider)
-	QString platform; // twitch | kick | youtube
+	QString platform; // twitch | kick | youtube | tips (another site: v["via"] says which)
 	QString name, login;
 	QString msg;              // the viewer's message
 	QHash<QString, QString> v; // its details (Sintools Alerts' {vars}: amount, months, viewers, ...)

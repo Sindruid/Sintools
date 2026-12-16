@@ -5,6 +5,7 @@
 #include "provider.hpp"
 #include "sources.hpp"
 #include "settings.hpp"
+#include "tips/tips.hpp"
 
 namespace ov {
 
@@ -27,6 +28,7 @@ void loaded()
 {
 	engine_loaded();
 	events_loaded();
+	tips::tips_loaded();
 	alert_sources_reapply();
 }
 
@@ -40,6 +42,7 @@ void account_changed()
 void exit()
 {
 	events_exit(); // (before the feed: its timers are the feed's host()'s children)
+	tips::tips_exit(); // (the same)
 	engine_exit();
 }
 

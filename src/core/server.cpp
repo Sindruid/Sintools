@@ -106,6 +106,7 @@ struct File {
 	{"settings", "settings.css", "text/css; charset=utf-8"},
 	{"settings", "screen-overlay.js", "text/javascript; charset=utf-8"},
 	{"settings", "goals.js", "text/javascript; charset=utf-8"},
+	{"settings", "tips.js", "text/javascript; charset=utf-8"},
 	{"update", "update.js", "text/javascript; charset=utf-8"},
 	{"update", "uninstall.js", "text/javascript; charset=utf-8"},
 	{"chat", "index.html", "text/html; charset=utf-8"}, // (with the key only: chat_page())

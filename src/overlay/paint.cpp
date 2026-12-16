@@ -7,6 +7,7 @@
 #include <obs-module.h>
 
 #include <QDir>
+#include <QFile>
 #include <QFont>
 #include <QFontDatabase>
 #include <QImageReader>
@@ -375,10 +376,203 @@ QImage alert_still(const AlertCard &card, int w, int h)
 	return out;
 }
 
+namespace {
+
+// ---- WebM (Matroska): EBML elements, walked down to Info (its length) and the video track (its size)
+
+struct Ebml {
+	const uint8_t *p;
+	size_t n;
+	// a variable-length number at `at`: its value (`keep`: with the length marker, as IDs are) and length
+	bool vint(size_t at, uint64_t &v, int &len, bool keep) const
+	{
+		if (at >= n || !p[at])
+			return false;
+		len = 1;
+		while (!(p[at] & (0x80 >> (len - 1))))
+			len++;
+		if (len > 8 || at + len > n)
+			return false;
+		v = keep ? p[at] : p[at] & (0xFF >> len);
+		for (int i = 1; i < len; i++)
+			v = v << 8 | p[at + i];
+		if (!keep && v == (1ull << (7 * len)) - 1)
+			v = UINT64_MAX; // unknown size: to the end
+		return true;
+	}
+	uint64_t uint(size_t at, size_t len) const
+	{
+		uint64_t v = 0;
+		for (size_t i = 0; i < len && i < 8; i++)
+			v = v << 8 | p[at + i];
+		return v;
+	}
+	double flt(size_t at, size_t len) const
+	{
+		uint64_t b = uint(at, len);
+		if (len == 4) {
+			uint32_t u = (uint32_t)b;
+			float f;
+			memcpy(&f, &u, 4);
+			return f;
+		}
+		double d;
+		memcpy(&d, &b, 8);
+		return len == 8 ? d : 0;
+	}
+};
+
+void walk_webm(const Ebml &e, size_t at, size_t end, VideoInfo &vi, uint64_t &scale, double &dur, int depth)
+{
+	while (at < end && depth < 6) {
+		uint64_t id, size;
+		int il, sl;
+		if (!e.vint(at, id, il, true) || !e.vint(at + il, size, sl, false))
+			return;
+		size_t body = at + il + sl;
+		size_t stop = size == UINT64_MAX || body + size > end ? end : body + (size_t)size;
+		switch (id) {
+		case 0x18538067: // Segment
+		case 0x1549A966: // Info
+		case 0x1654AE6B: // Tracks
+		case 0xAE:       // TrackEntry
+		case 0xE0:       // Video
+			walk_webm(e, body, stop, vi, scale, dur, depth + 1);
+			break;
+		case 0x2AD7B1: // TimecodeScale (ns per tick)
+			scale = e.uint(body, stop - body);
+			break;
+		case 0x4489: // Duration (ticks)
+			dur = e.flt(body, stop - body);
+			break;
+		case 0xB0: // PixelWidth
+			if (!vi.w)
+				vi.w = (int)e.uint(body, stop - body);
+			break;
+		case 0xBA: // PixelHeight
+			if (!vi.h)
+				vi.h = (int)e.uint(body, stop - body);
+			break;
+		case 0x1F43B675: // Cluster: the frames, past everything wanted
+			if (vi.w && vi.h)
+				return;
+			break;
+		}
+		at = stop;
+	}
+}
+
+// ---- MP4: boxes, walked down to mvhd (its length) and the first tkhd with a size (the video track)
+
+uint32_t be32(const uint8_t *p)
+{
+	return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+void walk_mp4(const uint8_t *p, size_t at, size_t end, VideoInfo &vi, int depth)
+{
+	while (at + 8 <= end && depth < 6) {
+		uint64_t size = be32(p + at);
+		size_t head = 8;
+		if (size == 1 && at + 16 <= end) {
+			size = (uint64_t)be32(p + at + 8) << 32 | be32(p + at + 12);
+			head = 16;
+		} else if (size == 0) {
+			size = end - at;
+		}
+		if (size < head || at + size > end)
+			return;
+		const uint8_t *t = p + at + 4, *b = p + at + head;
+		size_t bn = (size_t)size - head;
+		if (!memcmp(t, "moov", 4) || !memcmp(t, "trak", 4)) {
+			walk_mp4(p, at + head, at + (size_t)size, vi, depth + 1);
+		} else if (!memcmp(t, "mvhd", 4) && bn >= 32) {
+			bool v1 = b[0] == 1;
+			uint32_t scale = be32(b + (v1 ? 20 : 12));
+			uint64_t d = v1 ? (uint64_t)be32(b + 24) << 32 | be32(b + 28) : be32(b + 16);
+			if (scale && d < (1ull << 40))
+				vi.ms = (int)std::min<uint64_t>(d * 1000 / scale, 3600000);
+		} else if (!memcmp(t, "tkhd", 4) && bn >= 84 && !vi.w) {
+			int w = (int)(be32(b + bn - 8) >> 16), h = (int)(be32(b + bn - 4) >> 16);
+			if (w > 0 && h > 0) {
+				vi.w = w;
+				vi.h = h;
+			}
+		}
+		at += (size_t)size;
+	}
+}
+
+} // namespace
+
+bool probe_video(const QByteArray &bytes, VideoInfo &out)
+{
+	out = VideoInfo();
+	const auto *p = reinterpret_cast<const uint8_t *>(bytes.constData());
+	size_t n = (size_t)bytes.size();
+	if (n >= 4 && !memcmp(p, "\x1A\x45\xDF\xA3", 4)) {
+		Ebml e{p, n};
+		uint64_t scale = 1000000;
+		double dur = 0;
+		walk_webm(e, 0, n, out, scale, dur, 0);
+		if (dur > 0 && scale)
+			out.ms = (int)std::min(dur * (double)scale / 1e6, 3600000.0);
+	} else if (n >= 12 && !memcmp(p + 4, "ftyp", 4)) {
+		walk_mp4(p, 0, n, out, 0);
+	} else {
+		return false;
+	}
+	return out.w > 0 && out.h > 0 && out.w <= 8192 && out.h <= 8192;
+}
+
+bool is_video_file(const QString &path)
+{
+	return path.endsWith(".webm", Qt::CaseInsensitive) || path.endsWith(".mp4", Qt::CaseInsensitive);
+}
+
+std::shared_ptr<const Anim> load_alert_video(const QString &path, int max_w, int max_h, bool still, VideoInfo *info)
+{
+	QFile f(path);
+	if (path.isEmpty() || !f.open(QIODevice::ReadOnly) || f.size() > (64 << 20))
+		return nullptr;
+	VideoInfo vi;
+	if (!probe_video(f.readAll(), vi))
+		return nullptr;
+	if (info)
+		*info = vi;
+	QSize to(vi.w, vi.h);
+	if (to.width() > max_w || to.height() > max_h)
+		to = to.scaled(std::max(1, max_w), std::max(1, max_h), Qt::KeepAspectRatio);
+	QImage fr(to.expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
+	fr.fill(Qt::transparent);
+	if (still) {
+		QPainter g(&fr);
+		g.setRenderHint(QPainter::Antialiasing);
+		g.setPen(Qt::NoPen);
+		g.setBrush(QColor(20, 20, 24, 200));
+		g.drawRoundedRect(QRectF(0, 0, to.width(), to.height()), 6, 6);
+		double r = std::min(to.width(), to.height()) * .16;
+		QPointF c(to.width() / 2.0, to.height() / 2.0);
+		QPainterPath tri;
+		tri.moveTo(c + QPointF(-r * .7, -r));
+		tri.lineTo(c + QPointF(r, 0));
+		tri.lineTo(c + QPointF(-r * .7, r));
+		tri.closeSubpath();
+		g.setBrush(QColor(255, 255, 255, 220));
+		g.drawPath(tri);
+	}
+	auto a = std::make_shared<Anim>();
+	a->frames.push_back(std::move(fr));
+	a->ends_ms.push_back(100);
+	return a;
+}
+
 std::shared_ptr<const Anim> load_alert_image(const QString &path, int max_w, int max_h)
 {
 	if (path.isEmpty())
 		return nullptr;
+	if (is_video_file(path))
+		return load_alert_video(path, max_w, max_h, true);
 	QImageReader r(path);
 	r.setAllocationLimit(128);
 	QSize full = r.size();

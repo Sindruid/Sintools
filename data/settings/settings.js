@@ -8,6 +8,7 @@
 //   POST /settings/api/screenchat   ?on=1|0: Screen chat's link works, or doesn't
 //   POST /settings/api/alerts       Sintools Alerts' settings: {"hold": 6} | {"paper": {...}} | {"ev": {"follow": {...}}}
 //   POST /settings/api/alerts/file  ?kind=&slot=sound|image, the file as the body
+//   POST /settings/api/alerts/link  ?kind=&slot=sound|image, {"url": "https://..."}: the file from a link (or what a page shares)
 //   POST /settings/api/alerts/do    ?what=test|skip|replay|pause|resume|clear&kind=
 //   POST /settings/api/alerts/reset ?part=all|paper|onyx
 //   GET  /settings/api/alerts/preview?look=&kind=   a PNG of that alert
@@ -869,7 +870,8 @@
 					<div class="set">
 						<div class="set-name">Sound</div>
 						<div class="set-hint" data-sound-hint></div>
-						<div class="ctl"><div class="seg" data-e="sound"><button type="button" data-v="">The look's</button><button type="button" data-v="none">None</button><button type="button" data-v="*">Your own…</button></div><input type="file" accept=".wav,audio/wav,audio/x-wav" hidden data-up="sound"></div>
+						<div class="ctl"><div class="seg" data-e="sound"><button type="button" data-v="">The look's</button><button type="button" data-v="none">None</button><button type="button" data-v="*">Your own…</button></div><button type="button" class="small ghost" data-link="sound">From a link…</button><input type="file" accept=".wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,audio/*" hidden data-up="sound"></div>
+						<div class="al-link" data-link-row="sound" hidden><input type="url" spellcheck="false" placeholder="https:// link to a sound file" aria-label="Link to a sound"><button type="button" class="small primary">Add</button><button type="button" class="small ghost">Cancel</button></div>
 					</div>
 					<div class="set">
 						<div class="set-name">Its volume</div>
@@ -879,7 +881,8 @@
 					<div class="set">
 						<div class="set-name">Picture</div>
 						<div class="set-hint" data-image-hint></div>
-						<div class="ctl"><button type="button" class="small" data-pick="image">Choose…</button><button type="button" class="small ghost" data-clear="image" hidden>Remove</button><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden data-up="image"></div>
+						<div class="ctl"><button type="button" class="small" data-pick="image">Choose…</button><button type="button" class="small ghost" data-link="image">From a link…</button><button type="button" class="small ghost" data-clear="image" hidden>Remove</button><input type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/webm,video/mp4,.webm,.mp4" hidden data-up="image"></div>
+						<div class="al-link" data-link-row="image" hidden><input type="url" spellcheck="false" placeholder="https:// link to a picture, GIF or video, or a GIPHY page" aria-label="Link to a picture or video"><button type="button" class="small primary">Add</button><button type="button" class="small ghost">Cancel</button></div>
 					</div>
 				</div>`;
 			const put = (key, v) => alChange({ ev: { [k.id]: { [key]: v } } });
@@ -917,6 +920,37 @@
 			}
 			row.querySelector('[data-pick="image"]').onclick = () => upImage.click();
 			row.querySelector('[data-clear="image"]').onclick = () => { look(); put('image', ''); };
+			// a picture, GIF, video or sound from a link: the file itself, or what a page shares (GIPHY)
+			for (const b of row.querySelectorAll('[data-link]')) {
+				const slot = b.dataset.link, box = row.querySelector(`[data-link-row="${slot}"]`);
+				const [inp, add, cancel] = box.children;
+				const close = () => { box.hidden = true; inp.value = ''; };
+				b.onclick = () => { box.hidden = !box.hidden; if (!box.hidden) inp.focus(); };
+				cancel.onclick = close;
+				const go = async () => {
+					const url = inp.value.trim();
+					if (!url) return;
+					look();
+					add.disabled = true;
+					saved('busy', 'Downloading…');
+					try {
+						const r = await fetch(`/settings/api/alerts/link?${new URLSearchParams({ kind: k.id, slot, k: KEY })}`, { method: 'POST', body: JSON.stringify({ url }), headers: { 'Content-Type': 'application/json' }, cache: 'no-store' });
+						const j = await r.json().catch(() => ({}));
+						if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status });
+						al = j.alerts;
+						saved('ok', 'Saved');
+						close();
+						renderAlerts();
+						preview();
+					} catch (e) {
+						saved('err', 'Not saved');
+						toast(e.status ? e.message : "Can't reach OBS", true);
+					}
+					add.disabled = false;
+				};
+				add.onclick = go;
+				inp.onkeydown = e => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') close(); };
+			}
 			for (const up of [upSound, upImage]) {
 				up.onchange = async () => {
 					const f = up.files?.[0];
@@ -1024,8 +1058,8 @@
 				b.classList.toggle('on', b.dataset.v === '*' ? !!own : b.dataset.v === (e.sound || ''));
 				if (b.dataset.v === '*') b.textContent = own ? 'Your own (replace…)' : 'Your own…';
 			}
-			row.querySelector('[data-sound-hint]').textContent = own ? `Your ${fileName(e.sound)} file.` : e.sound === 'none' ? 'No sound.' : "The look's own sound, or the source's if it has one in its Properties. Your own: a .wav.";
-			row.querySelector('[data-image-hint]').textContent = e.image ? `Your ${fileName(e.image)} picture, above the card.` : 'A picture or an animated GIF above the card (PNG, JPEG, GIF or WebP).';
+			row.querySelector('[data-sound-hint]').textContent = own ? `Your ${fileName(e.sound)} file.` : e.sound === 'none' ? 'No sound.' : "The look's own sound, or the source's if it has one in its Properties. Your own: WAV, MP3, M4A, FLAC or Ogg.";
+			row.querySelector('[data-image-hint]').textContent = e.image ? (/\.(webm|mp4)$/i.test(e.image) ? `Your ${fileName(e.image)} video, above the card. Plays muted; the alert stays until it ends.` : `Your ${fileName(e.image)} picture, above the card.`) : 'A picture, GIF or video above the card. A WebM can be see-through.';
 			row.querySelector('[data-pick="image"]').textContent = e.image ? 'Replace…' : 'Choose…';
 			row.querySelector('[data-clear="image"]').hidden = !e.image;
 		}

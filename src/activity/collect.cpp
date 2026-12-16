@@ -3,6 +3,7 @@
 #include "collect.hpp"
 #include "feed.hpp"
 #include "overlay/events.hpp"
+#include "tips/tips.hpp"
 #include "youtube/youtube.hpp"
 
 #include <QDateTime>
@@ -27,24 +28,10 @@ qint64 now_ms()
 	return QDateTime::currentMSecsSinceEpoch();
 }
 
-// A Super Chat's worth in US dollars, roughly (for Min and Highlight). A currency not listed counts
-// as dollars.
+// A Super Chat's worth in US dollars, roughly (for Min and Highlight)
 double usd(double micros, const QString &cur)
 {
-	static const std::pair<const char *, double> USD_PER[] = {
-		{"USD", 1},      {"EUR", 1.08},     {"GBP", 1.27},    {"CAD", 0.73},     {"AUD", 0.66},  {"NZD", 0.6},
-		{"CHF", 1.12},   {"JPY", 0.0066},   {"KRW", 0.00073}, {"INR", 0.012},    {"IDR", 0.000063}, {"PHP", 0.017},
-		{"THB", 0.028},  {"VND", 0.00004},  {"TWD", 0.031},   {"HKD", 0.128},    {"SGD", 0.74},  {"MYR", 0.21},
-		{"BRL", 0.18},   {"MXN", 0.055},    {"ARS", 0.001},   {"CLP", 0.0011},   {"COP", 0.00025}, {"PEN", 0.27},
-		{"PLN", 0.25},   {"SEK", 0.095},    {"NOK", 0.093},   {"DKK", 0.145},    {"CZK", 0.043}, {"HUF", 0.0027},
-		{"TRY", 0.03},   {"RUB", 0.011},    {"UAH", 0.024},   {"ZAR", 0.054},    {"SAR", 0.27},  {"AED", 0.27},
-		{"ILS", 0.27},   {"EGP", 0.02},     {"NGN", 0.00065},
-	};
-	double rate = 1;
-	for (auto &[c, r] : USD_PER)
-		if (cur == c)
-			rate = r;
-	return micros / 1e6 * rate;
+	return tips::to_usd(micros / 1e6, cur);
 }
 
 } // namespace
@@ -54,6 +41,7 @@ struct Collector::Impl : std::enable_shared_from_this<Impl> {
 	std::shared_ptr<ov::Link> tw, kk;
 	std::shared_ptr<ov::EventLink> evl;
 	std::shared_ptr<ov::KickFollowLink> kfl;
+	std::shared_ptr<tips::TipLink> tl;
 	QString tw_on, kk_on;
 	int yt_listen = 0;
 	QSet<QString> yt_seen;
@@ -226,6 +214,7 @@ struct Collector::Impl : std::enable_shared_from_this<Impl> {
 			if (k == "superchat" || k == "sticker") {
 				e.kind = k;
 				e.v.insert("amount", l.value("amount").toString());
+				e.v.insert("what", k == "sticker" ? "Super Sticker" : "Super Chat"); // (the alert's {what})
 				e.n = std::llround(usd(l.value("micros").toDouble(), l.value("currency").toString()));
 				if (k == "superchat")
 					e.msg = text;
@@ -392,6 +381,7 @@ void Collector::stop()
 	d->kk = nullptr;
 	d->evl = nullptr;
 	d->kfl = nullptr;
+	d->tl = nullptr;
 	d->tw_on.clear();
 	d->kk_on.clear();
 }
@@ -440,6 +430,34 @@ void Collector::apply(const Cfg &c)
 				if (auto i = w.lock())
 					i->on_youtube(call, a);
 			});
+	}
+	// tips from other sites: their services run only while something listens
+	bool tp = c.of("tip").show || c.of("charity").show;
+	if (tp != (d->tl != nullptr)) {
+		d->tl = nullptr;
+		if (tp) {
+			d->tl = std::make_shared<tips::TipLink>();
+			d->tl->on_tip = [w](const tips::Tip &t) {
+				auto i = w.lock();
+				if (!i)
+					return;
+				Ev e;
+				e.kind = t.kind == "charity" ? "charity" : "tip";
+				e.platform = "tips";
+				e.name = t.name;
+				e.msg = t.msg;
+				e.test = t.test;
+				e.n = std::llround(t.usd);
+				e.v.insert("amount", t.amount_text);
+				e.v.insert("via", tips::service_name(t.service));
+				if (!t.gift.isEmpty())
+					e.v.insert("gift", t.gift);
+				if (!t.charity.isEmpty())
+					e.v.insert("charity", t.charity);
+				i->emit_ev(std::move(e));
+			};
+			tips::want_tips(d->tl);
+		}
 	}
 	bool kf = c.kick && c.of("follow").show; // (asked of sindruid.com every 10 s: only while shown)
 	if (kf != (d->kfl != nullptr)) {
@@ -526,6 +544,12 @@ Ev Collector::sample(const QString &kind)
 		e.login.clear();
 		n("length", 90);
 		e.v.insert("auto", "1");
+	} else if (kind == "tip") {
+		e.platform = "tips";
+		e.n = 5;
+		e.v.insert("amount", "$5.00");
+		e.v.insert("via", "Ko-fi");
+		e.msg = "coffee's on me";
 	} else if (kind == "superchat" || kind == "sticker") {
 		e.n = 10;
 		e.v.insert("amount", "$10.00");
