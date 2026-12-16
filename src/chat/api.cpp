@@ -2,7 +2,9 @@
 #include "async.hpp"
 #include "streaminfo/service.hpp"
 #include "util.hpp"
+#include "youtube/youtube.hpp"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -13,10 +15,14 @@
 
 namespace cp {
 
-const char *SIGN_IN_AGAIN[2] = {"sign out of Twitch and back in (gear button, All settings)",
-				"sign out of Kick and back in (gear button, All settings)"};
-const char *NO_LOGIN[2] = {"Not signed in with Twitch: sign in from the gear button, All settings",
-			   "Not signed in with Kick: sign in from the gear button, All settings"};
+const char *SIGN_IN_AGAIN[3] = {"sign out of Twitch and back in (gear button, All settings)",
+				"sign out of Kick and back in (gear button, All settings)",
+				"sign out of YouTube and back in (gear button, All settings)"};
+const char *NO_LOGIN[3] = {"Not signed in with Twitch: sign in from the gear button, All settings",
+			   "Not signed in with Kick: sign in from the gear button, All settings",
+			   "Not signed in with YouTube in Sintools: sign in from the gear button, All settings"};
+
+static const char *PF_NAME[3] = {"Twitch", "Kick", "YouTube"};
 
 QString scope_hint(const QString &err, int pf)
 {
@@ -37,18 +43,20 @@ struct Api::Impl {
 	bool told = false; // (a refused sign-in: said once in the log)
 	std::shared_ptr<Me> me; // set on a worker, read on the UI thread: replaced whole, never changed
 	std::shared_ptr<Me> me_ui;
+	QHash<QString, QString> yt_bans; // YouTube: viewer id -> the ban made from here (UI thread)
 
 	struct Raw {
 		long status = 0;
 		QJsonObject json;
 		QString error;
+		QString reason; // (YouTube's)
 	};
 
 	// ---- on a worker
 	bool get_token(const std::string &stale)
 	{
 		si::Service::Token t;
-		auto r = si::Service::get().token(pf == TW ? si::TWITCH : si::KICK, stale, t);
+		auto r = si::Service::get().token(pf == TW ? si::TWITCH : pf == KK ? si::KICK : si::YOUTUBE, stale, t);
 		if (r == si::Service::TokenResult::SignedOut) {
 			signed_in = false;
 			return false;
@@ -77,11 +85,21 @@ struct Api::Impl {
 		QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(r.body));
 		out.json = doc.object();
 		if (!r.status)
-			out.error = pf == TW ? "Can't reach Twitch" : "Can't reach Kick";
+			out.error = QString("Can't reach ") + PF_NAME[pf];
 		else if (!r.ok()) {
 			QString m = out.json.value("message").toString();
 			if (m.isEmpty())
 				m = out.json.value("error").toString();
+			// Google's: {"error": {"message", "errors": [{"reason"}]}}
+			QJsonObject ge = out.json.value("error").toObject();
+			if (!ge.isEmpty()) {
+				out.reason = ge.value("errors").toArray().at(0).toObject().value("reason").toString();
+				m = out.reason == "quotaExceeded" ? QString("Today's YouTube allowance is used up")
+				    : out.reason == "liveChatEnded" || out.reason == "liveChatNotFound"
+					    ? QString("The YouTube live chat is over")
+				    : out.reason == "rateLimitExceeded" ? QString("Too fast for YouTube: try again in a moment")
+									: ge.value("message").toString();
+			}
 			out.error = m.isEmpty() ? QString("HTTP %1").arg(r.status) : m;
 		}
 		return out;
@@ -90,7 +108,14 @@ struct Api::Impl {
 	void validate()
 	{
 		std::shared_ptr<Me> who;
-		if (have_tok) {
+		if (have_tok && pf == YT) { // (who it is comes with the sign-in: no call, no quota)
+			if (!tok.user_id.empty()) {
+				who = std::make_shared<Me>();
+				who->id = "y" + QString::fromStdString(tok.user_id);
+				who->login = QString::fromStdString(tok.login).toLower();
+				who->name = QString::fromStdString(tok.login);
+			}
+		} else if (have_tok) {
 			if (pf == TW) {
 				auto r = st::http("GET", "https://id.twitch.tv/oauth2/validate",
 						  {"Authorization: OAuth " + tok.access}, "", 15, cancel_flag());
@@ -156,7 +181,7 @@ struct Api::Impl {
 		std::lock_guard<std::mutex> g(m);
 		start();
 		if (!have_tok)
-			return Raw{0, {}, NO_LOGIN[pf]};
+			return Raw{0, {}, NO_LOGIN[pf], {}};
 		Raw r = http(method, url, body, has_body);
 		if (r.status == 401) {
 			std::string old = tok.access;
@@ -200,7 +225,9 @@ static void call_(std::shared_ptr<Api::Impl> d, const QString &method, const QSt
 		done(Answer{{}, NO_LOGIN[d->pf]});
 		return;
 	}
-	std::string url = (d->pf == TW ? "https://api.twitch.tv/helix/" : "https://api.kick.com/public/v1/") +
+	std::string url = (d->pf == TW   ? std::string("https://api.twitch.tv/helix/")
+			   : d->pf == KK ? std::string("https://api.kick.com/public/v1/")
+					 : si::youtube_api() + "/") +
 			  path.toStdString();
 	std::string b = has_body ? QJsonDocument(body).toJson(QJsonDocument::Compact).toStdString() : "";
 	std::string mth = method.toStdString();
@@ -283,15 +310,66 @@ static QString enc(const QString &s)
 }
 static QString num(QString id)
 {
-	if (id.startsWith('k'))
+	if (id.startsWith('k') || id.startsWith('y'))
 		id.remove(0, 1);
 	return id;
+}
+
+// YouTube's live-chat calls need the chat's id (looked up on a worker: yt::chat_id). One that says
+// the chat is gone looks it up again once (a new stream has a new chat).
+static void yt_chat(std::shared_ptr<Api::Impl> d, const std::string &method, std::function<std::string(const std::string &)> url,
+		    std::function<QJsonObject(const std::string &)> body, std::function<void(Answer)> done)
+{
+	if (!d->signed_in) {
+		done(Answer{{}, NO_LOGIN[YT]});
+		return;
+	}
+	run_bg(Pool::Api, [d, method, url, body, done] {
+		Api::Impl::Raw r;
+		for (int attempt = 0; attempt < 2; attempt++) {
+			std::string chat = yt::chat_id(attempt > 0);
+			if (chat.empty()) {
+				r = Api::Impl::Raw{0, {}, "Nothing is live on YouTube right now", {}};
+				break;
+			}
+			QJsonObject b = body ? body(chat) : QJsonObject();
+			std::string bs = b.isEmpty() ? "" : QJsonDocument(b).toJson(QJsonDocument::Compact).toStdString();
+			r = d->call(method, si::youtube_api() + url(chat), bs, !bs.empty());
+			if (r.reason != "liveChatEnded" && r.reason != "liveChatNotFound" && r.reason != "liveChatDisabled")
+				break;
+		}
+		auto me = d->me_now();
+		post_ui([d, r, me, done] {
+			d->me_ui = me;
+			done(Answer{r.json, r.error});
+		});
+	});
 }
 
 void Api::ban(const QString &room, const QString &user, int seconds, const QString &reason,
 	      std::function<void(QString)> done)
 {
 	int pf = d->pf;
+	if (pf == YT) {
+		QString cid = num(user);
+		yt_chat(
+			d, "POST", [](const std::string &) { return std::string("/liveChat/bans?part=snippet"); },
+			[cid, seconds](const std::string &chat) {
+				QJsonObject sn{{"liveChatId", QString::fromStdString(chat)},
+					       {"type", seconds > 0 ? "temporary" : "permanent"},
+					       {"bannedUserDetails", QJsonObject{{"channelId", cid}}}};
+				if (seconds > 0)
+					sn["banDurationSeconds"] = seconds;
+				return QJsonObject{{"snippet", sn}};
+			},
+			[d2 = d, user, done](Answer a) {
+				QString id = a.json.value("id").toString();
+				if (a.ok() && !id.isEmpty())
+					d2->yt_bans.insert(user, id);
+				done(a.error);
+			});
+		return;
+	}
 	who_(d, [d2 = d, pf, room, user, seconds, reason, done](const Me *me) {
 		if (!me) {
 			done(NO_LOGIN[pf]);
@@ -329,6 +407,19 @@ void Api::ban(const QString &room, const QString &user, int seconds, const QStri
 void Api::unban(const QString &room, const QString &user, std::function<void(QString)> done)
 {
 	int pf = d->pf;
+	if (pf == YT) {
+		QString ban = d->yt_bans.value(user);
+		if (ban.isEmpty()) {
+			done("Lift this ban in YouTube Studio: only bans made here can be lifted here");
+			return;
+		}
+		call_(d, "DELETE", "liveChat/bans?id=" + enc(ban), [d2 = d, user, done](Answer a) {
+			if (a.ok())
+				d2->yt_bans.remove(user);
+			done(a.error);
+		});
+		return;
+	}
 	who_(d, [d2 = d, pf, room, user, done](const Me *me) {
 		if (!me) {
 			done(NO_LOGIN[pf]);
@@ -359,7 +450,13 @@ void Api::remove(const QString &room, const QString &msg_id, std::function<void(
 {
 	int pf = d->pf;
 	if (!d->signed_in) {
-		done(QString("not signed in with ") + (pf == TW ? "Twitch" : "Kick"));
+		done(QString("not signed in with ") + PF_NAME[pf]);
+		return;
+	}
+	if (pf == YT) {
+		if (msg_id.isEmpty())
+			return done("no message");
+		call_(d, "DELETE", "liveChat/messages?id=" + enc(msg_id), [done](Answer a) { done(a.error); });
 		return;
 	}
 	who_(d, [d2 = d, pf, room, msg_id, done](const Me *me) {
@@ -392,6 +489,18 @@ void Api::remove(const QString &room, const QString &msg_id, std::function<void(
 void Api::send(const QString &room, const QString &text, const QString &reply_id, std::function<void(QString)> done)
 {
 	int pf = d->pf;
+	if (pf == YT) { // (no replies on YouTube: the box puts their @name in front instead)
+		QString t = text.left(200);
+		yt_chat(
+			d, "POST", [](const std::string &) { return std::string("/liveChat/messages?part=snippet"); },
+			[t](const std::string &chat) {
+				return QJsonObject{{"snippet", QJsonObject{{"liveChatId", QString::fromStdString(chat)},
+									  {"type", "textMessageEvent"},
+									  {"textMessageDetails", QJsonObject{{"messageText", t}}}}}};
+			},
+			[done](Answer a) { done(a.error); });
+		return;
+	}
 	who_(d, [d2 = d, pf, room, text, reply_id, done](const Me *me) {
 		if (!me) {
 			done(NO_LOGIN[pf]);

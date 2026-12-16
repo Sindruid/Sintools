@@ -23,6 +23,8 @@ not, see <https://www.gnu.org/licenses/>
 //  - Activity (activity/): follows, subs, gifts, raids, cheers and the rest, in a list of their own;
 //  - the sources Sintools Chat and Sintools Alerts (overlay/): chat and alerts on stream;
 //  - Sintools Hex Backdrop and the Hex Wave transition (hex/): the Onyx hex menu handoff.
+//  - Goals (goals/): goal bars that count Twitch, Kick and YouTube together (the Sintools Goal
+//    source), and the Goals dock to add to them by hand.
 // Chat+, Stream Info and Ads share one sign-in (streaminfo/service.cpp, Stream Tools on sindruid.com).
 // The settings page (settings.cpp, data/settings/) holds Chat+'s settings, the sign-in and the
 // Update card (core/updater.cpp).
@@ -32,6 +34,8 @@ not, see <https://www.gnu.org/licenses/>
 #include "chat/chat.hpp"
 #include "directmic/directmic.hpp"
 #include "ears.hpp"
+#include "goals/dock.hpp"
+#include "goals/goals.hpp"
 #include "hex/hex.hpp"
 #include "multistream/dock.hpp"
 #include "multistream/targets.hpp"
@@ -44,6 +48,7 @@ not, see <https://www.gnu.org/licenses/>
 #include "streaminfo/service.hpp"
 #include "updater.hpp"
 #include "util.hpp"
+#include "youtube/youtube.hpp"
 
 #include <sintools-docks.hpp>
 
@@ -62,8 +67,8 @@ OBS_DECLARE_MODULE()
 MODULE_EXPORT const char *obs_module_description(void)
 {
 	return "Sintools: Chat+ (Twitch and Kick chat with moderation), Activity (follows, subs, raids and the rest), Stream Info (title, category and tags "
-	       "on Twitch and Kick at once), Multistream (more platforms without encoding again) and Ads (Run Ad, "
-	       "the next scheduled ad).";
+	       "on Twitch and Kick at once), Multistream (more platforms without encoding again), Ads (Run Ad, "
+	       "the next scheduled ad) and Goals (goal bars that count Twitch, Kick and YouTube together).";
 }
 
 MODULE_EXPORT const char *obs_module_name(void)
@@ -77,6 +82,7 @@ static QPointer<si::Dock> info_dock;
 static QPointer<ms::Dock> multi_dock;
 static QPointer<ads::Dock> ads_dock;
 static QPointer<act::Dock> activity_dock;
+static QPointer<goals::Dock> goals_dock;
 
 static void on_event(enum obs_frontend_event ev, void *)
 {
@@ -93,11 +99,13 @@ static void on_event(enum obs_frontend_event ev, void *)
 		st::updater_loaded();
 		st::chat_loaded();
 		ov::loaded(); // (after Chat+: its threads carry the overlays' chat)
+		yt::start(); // (YouTube's chat; now, so it can see whether OBSPETS reads it instead)
 		scr::loaded(); // (after the chat engine: the screen overlay draws a Sintools Chat)
 		if (ads_dock)
 			ads_dock->obs_ready(); // (after Chat+: its workers make the calls)
 		if (activity_dock)
 			activity_dock->obs_ready(); // (after the overlays: it shares their sockets)
+		goals::loaded(); // (the same)
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
 		// OBS has set its stream encoders up by now, so every destination shares them.
@@ -107,6 +115,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		st::updater_output_changed();
 		if (activity_dock)
 			activity_dock->stream_started();
+		goals::stream_started();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
 		// Only a deliberate Stop gets here (libobs signals "stopping" from obs_output_stop alone).
@@ -117,6 +126,8 @@ static void on_event(enum obs_frontend_event ev, void *)
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
+		if (ev == OBS_FRONTEND_EVENT_STREAMING_STOPPED)
+			goals::stream_stopped();
 		if (multi_dock)
 			multi_dock->update_main();
 		st::updater_output_changed(ev == OBS_FRONTEND_EVENT_STREAMING_STARTING);
@@ -144,6 +155,12 @@ static void on_event(enum obs_frontend_event ev, void *)
 		if (activity_dock)
 			activity_dock->shutdown(); // (before the overlays' sockets stop)
 		activity_dock = nullptr;
+		if (goals_dock)
+			goals_dock->shutdown();
+		goals_dock = nullptr;
+		goals::release_preview();
+		goals::exit(); // (before the overlays' sockets stop)
+		yt::stop(); // (before the sign-in's worker: it may be waiting on it for a token)
 		scr::exit(); // (before the chat engine stops: it frees its Sintools Chat)
 		ov::exit();
 		st::chat_exit();
@@ -208,6 +225,7 @@ bool obs_module_load(void)
 			ads_dock->account_changed();
 		if (activity_dock)
 			activity_dock->account_changed();
+		goals::account_changed();
 	};
 
 	// Multistream
@@ -263,6 +281,16 @@ bool obs_module_load(void)
 		activity_dock = av;
 	}
 
+	// Goals: the Sintools Goal source and the Goals dock (goals/)
+	goals::register_source();
+	auto *gd = new goals::Dock();
+	if (!sintools::add_dock("goals", "Goals", gd)) {
+		delete gd;
+		st::warn("couldn't add the Goals dock");
+	} else {
+		goals_dock = gd;
+	}
+
 	st::updater_start();
 	obs_frontend_add_event_callback(on_event, nullptr);
 	obs_frontend_add_tools_menu_item(MENU, [](void *) { st::open_settings(); }, nullptr);
@@ -271,8 +299,9 @@ bool obs_module_load(void)
 	// The page server runs from the start when Screen chat is on (its link must work without the
 	// settings page) or while developing the pages (SINTOOLS_PAGES).
 	st::server::start_if_wanted();
-	st::info("loaded (version %s), signed in to:%s%s; %zu Multistream destination(s)", PLUGIN_VERSION,
-		 s.signed_in(si::TWITCH) ? " Twitch" : "", s.signed_in(si::KICK) ? " Kick" : "", m.targets.size());
+	st::info("loaded (version %s), signed in to:%s%s%s; %zu Multistream destination(s)", PLUGIN_VERSION,
+		 s.signed_in(si::TWITCH) ? " Twitch" : "", s.signed_in(si::KICK) ? " Kick" : "",
+		 s.signed_in(si::YOUTUBE) ? " YouTube" : "", m.targets.size());
 	return true;
 }
 
@@ -288,9 +317,11 @@ void obs_module_unload(void)
 	st::chat_exit();
 	st::updater_stop();
 	st::server::stop();
+	yt::stop();
 	si::Service::get().shutdown();
 	scr::unload();
 	dm::unload();
+	goals::unload();
 	ov::unload();
 	st::chat_unload(); // (after the sign-in's worker: a Chat+ thread may be waiting on it for a token)
 	ms::Manager::get().shutdown();

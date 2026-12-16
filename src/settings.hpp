@@ -23,6 +23,11 @@
 // POST /settings/api/activity/reset           its settings back to the defaults
 // POST /settings/api/activity/do?what=test|clear|read|show|play
 // POST /settings/api/activity/file            a .wav as the body: its sound
+// GET  /settings/api/goals                    the goals and their progress (goals.hpp: page_json)
+// POST /settings/api/goals                    {"goal": {"id": ..., keys}} | the top-level keys
+// POST /settings/api/goals/new?preset=, /delete?id=, /move?id=&by=, /sound?id= (a .wav as the body)
+// POST /settings/api/goals/do?id=&what=add|set|reset|test|celebrate|sync|dup&n=
+// GET  /settings/api/goals/preview?id=&w=     a PNG of the goal as its source draws it now
 #pragma once
 
 #include "server.hpp"

@@ -1,0 +1,272 @@
+// Sintools Goal (src/goals/source.cpp): the bar and the ring, drawn from distance fields so they're
+// sharp at any size, with the fill, its gradient or each platform's share, the shine, the stripes,
+// the glow, the milestone ticks and the celebration's flash all worked out here. Techniques:
+//  - Bar:  a rounded track in u_rect, filled from the left to u_prog
+//  - Ring: a ring (u_ring: centre, radius, thickness), filled clockwise from the top (round ends,
+//    or square ones when u_radius is 0)
+//  - Box:  the panel behind everything (u_rect, u_radius, colour u_track)
+// Out: premultiplied, like data/overlay.effect.
+// (OBS's effect parser: no local variable may share a uniform's name.)
+
+uniform float4x4 ViewProj;
+
+uniform float2 u_size;    // the sprite, px
+uniform float4 u_rect;    // the track: x, y, w, h (px, in the sprite)
+uniform float4 u_ring;    // the ring: centre x, y, radius (to the middle of the band), thickness
+uniform float u_radius;   // the track's corners, px
+uniform float u_inset;    // between the track and the fill, px
+uniform float4 u_track;   // rgb, alpha
+uniform float4 u_fillA;   // the fill's start colour (rgb), w: 1 = a gradient to u_fillB
+uniform float4 u_fillB;
+uniform float4 u_pf0;     // each platform's colour when the fill is split (w: 1 = split)
+uniform float4 u_pf1;
+uniform float4 u_pf2;
+uniform float4 u_pf3;
+uniform float4 u_ends;    // where Twitch's, Kick's and YouTube's parts end (0..1 of the track); w unused
+uniform float u_prog;     // the fill, 0..1
+uniform float4 u_outline; // rgb, alpha
+uniform float u_outlineW; // px
+uniform float u_glow;     // 0..1
+uniform float u_glowR;    // how far out it reaches (px): it fades to nothing there
+uniform float u_flash;    // the celebration, 0..1 (fades)
+uniform float u_time;     // s
+uniform float4 u_fx;      // x shine, y stripes, z gloss, w opacity
+uniform float4 u_ticks0;  // milestones' places, 0..1 (up to 8; unused ones are -1)
+uniform float4 u_ticks1;
+uniform float4 u_tickC;   // the ticks' colour (rgb), w: alpha
+
+struct VertInOut {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertInOut VSDefault(VertInOut vert_in)
+{
+	VertInOut vert_out;
+	vert_out.pos = mul(float4(vert_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = vert_in.uv;
+	return vert_out;
+}
+
+float sd_box(float2 p, float2 b, float r)
+{
+	float2 q = abs(p) - b + float2(r, r);
+	return length(max(q, float2(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float4 over(float4 dst, float4 src)
+{
+	return src + dst * (1.0 - src.a);
+}
+
+float cover(float d)
+{
+	return saturate(0.5 - d);
+}
+
+// The fill's colour at s (0..1 along the track)
+float3 fill_at(float s, float aa)
+{
+	float3 c = lerp(u_fillA.rgb, u_fillB.rgb, u_fillA.w * saturate(s));
+	if (u_pf0.w > 0.5) {
+		float3 p = u_pf3.rgb;
+		p = lerp(p, u_pf2.rgb, 1.0 - smoothstep(u_ends.z - aa, u_ends.z + aa, s));
+		p = lerp(p, u_pf1.rgb, 1.0 - smoothstep(u_ends.y - aa, u_ends.y + aa, s));
+		p = lerp(p, u_pf0.rgb, 1.0 - smoothstep(u_ends.x - aa, u_ends.x + aa, s));
+		c = p;
+	}
+	return c;
+}
+
+// The shine: a soft band that sweeps over the fill, then rests
+float shine_at(float along, float head, float tail, float width)
+{
+	float ph = frac(u_time / 3.4) / 0.5;
+	if (ph > 1.0)
+		return 0.0;
+	float sc = lerp(tail - width * 3.0, head + width * 3.0, ph);
+	float k = (along - sc) / width;
+	return exp(-k * k) * 0.38;
+}
+
+float stripe_at(float2 px, float h)
+{
+	float p = frac((px.x + px.y) / max(h * 1.1, 6.0) * 0.5 - u_time * 0.45);
+	float e = 0.6 / max(h * 1.1, 6.0);
+	return smoothstep(0.5 - e, 0.5 + e, p) * (1.0 - smoothstep(1.0 - e, 1.0, p));
+}
+
+float tick_bar(float t, float x, float x0, float w)
+{
+	if (t < 0.0)
+		return 0.0;
+	return saturate(1.25 - abs(x - (x0 + t * w)));
+}
+
+float4 PSBar(VertInOut frag_in) : TARGET
+{
+	float2 px = frag_in.uv * u_size;
+	float2 c = u_rect.xy + u_rect.zw * 0.5;
+	float2 hb = u_rect.zw * 0.5;
+	float r = min(u_radius, min(hb.x, hb.y));
+	float dt = sd_box(px - c, hb, r);
+
+	float2 ihb = max(hb - float2(u_inset, u_inset), float2(0.5, 0.5));
+	float ir = max(r - u_inset, 0.0);
+	float x0 = c.x - ihb.x, tw = ihb.x * 2.0;
+	float xr = x0 + tw * u_prog;
+	float pw = max(tw * u_prog, ir * 2.0);
+	float di = sd_box(px - c, ihb, ir);
+	float df = u_prog > 0.0005 ? max(sd_box(px - float2(xr - pw * 0.5, c.y), float2(pw * 0.5, ihb.y), ir), di) : 100000.0;
+
+	float s = (px.x - x0) / tw;
+	float aa = 1.0 / tw;
+	float3 fc = fill_at(s, aa);
+	float yy = saturate((px.y - (c.y - ihb.y)) / (ihb.y * 2.0));
+	float h = ihb.y * 2.0;
+	if (u_fx.z > 0.5) {
+		fc *= 1.0 + 0.16 * (0.55 - yy);
+		fc += 0.10 * (1.0 - smoothstep(0.0, 0.4, yy));
+	}
+	if (u_fx.y > 0.5)
+		fc = lerp(fc, min(fc * 1.22 + 0.05, float3(1.0, 1.0, 1.0)), stripe_at(px, h) * 0.55);
+	if (u_fx.x > 0.5)
+		fc += shine_at(px.x + (px.y - c.y) * 0.6, xr, x0, max(h, 10.0));
+	fc = lerp(fc, float3(1.0, 1.0, 1.0), u_flash * 0.35);
+	fc = saturate(fc);
+
+	float4 o = float4(0.0, 0.0, 0.0, 0.0);
+	// the glow, outside the fill
+	if (u_glow > 0.0 && u_prog > 0.0005) {
+		float ga = u_glow * (0.5 + u_flash * 0.8) * pow(saturate(1.0 - max(df, 0.0) / max(u_glowR, 1.0)), 2.2) *
+			   (1.0 - cover(df));
+		float3 gc = fill_at(saturate(s), aa);
+		o = over(o, float4(gc * ga, ga));
+	}
+	float ta = cover(dt) * u_track.a;
+	o = over(o, float4(u_track.rgb * ta, ta));
+	float fa = cover(df);
+	o = over(o, float4(fc * fa, fa));
+	// the milestones
+	float tk = tick_bar(u_ticks0.x, px.x, x0, tw) + tick_bar(u_ticks0.y, px.x, x0, tw) + tick_bar(u_ticks0.z, px.x, x0, tw) +
+		   tick_bar(u_ticks0.w, px.x, x0, tw) + tick_bar(u_ticks1.x, px.x, x0, tw) + tick_bar(u_ticks1.y, px.x, x0, tw) +
+		   tick_bar(u_ticks1.z, px.x, x0, tw) + tick_bar(u_ticks1.w, px.x, x0, tw);
+	tk = saturate(tk) * cover(di + 0.5) * u_tickC.w;
+	float3 tcol = fa > 0.5 ? float3(0.0, 0.0, 0.0) : u_tickC.rgb;
+	float tka = tk * (fa > 0.5 ? 0.35 : 1.0);
+	o = over(o, float4(tcol * tka, tka));
+	if (u_outlineW > 0.0) {
+		float oa = cover(dt) * saturate(0.5 + dt + u_outlineW) * u_outline.a;
+		o = over(o, float4(u_outline.rgb * oa, oa));
+	}
+	return o * u_fx.w;
+}
+
+float tick_ring(float t, float2 p, float R, float T)
+{
+	if (t < 0.0)
+		return 0.0;
+	float a = t * 6.2831853;
+	float2 dir = float2(sin(a), -cos(a));
+	float along = dot(p, dir);
+	float across = abs(p.x * dir.y - p.y * dir.x);
+	return saturate(1.25 - across) * step(0.0, along) * (1.0 - smoothstep(T * 0.5 - 1.0, T * 0.5, abs(along - R)));
+}
+
+float4 PSRing(VertInOut frag_in) : TARGET
+{
+	float2 px = frag_in.uv * u_size;
+	float2 p = px - u_ring.xy;
+	float R = u_ring.z, T = u_ring.w;
+	float dist = length(p);
+	float dt = abs(dist - R) - T * 0.5;
+	float it = max(T - u_inset * 2.0, 1.0);
+	float di = abs(dist - R) - it * 0.5;
+	float a01 = frac(atan2(p.x, -p.y) / 6.2831853 + 1.0);
+	float pa = u_prog * 6.2831853;
+	float2 capS = float2(0.0, -R);
+	float2 capE = float2(sin(pa), -cos(pa)) * R;
+	float df = 100000.0;
+	if (u_prog >= 0.9995)
+		df = di;
+	else if (u_prog > 0.0005 && u_radius < 0.5) {
+		// square ends: how far (px, along the circle) from the arc's start and end, outside is positive
+		float arc = 6.2831853 * max(dist, 1.0);
+		float din = a01 <= u_prog ? -min(a01, u_prog - a01) * arc : min(a01 - u_prog, 1.0 - a01) * arc;
+		df = max(di, din);
+	} else if (u_prog > 0.0005)
+		df = a01 <= u_prog ? di : min(length(p - capS), length(p - capE)) - it * 0.5;
+
+	float aa = 1.0 / max(6.2831853 * R, 1.0);
+	float s = a01 <= u_prog ? a01 : (length(p - capS) < length(p - capE) ? 0.0 : u_prog);
+	float3 fc = fill_at(s, aa);
+	if (u_fx.z > 0.5) {
+		float rr = saturate((dist - (R - it * 0.5)) / it);
+		fc *= 1.0 + 0.14 * (rr - 0.45);
+	}
+	if (u_fx.y > 0.5)
+		fc = lerp(fc, min(fc * 1.22 + 0.05, float3(1.0, 1.0, 1.0)), stripe_at(px, it) * 0.55);
+	if (u_fx.x > 0.5)
+		fc += shine_at(s * 6.2831853 * R, u_prog * 6.2831853 * R, 0.0, max(it, 10.0));
+	fc = lerp(fc, float3(1.0, 1.0, 1.0), u_flash * 0.35);
+	fc = saturate(fc);
+
+	float4 o = float4(0.0, 0.0, 0.0, 0.0);
+	if (u_glow > 0.0 && u_prog > 0.0005) {
+		float ga = u_glow * (0.5 + u_flash * 0.8) * pow(saturate(1.0 - max(df, 0.0) / max(u_glowR, 1.0)), 2.2) *
+			   (1.0 - cover(df));
+		o = over(o, float4(fc * ga, ga));
+	}
+	float ta = cover(dt) * u_track.a;
+	o = over(o, float4(u_track.rgb * ta, ta));
+	float fa = cover(df);
+	o = over(o, float4(fc * fa, fa));
+	float tk = tick_ring(u_ticks0.x, p, R, it) + tick_ring(u_ticks0.y, p, R, it) + tick_ring(u_ticks0.z, p, R, it) +
+		   tick_ring(u_ticks0.w, p, R, it) + tick_ring(u_ticks1.x, p, R, it) + tick_ring(u_ticks1.y, p, R, it) +
+		   tick_ring(u_ticks1.z, p, R, it) + tick_ring(u_ticks1.w, p, R, it);
+	tk = saturate(tk) * u_tickC.w;
+	float3 tcol = fa > 0.5 ? float3(0.0, 0.0, 0.0) : u_tickC.rgb;
+	float tka = tk * (fa > 0.5 ? 0.35 : 1.0);
+	o = over(o, float4(tcol * tka, tka));
+	if (u_outlineW > 0.0) {
+		float oa = cover(dt) * saturate(0.5 + dt + u_outlineW) * u_outline.a;
+		o = over(o, float4(u_outline.rgb * oa, oa));
+	}
+	return o * u_fx.w;
+}
+
+float4 PSBox(VertInOut frag_in) : TARGET
+{
+	float2 px = frag_in.uv * u_size;
+	float2 hb = u_rect.zw * 0.5;
+	float d = sd_box(px - (u_rect.xy + hb), hb, min(u_radius, min(hb.x, hb.y)));
+	float a = cover(d) * u_track.a * u_fx.w;
+	return float4(u_track.rgb * a, a);
+}
+
+technique Bar
+{
+	pass
+	{
+		vertex_shader = VSDefault(vert_in);
+		pixel_shader  = PSBar(frag_in);
+	}
+}
+
+technique Ring
+{
+	pass
+	{
+		vertex_shader = VSDefault(vert_in);
+		pixel_shader  = PSRing(frag_in);
+	}
+}
+
+technique Box
+{
+	pass
+	{
+		vertex_shader = VSDefault(vert_in);
+		pixel_shader  = PSBox(frag_in);
+	}
+}

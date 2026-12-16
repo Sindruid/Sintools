@@ -39,16 +39,17 @@
 				<button type="button" data-go="overlay"><span class="pg-name">Chat overlays</span><span class="pg-sub">Chat on stream, and Screen chat</span></button>
 				<button type="button" data-go="alerts"><span class="pg-name">Alerts</span><span class="pg-sub">Follows, subs, raids and the rest</span></button>
 				<button type="button" data-go="activity"><span class="pg-name">Activity dock</span><span class="pg-sub">The events, away from chat</span></button>
+				<button type="button" data-go="goals"><span class="pg-name">Goals</span><span class="pg-sub">Goal bars for Twitch, Kick and YouTube together</span></button>
 				<button type="button" data-go="directmic"><span class="pg-name">Direct Mic</span><span class="pg-sub">Your mic from AudioCleaner</span></button>
 			</div>
 		</nav>
 
 		<section class="card" id="account">
 			<div class="card-head">
-				<h2>Twitch and Kick</h2>
+				<h2>Twitch, Kick and YouTube</h2>
 			</div>
 			<div id="accounts"></div>
-			<p class="side-note" style="margin:12px 0 0">Chat+, Stream Info and Ads share this sign-in. It goes through <b>Stream Tools</b> on sindruid.com.</p>
+			<p class="side-note" style="margin:12px 0 0">Chat+, Activity, Stream Info and Ads share this sign-in. It goes through <b>Stream Tools</b> on sindruid.com.</p>
 		</section>
 
 		<section class="card" data-page="chat">
@@ -67,7 +68,7 @@
 		<section class="card" id="sec-chats" data-page="chat">
 			<div class="card-head">
 				<h2>Chats</h2>
-				<span class="muted small">Both in one list, each line marked</span>
+				<span class="muted small">All in one list, each line marked</span>
 			</div>
 			<div id="chats"></div>
 			<p class="muted small" style="margin:10px 0 0">In the dock, Tab completes names and emotes, @names open their card, and typing / lists the mod commands (/ban, /timeout, /slow, /marker, …).</p>
@@ -514,6 +515,11 @@
 					<div class="set-name">Kick</div>
 					<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" placeholder="Signed-in channel" aria-label="Kick channel"><label class="toggle"><input type="checkbox" aria-label="Kick"><span class="toggle-track"></span></label></div>
 				</div>
+				<div class="set" data-ac="youtube">
+					<div class="set-name">YouTube</div>
+					<div class="set-hint">Super Chats, Super Stickers, members, gifted memberships, Jewels and new subscribers, while you're live. Your own channel: the one Sintools or OBSPETS is signed in to.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="YouTube"><span class="toggle-track"></span></label></div>
+				</div>
 				<div class="set" data-ac="newestTop">
 					<div class="set-name">Newest</div>
 					<div class="ctl seg" data-choices="true:On top,false:At the bottom"></div>
@@ -621,6 +627,72 @@
 			</div>
 		</section>
 
+		<section class="card" id="goals" data-page="goals">
+			<div class="card-head">
+				<h2>Goals</h2>
+				<span class="chip" id="goLive"></span>
+				<div class="go-new">
+					<button type="button" class="small primary" id="goNew" aria-haspopup="menu" aria-expanded="false">New goal</button>
+					<div class="go-menu" id="goNewMenu" role="menu" hidden>
+						<button type="button" role="menuitem" data-preset="follow"><b>Followers</b><span>Twitch and Kick follows</span></button>
+						<button type="button" role="menuitem" data-preset="sub"><b>Subs</b><span>Subs, gifts and YouTube members</span></button>
+						<button type="button" role="menuitem" data-preset="tip"><b>Bits and Kicks</b><span>Cheers and Kicks, one each</span></button>
+						<button type="button" role="menuitem" data-preset="money"><b>Support ($)</b><span>Subs, Bits, Kicks, Super Chats and charity as money</span></button>
+						<button type="button" role="menuitem" data-preset="raid"><b>Raids</b><span>Raiders and hosts</span></button>
+						<button type="button" role="menuitem" data-preset="custom"><b>Your own</b><span>Counts nothing by itself: add to it from the dock</span></button>
+					</div>
+				</div>
+			</div>
+			<p class="muted small pane-intro">Each goal counts Twitch, Kick and YouTube together and keeps its progress when OBS closes. Show one with a <b>Sintools Goal</b> source (in OBS: <b>+</b> under Sources); the same goal looks the same in every scene. Add to a goal by hand from the <b>Goals</b> dock (Docks → Sintools), or with the source's hotkeys.</p>
+
+			<div class="go-list" id="goList" role="tablist" aria-label="Your goals"></div>
+			<div class="go-none muted small" id="goNone" hidden>No goals yet. Pick <b>New goal</b> to make one.</div>
+
+			<div id="goEditor" hidden>
+				<div class="al-prev go-prev">
+					<div class="al-prev-bar go-ctl">
+						<button type="button" class="small" id="goMinus" title="Take one step off">&minus;</button>
+						<button type="button" class="small" id="goPlus" title="Add one step">+</button>
+						<input type="text" inputmode="decimal" id="goAmount" placeholder="Amount" aria-label="Amount to add" spellcheck="false" autocomplete="off">
+						<button type="button" class="small" id="goAdd">Add</button>
+						<button type="button" class="small ghost" id="goSet">Set to…</button>
+						<button type="button" class="small ghost" id="goReset">Start over</button>
+						<span class="grow"></span>
+						<span class="muted small num" id="goNow"></span>
+						<button type="button" class="small" id="goTest" title="A made-up contribution for a few seconds; it isn't counted">Test</button>
+						<button type="button" class="small primary" id="goParty" title="The goal-reached celebration, on every source showing this goal">Celebrate</button>
+					</div>
+					<div class="al-prev-img go-prev-img"><img id="goPrev" alt="The goal as its source draws it now"></div>
+					<div class="go-split muted small" id="goSplit"></div>
+				</div>
+
+				<div class="seg tabs" id="goTabs" role="tablist" aria-label="Goal settings">
+					<button type="button" role="tab" data-tab="count">What counts</button>
+					<button type="button" role="tab" data-tab="goal">Goal</button>
+					<button type="button" role="tab" data-tab="look">Look</button>
+					<button type="button" role="tab" data-tab="text">Text</button>
+					<button type="button" role="tab" data-tab="motion">Motion and sound</button>
+				</div>
+				<div data-gopane="count" id="goCount"></div>
+				<div data-gopane="goal" id="goGoal"></div>
+				<div data-gopane="look" id="goLook"></div>
+				<div data-gopane="text" id="goText"></div>
+				<div data-gopane="motion" id="goMotion"></div>
+
+				<div class="ac-foot go-foot">
+					<button type="button" class="small ghost" id="goUp" title="Earlier in the list">Move up</button>
+					<button type="button" class="small ghost" id="goDown" title="Later in the list">Move down</button>
+					<span class="grow"></span>
+					<button type="button" class="small ghost" id="goDup">Duplicate</button>
+					<button type="button" class="small ghost danger" id="goDel">Delete goal</button>
+				</div>
+			</div>
+			<input type="file" accept=".wav,audio/wav,audio/x-wav" hidden id="goSoundUp">
+			<datalist id="goFonts">
+				<option value="Segoe UI"><option value="Segoe UI Variable Display"><option value="Bahnschrift"><option value="Arial"><option value="Verdana"><option value="Trebuchet MS"><option value="Georgia"><option value="Impact"><option value="Consolas"><option value="Cormorant Garamond"><option value="Zhi Mang Xing">
+			</datalist>
+		</section>
+
 		<section class="card" id="directmic" data-page="directmic">
 			<div class="card-head">
 				<h2>Direct Mic</h2>
@@ -651,5 +723,6 @@
 <script src="/update/uninstall.js"></script>
 <script src="settings.js"></script>
 <script src="screen-overlay.js"></script>
+<script src="goals.js"></script>
 </body>
 </html>

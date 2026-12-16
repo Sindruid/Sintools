@@ -29,6 +29,8 @@ namespace ov {
 //                (every key optional; yt_state: on_air | looking | idle | quota | not_enabled | error)
 //   "badges"  {channel, room_id} -> {"set/version": "https://...png", ...} (Twitch, needs a sign-in)
 //   "youtube_recent" -> {lines: [...]} (the last YouTube lines, for a chat that just started)
+//   (Whichever plugin reads YouTube answers yt_state and youtube_recent; only one reads a channel.
+//   OBSPETS 0.17.3 and newer also send "yt_follows": true: it broadcasts new subscribers too.)
 using Provider = std::function<std::string(const std::string &what, const std::string &args)>;
 
 // The plugin this copy is built into: "sintools" or "obspet". Call once, at module load.
@@ -43,6 +45,8 @@ std::string other_title();      // "Sintools" | "OBSPETS"
 // thread for "badges".
 std::vector<std::string> ask_all(const std::string &what, const std::string &args = "{}");
 std::string ask_first(const std::string &what, const std::string &args = "{}"); // the first non-empty
+// One plugin's answer only ("sintools" | "obspet"; "" when it isn't loaded or doesn't know)
+std::string ask_one(const std::string &plugin, const std::string &what, const std::string &args = "{}");
 
 struct Account {
 	std::string twitch_login, kick_login;
@@ -59,7 +63,7 @@ void account_dirty(); // a sign-in changed here: ask again next time (and tell t
 
 // To every chat engine in OBS (both plugins'), on the caller's thread. Calls: "look_changed",
 // "account_changed", "strike" {id, hide, keep}, "checked" {ids: [..]}, "youtube" {lines: [...]},
-// "youtube_gone" {id, uid}.
+// "youtube_gone" {id, uid}, "youtube_follow" {user, uid, ts} (a new subscriber).
 void broadcast(const char *call, const std::string &args);
 // What this copy does with one (any thread). Set once by the engine.
 void on_broadcast(std::function<void(const std::string &call, const std::string &args)> fn);

@@ -129,10 +129,15 @@ struct Session : std::enable_shared_from_this<Session> {
 	int MAX = 150, scale = 1;
 	QString channel, kick_channel;
 	bool twitch_wanted = false, twitch_on = false, kick_on = false, multi = false;
+	bool yt_wanted = false, yt_on = false; // YouTube: the channel Sintools or OBSPETS reads
 	QString room_id;
 	std::optional<KickInfo> kick_info;
-	std::unique_ptr<Api> mod, kmod;
-	QString own_twitch, own_kick; // who is signed in
+	std::unique_ptr<Api> mod, kmod, ymod;
+	QString own_twitch, own_kick, own_youtube; // who is signed in
+	QString yt_self;                           // "y" + the signed-in YouTube channel's id
+	int yt_listen = 0;
+	std::string yt_said; // the YouTube chat state last said in chat
+	QSet<QString> yt_ids; // YouTube lines shown (history and live overlap)
 	bool mod_feed = false;
 	std::optional<QRegularExpression> mention_re;
 	QSet<QString> act_kinds;
@@ -237,9 +242,17 @@ struct Session : std::enable_shared_from_this<Session> {
 		};
 	}
 	void after(int ms, std::function<void()> fn);
-	Api *api(const QString &platform) { return platform == "kick" ? kmod.get() : mod.get(); }
-	QString room_of(const Line &l) const { return l.platform == "kick" ? room_for("kick") : room_id; }
-	QString room_for(const QString &p) const { return p == "kick" ? (kick_info ? kick_info->room_id : QString()) : room_id; }
+	Api *api(const QString &platform)
+	{
+		return platform == "kick" ? kmod.get() : platform == "youtube" ? ymod.get() : mod.get();
+	}
+	QString room_of(const Line &l) const { return room_for(l.platform); }
+	QString room_for(const QString &p) const
+	{
+		return p == "kick" ? (kick_info ? kick_info->room_id : QString()) : p == "youtube" ? yt_self : room_id;
+	}
+	bool is_on(const QString &p) const { return p == "kick" ? kick_on : p == "youtube" ? yt_on : twitch_on; }
+	QStringList on_list() const; // the chats that are on: twitch, kick, youtube
 
 	// ---- lines
 	LineP build(const Msg &m, const QString &notice = {});
@@ -282,6 +295,9 @@ struct Session : std::enable_shared_from_this<Session> {
 	void kf_tick();
 	void kf_tell(const QString &msg);
 	void kick_follow(const QJsonObject &f);
+	void youtube(const QString &call, const QJsonObject &args);
+	void youtube_history(std::function<void(QVector<Msg>)> done);
+	void yt_badges(Line &l, const Msg &m);
 	void welcome();
 	bool fake(const Line &l, const QString &cmd, QHash<QString, QString> extra = {});
 

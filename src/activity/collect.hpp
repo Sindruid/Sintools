@@ -1,5 +1,6 @@
 // What the Activity dock hears: the shared chat feeds (Twitch and Kick), the signed-in Twitch
-// channel's EventSub and Kick's follows (overlay/events.hpp), turned into act::Ev. Opens nothing of
+// channel's EventSub, Kick's follows (overlay/events.hpp) and YouTube's broadcasts (youtube/),
+// turned into act::Ev. Opens nothing of
 // its own: each socket is shared with Sintools Alerts and Sintools Chat. UI thread only.
 #pragma once
 

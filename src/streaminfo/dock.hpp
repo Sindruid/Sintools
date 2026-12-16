@@ -31,7 +31,7 @@ class Dock : public QWidget {
 public:
 	Dock();
 
-	void obs_ready(); // OBS finished loading: fill in what Twitch and Kick have now
+	void obs_ready(); // OBS finished loading: fill in what Twitch, Kick and YouTube have now
 	void account_changed(const QString &msg, bool error, int fresh);
 
 protected:

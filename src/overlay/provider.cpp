@@ -3,6 +3,7 @@
 #include "net.hpp"
 #include "streaminfo/service.hpp"
 #include "util.hpp"
+#include "youtube/youtube.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -25,6 +26,13 @@ std::string account_json()
 		o["twitch_login"] = s.login(si::TWITCH).toLower();
 	if (s.signed_in(si::KICK))
 		o["kick_login"] = s.login(si::KICK).toLower();
+	if (s.signed_in(si::YOUTUBE)) {
+		o["yt_login"] = s.login(si::YOUTUBE).toLower();
+		// (the state only while this plugin reads the chat: else OBSPETS', which reads it, shows)
+		std::string st = yt::state();
+		if (!st.empty())
+			o["yt_state"] = QString::fromStdString(st);
+	}
 	return QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString();
 }
 
@@ -69,6 +77,8 @@ std::string sintools_provider(const std::string &what, const std::string &args)
 		return account_json();
 	if (what == "badges")
 		return badges_json(args);
+	if (what == "youtube_recent")
+		return yt::recent_json();
 	return "";
 }
 

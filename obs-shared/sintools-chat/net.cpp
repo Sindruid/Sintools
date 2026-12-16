@@ -212,4 +212,93 @@ HttpResult http_download(const std::string &url, const std::vector<std::string> 
 	return r;
 }
 
+namespace {
+struct Stream {
+	const std::function<bool(const char *, size_t)> *chunk = nullptr;
+	const std::function<bool()> *keep_going = nullptr;
+	std::string error_body;
+	long status = 0;
+	CURL *c = nullptr;
+	bool stopped = false;
+};
+
+size_t stream_write(char *p, size_t size, size_t n, void *ud)
+{
+	auto *s = static_cast<Stream *>(ud);
+	if (!s->status)
+		curl_easy_getinfo(s->c, CURLINFO_RESPONSE_CODE, &s->status);
+	if (s->status < 200 || s->status >= 300) {
+		if (s->error_body.size() < 8192)
+			s->error_body.append(p, std::min<size_t>(size * n, 8192 - s->error_body.size()));
+		return size * n;
+	}
+	if (!(*s->chunk)(p, size * n)) {
+		s->stopped = true;
+		return 0;
+	}
+	return size * n;
+}
+
+int stream_progress(void *ud, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+	auto *s = static_cast<Stream *>(ud);
+	if (g_abort)
+		return 1;
+	if (*s->keep_going && !(*s->keep_going)()) {
+		s->stopped = true;
+		return 1;
+	}
+	return 0;
+}
+} // namespace
+
+HttpResult http_stream(const std::string &url, const std::vector<std::string> &headers,
+		       const std::function<bool(const char *, size_t)> &chunk, const std::function<bool()> &keep_going,
+		       long idle_s)
+{
+	HttpResult r;
+	if (g_abort) {
+		r.error = "closing";
+		return r;
+	}
+	CURL *c = curl_easy_init();
+	if (!c) {
+		r.error = "curl_easy_init failed";
+		return r;
+	}
+	Stream s;
+	s.chunk = &chunk;
+	s.keep_going = &keep_going;
+	s.c = c;
+	curl_slist *hs = nullptr;
+	for (auto &h : headers)
+		hs = curl_slist_append(hs, h.c_str());
+	curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+	curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
+	curl_easy_setopt(c, CURLOPT_HTTPHEADER, hs);
+	curl_easy_setopt(c, CURLOPT_USERAGENT, user_agent());
+	curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
+	// (no overall timeout: it's meant to stay open) a connection nothing comes over for idle_s ends
+	curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
+	curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, idle_s);
+	curl_easy_setopt(c, CURLOPT_TCP_KEEPALIVE, 1L); // (so a connection that died quietly is noticed)
+	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, stream_write);
+	curl_easy_setopt(c, CURLOPT_WRITEDATA, &s);
+	curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+	curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, stream_progress);
+	curl_easy_setopt(c, CURLOPT_XFERINFODATA, &s);
+	CURLcode rc = curl_easy_perform(c);
+	curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r.status);
+	if (s.stopped)
+		r.error = "stopped";
+	else if (rc != CURLE_OK)
+		r.error = curl_easy_strerror(rc);
+	if (!r.ok())
+		r.body = s.error_body;
+	curl_slist_free_all(hs);
+	curl_easy_cleanup(c);
+	return r;
+}
+
 } // namespace st

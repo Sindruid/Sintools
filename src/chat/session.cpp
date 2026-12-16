@@ -4,14 +4,17 @@
 #include "async.hpp"
 #include "images.hpp"
 #include "settings.hpp"
+#include "account.hpp"
 #include "streaminfo/service.hpp"
 #include "util.hpp"
+#include "youtube/youtube.hpp"
 
 #include <QApplication>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocale>
+#include <QPointer>
 #include <QScrollArea>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -118,13 +121,22 @@ QColor kind_color(const QString &k)
 const QSet<QString> BOTS = {"nightbot", "streamelements", "streamlabs", "moobot", "fossabot",
 			    "wizebot",  "sery_bot",       "botrix",     "botrixoficial", "kickbot"};
 
-const char *MARK_SVG[2] = {
+const char *MARK_SVG[3] = {
 	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><path fill=\"#a970ff\" d=\"M3 1 1.5 4v10H5v2h2l2-2h3l3-3V1zm10.5 9.3-2 2H8.3l-2 2v-2H4V2.5h9.5z\"/><path fill=\"#a970ff\" d=\"M10 4.5h1.5V9H10zm-3.5 0H8V9H6.5z\"/></svg>",
-	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" rx=\"3\" fill=\"#53fc18\"/><path fill=\"#000\" d=\"M4 3h3v3h1V5h1V3h3v4h-1v1h-1v0h1v1h1v4H9v-2H8v-1H7v3H4z\"/></svg>"};
+	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" rx=\"3\" fill=\"#53fc18\"/><path fill=\"#000\" d=\"M4 3h3v3h1V5h1V3h3v4h-1v1h-1v0h1v1h1v4H9v-2H8v-1H7v3H4z\"/></svg>",
+	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect y=\"2.5\" width=\"16\" height=\"11\" rx=\"3.2\" fill=\"#ff0033\"/><path fill=\"#fff\" d=\"M6.5 5.4v5.2L10.8 8z\"/></svg>"};
+
+// YouTube's chat badges: the channel owner, a moderator, a member
+const char *YT_OWNER_SVG =
+	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 18 18\"><rect width=\"18\" height=\"18\" rx=\"4\" fill=\"#ffd600\"/><path fill=\"#3a2c00\" d=\"M4 12.5h10l.9-6.3-3.4 2.4L9 4.5 6.5 8.6 3.1 6.2z\"/></svg>";
+const char *YT_MOD_SVG =
+	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 18 18\"><rect width=\"18\" height=\"18\" rx=\"4\" fill=\"#5e84f1\"/><path fill=\"#fff\" d=\"M12.6 3.4a3 3 0 0 0-3.9 3.9L3.8 12.2a1.1 1.1 0 0 0 1.6 1.6l4.9-4.9a3 3 0 0 0 3.9-3.9l-1.8 1.8-1.4-.4-.4-1.4z\"/></svg>";
+const char *YT_MEMBER_SVG =
+	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 18 18\"><rect width=\"18\" height=\"18\" rx=\"4\" fill=\"#2ba640\"/><path fill=\"#fff\" d=\"m9 3.6 1.6 3.4 3.7.4-2.8 2.5.8 3.7L9 11.7l-3.3 1.9.8-3.7-2.8-2.5 3.7-.4z\"/></svg>";
 
 QString pname(const QString &p)
 {
-	return p == "kick" ? "Kick" : "Twitch";
+	return p == "kick" ? "Kick" : p == "youtube" ? "YouTube" : "Twitch";
 }
 
 std::string backend()
@@ -161,8 +173,13 @@ Session::Session(Panel::Impl *u) : ui(u), S(u->S)
 		own_twitch = sv.login(si::TWITCH);
 	if (sv.signed_in(si::KICK))
 		own_kick = sv.login(si::KICK);
+	if (sv.signed_in(si::YOUTUBE)) {
+		own_youtube = sv.login(si::YOUTUBE).toLower();
+		yt_self = "y" + sv.user_id(si::YOUTUBE);
+	}
 	mod = std::make_unique<Api>(TW, !own_twitch.isEmpty());
 	kmod = std::make_unique<Api>(KK, !own_kick.isEmpty());
+	ymod = std::make_unique<Api>(YT, !own_youtube.isEmpty());
 
 	auto B = [this](const char *k, bool def) { return S.contains(k) ? S.value(k).toBool(def) : def; };
 	animated = B("animatedEmotes", true);
@@ -188,6 +205,7 @@ Session::Session(Panel::Impl *u) : ui(u), S(u->S)
 	if (kick_channel.startsWith('@'))
 		kick_channel.remove(0, 1);
 	twitch_wanted = B("twitch", true) && (!channel.isEmpty() || !own_twitch.isEmpty());
+	yt_wanted = B("youtube", true);
 	QString kinds = S.contains("activityKinds") ? S.value("activityKinds").toString()
 						    : "follow,cheer,hype,power,unlock,charity,shoutout";
 	for (const QString &k : kinds.split(','))
@@ -204,7 +222,7 @@ Session::Session(Panel::Impl *u) : ui(u), S(u->S)
 	// where the box sends, when both chats are on (kept between runs)
 	st::Data saved(obs_data_create_from_json_file_safe(st::config_path("chatplus-ui.json").c_str(), "bak"));
 	QString t = saved ? QString::fromUtf8(obs_data_get_string(saved.get(), "target")) : QString();
-	if (t == "twitch" || t == "kick" || t == "both")
+	if (t == "twitch" || t == "kick" || t == "youtube" || t == "both")
 		target = t;
 
 	ChatView *v = ui->view;
@@ -232,6 +250,8 @@ Session::Session(Panel::Impl *u) : ui(u), S(u->S)
 
 Session::~Session()
 {
+	if (yt_listen)
+		yt::unlisten(yt_listen);
 	tw.reset();
 	kc.reset();
 	if (es)
@@ -252,9 +272,16 @@ void Session::start()
 	auto go = guard([this] {
 		twitch_on = twitch_wanted && !channel.isEmpty();
 		kick_on = !kick_channel.isEmpty();
-		multi = twitch_on && kick_on;
+		// (YouTube's chat is the one Sintools or OBSPETS reads: whichever is signed in to YouTube)
+		yt_on = yt_wanted && !ov::account().yt_login.empty();
+		multi = on_list().size() > 1;
+		if (!is_on(target) && target != "both")
+			target = "both";
+		// (listening also while YouTube's off: a sign-in, here or in OBSPETS, starts it)
+		if (yt_wanted && !yt_listen)
+			yt_listen = yt::listen(guard([this](const QString &c, const QJsonObject &a) { youtube(c, a); }));
 		paint_target();
-		if (!twitch_on && !kick_on) {
+		if (on_list().isEmpty()) {
 			welcome();
 			return;
 		}
@@ -273,6 +300,8 @@ void Session::start()
 			if (!old.isEmpty())
 				add(sys("— earlier messages above —"));
 			chat_live = true;
+			if (yt_on)
+				youtube("account_changed", {}); // (says how YouTube's chat is doing)
 			if (twitch_on)
 				tw = std::make_unique<TwitchChat>(
 					channel, guard([this](const Msg &m) { on_message(m); }),
@@ -292,7 +321,7 @@ void Session::start()
 		});
 		auto step3 = guard([this, step5] {
 			auto old = std::make_shared<QVector<Msg>>();
-			auto j = std::make_shared<Join>(Join{2, nullptr});
+			auto j = std::make_shared<Join>(Join{3, nullptr});
 			j->done = guard([this, old, step5]() mutable {
 				QString rid;
 				for (const Msg &m : *old)
@@ -333,6 +362,13 @@ void Session::start()
 					      }));
 			else
 				j->one();
+			if (yt_on && S.value("history").toBool(true))
+				youtube_history(guard([old, j](QVector<Msg> m) {
+					*old += m;
+					j->one();
+				}));
+			else
+				j->one();
 		});
 		if (kick_on)
 			kick::info(kick_channel, guard([this, step3](std::optional<KickInfo> i) {
@@ -369,7 +405,7 @@ QVector<Run> Session::mark(const QString &platform, int h)
 {
 	Run r;
 	r.kind = Run::Img;
-	r.url = QString("svg:") + MARK_SVG[platform == "kick" ? 1 : 0];
+	r.url = QString("svg:") + MARK_SVG[platform == "kick" ? 1 : platform == "youtube" ? 2 : 0];
 	r.text = pname(platform);
 	r.h = h;
 	r.gap = 3;
@@ -592,7 +628,28 @@ LineP Session::build(const Msg &m, const QString &notice)
 		l->edge_w = 4;
 		lab("Redeemed " + rewards.value(m.tag("custom-reward-id"), "a reward"), REDEEM);
 	}
-	if (m.tag("msg-id") == "highlighted-message") {
+	if (m.youtube()) { // Super Chats, memberships, Jewels: their own label
+		static const QColor GOLD(0xff, 0xca, 0x28), GREEN(0x2b, 0xa6, 0x40), PINK(0xff, 0x5f, 0xa2);
+		QString k = m.tag("yt-kind"), amt = m.tag("yt-amount");
+		if (k == "superchat" || k == "sticker") {
+			l->bg = rgba(255, 202, 40, .14);
+			l->edge = GOLD;
+			l->edge_w = 4;
+			lab((k == "sticker" ? "Super Sticker " : "Super Chat ") + amt, GOLD);
+		} else if (k == "member" || k == "milestone" || k == "gifting") {
+			l->bg = rgba(43, 166, 64, .14);
+			l->edge = GREEN;
+			l->edge_w = 4;
+			lab(k == "member" ? QString("New member") : k == "gifting" ? QString("Gifted memberships")
+										  : (amt.isEmpty() ? QString("Member") : amt),
+			    GREEN);
+		} else if (k == "gift") {
+			l->bg = rgba(255, 95, 162, .12);
+			l->edge = PINK;
+			l->edge_w = 4;
+			lab("Jewels", PINK);
+		}
+	} else if (m.tag("msg-id") == "highlighted-message") {
 		l->bg = rgba(169, 112, 255, .18);
 		lab("Highlighted message", color::ACCENT);
 	}
@@ -642,6 +699,8 @@ LineP Session::build(const Msg &m, const QString &notice)
 	}
 	if (m.kick()) {
 		kick_badges(*l, m);
+	} else if (m.youtube()) {
+		yt_badges(*l, m);
 	} else {
 		QString list = !m.tag("source-badges").isEmpty() && src != m.tag("room-id") ? m.tag("source-badges")
 											     : m.tag("badges");
@@ -663,8 +722,8 @@ LineP Session::build(const Msg &m, const QString &notice)
 	Run name;
 	name.font = F_NAME;
 	name.text = display;
-	if (!m.tag("display-name").isEmpty() && m.tag("display-name").toLower() != login)
-		name.text += " (" + login + ")";
+	if (!m.tag("display-name").isEmpty() && m.tag("display-name").toLower() != login && !m.youtube())
+		name.text += " (" + login + ")"; // (YouTube's name is its handle: "@name")
 	name.color = col;
 	name.keep = true;
 	l->runs.push_back(name);
@@ -677,7 +736,7 @@ LineP Session::build(const Msg &m, const QString &notice)
 	l->runs += fill_text(text, m.tag("emotes"), bits > 0, m.tag("msg-id") == "gigantified-emote-message",
 			     action ? col : QColor(), action ? F_ITALIC : F_BODY);
 	QStringList mine;
-	for (const QString &c : {channel, kick_channel})
+	for (const QString &c : {channel, kick_channel, own_youtube})
 		if (!c.isEmpty())
 			mine << c;
 	if (!mention_re && !mine.isEmpty()) {
@@ -694,6 +753,26 @@ LineP Session::build(const Msg &m, const QString &notice)
 			l->bg = rgba(255, 157, 0, .14);
 	}
 	return l;
+}
+
+void Session::yt_badges(Line &l, const Msg &m)
+{
+	const QString b = m.tag("badges");
+	auto add_one = [&](const char *svg, const char *title) {
+		Run r;
+		r.kind = Run::Img;
+		r.url = QString("svg:") + svg;
+		r.text = title;
+		r.h = 18;
+		r.gap = 3;
+		l.runs.push_back(r);
+	};
+	if (b.contains("broadcaster/"))
+		add_one(YT_OWNER_SVG, "Owner");
+	if (b.contains("moderator/"))
+		add_one(YT_MOD_SVG, "Moderator");
+	if (b.contains("subscriber/"))
+		add_one(YT_MEMBER_SVG, "Member");
 }
 
 // Kick's badges: its role icons, the channel's subscriber badge for their months, and the global
@@ -866,6 +945,11 @@ void Session::on_message(const Msg &m)
 			set_room(m.tag("room-id"));
 		if (hide.contains(m.nick.toLower()))
 			return;
+		if (m.youtube() && !m.tag("id").isEmpty()) {
+			if (yt_ids.size() > 5000)
+				yt_ids.clear();
+			yt_ids.insert(m.tag("id"));
+		}
 		add(build(m));
 		heard(m);
 		chatted((m.tag("login").isEmpty() ? m.nick : m.tag("login")).toLower(), m.tag("display-name"));
@@ -1107,7 +1191,7 @@ void Session::heard(const Msg &m)
 		return !a.isEmpty() && !b.isEmpty() && a.replace('_', '-') == b.replace('_', '-');
 	};
 	QString me_login = mod->me() ? mod->me()->login.toLower() : QString();
-	bool mine = same(channel, login) || same(kick_channel, login) || same(me_login, login);
+	bool mine = same(channel, login) || same(kick_channel, login) || same(me_login, login) || same(own_youtube, login);
 	if (chat_live && !mine && snd_mode != "off" && snd_vol > 0 &&
 	    (snd_mode == "all" ? at - last_chime >= 3000 : at - last_chat >= (qint64)snd_quiet * 1000)) {
 		last_chime = at;
@@ -1885,6 +1969,89 @@ void Session::kick_follow(const QJsonObject &f)
 }
 
 // Nothing to show: no sign-in and no channel picked
+QStringList Session::on_list() const
+{
+	QStringList out;
+	for (const char *p : {"twitch", "kick", "youtube"})
+		if (is_on(p))
+			out << p;
+	return out;
+}
+
+// YouTube's last lines, from whichever plugin reads its chat
+void Session::youtube_history(std::function<void(QVector<Msg>)> done)
+{
+	run_bg(Pool::Api, [done, max = MAX] {
+		std::string a = ov::ask_first("youtube_recent");
+		post_ui([done, a, max] {
+			QJsonArray lines = jobj(a).value("lines").toArray();
+			QVector<Msg> out;
+			for (int i = std::max(0, (int)lines.size() - max); i < lines.size(); i++) {
+				Msg m = yt_msg(lines[i].toObject());
+				if (!m.text.isEmpty() || !m.tag("yt-tag").isEmpty())
+					out.push_back(m);
+			}
+			done(out);
+		});
+	});
+}
+
+// What the YouTube reader broadcasts (Sintools' or OBSPETS'): lines, deletions, new subscribers
+void Session::youtube(const QString &call, const QJsonObject &a)
+{
+	if (call == "account_changed") {
+		ov::Account ac = ov::account();
+		if (yt_wanted && yt_on != !ac.yt_login.empty()) { // YouTube's chat came, or went: start over
+			if (!testing)
+				QTimer::singleShot(0, ui->w, [w = QPointer<Panel>(ui->w)] {
+					if (w)
+						w->restart();
+				});
+			return;
+		}
+		if (!yt_on || !chat_live || ac.yt_state == yt_said)
+			return;
+		yt_said = ac.yt_state;
+		QString who = QString::fromStdString(ac.yt_name.empty() ? ac.yt_login : ac.yt_name);
+		const std::string &s = ac.yt_state;
+		QString msg = s == "on_air"        ? "Connected to " + who + "'s YouTube live chat"
+			      : s == "looking"     ? "Waiting for " + who + "'s YouTube stream to go live…"
+			      : s == "idle"        ? "YouTube chat shows here once " + who + " is live on YouTube"
+			      : s == "quota"       ? QString("YouTube chat is paused: today's YouTube allowance is used up")
+			      : s == "not_enabled" ? QString("Live streaming isn't turned on for this channel in YouTube Studio")
+			      : s == "error"       ? QString("Can't reach YouTube chat right now. Trying again…")
+						   : QString();
+		if (!msg.isEmpty())
+			add(sys(msg, "youtube"));
+		return;
+	}
+	if (!yt_on || !chat_live)
+		return;
+	if (call == "youtube") {
+		for (auto v : a.value("lines").toArray()) {
+			QJsonObject o = v.toObject();
+			QString id = o.value("id").toString();
+			if (!id.isEmpty() && yt_ids.contains(id))
+				continue;
+			Msg m = yt_msg(o);
+			if (m.text.isEmpty() && m.tag("yt-tag").isEmpty())
+				continue;
+			on_message(m);
+		}
+	} else if (call == "youtube_gone") {
+		QString id = a.value("id").toString(), uid = a.value("uid").toString();
+		strike([id, uid](const Line &l) {
+			return l.platform == "youtube" && ((!id.isEmpty() && l.id == id) || (!uid.isEmpty() && l.uid == "y" + uid));
+		});
+	} else if (call == "youtube_follow") {
+		if (!(activity && act_kinds.contains("follow")))
+			return;
+		QString name = yt::plain_name(a.value("user").toString());
+		QJsonObject who{{"name", name}, {"login", name.toLower()}, {"id", "y" + a.value("uid").toString()}};
+		add(act_line("follow", "youtube", &who, {}, {}, "Subscribed"));
+	}
+}
+
 void Session::welcome()
 {
 	ui->welcome->show();

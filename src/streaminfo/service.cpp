@@ -41,17 +41,34 @@ static const size_t SEARCH_MAX = 12;
 
 const char *pf_id(int pf)
 {
-	return pf == KICK ? "kick" : "twitch";
+	return pf == KICK ? "kick" : pf == YOUTUBE ? "youtube" : "twitch";
 }
 
 QString pf_name(int pf)
 {
-	return pf == KICK ? "Kick" : "Twitch";
+	return pf == KICK ? "Kick" : pf == YOUTUBE ? "YouTube" : "Twitch";
 }
 
-static int pf_of(const QString &id)
+int pf_of(const QString &id)
 {
-	return id == "kick" ? KICK : id == "twitch" ? TWITCH : -1;
+	return id == "kick" ? KICK : id == "twitch" ? TWITCH : id == "youtube" ? YOUTUBE : -1;
+}
+
+int title_max(int pf)
+{
+	return pf == YOUTUBE ? 100 : 140; // (Kick takes about as many as Twitch)
+}
+
+const std::string &youtube_api()
+{
+	static const std::string api = [] {
+		const char *e = getenv("SINTOOLS_YOUTUBE_API");
+		std::string a = e && *e ? e : "https://www.googleapis.com/youtube/v3";
+		while (!a.empty() && a.back() == '/')
+			a.pop_back();
+		return a;
+	}();
+	return api;
 }
 
 static std::string backend()
@@ -123,6 +140,16 @@ static QString why(const HttpResult &r)
 	QString m = o.value("message").toString();
 	if (m.isEmpty())
 		m = o.value("error").toString();
+	// Google's: {"error": {"code", "message", "errors": [{"reason"}]}}
+	QJsonObject ge = o.value("error").toObject();
+	if (!ge.isEmpty()) {
+		QString reason = ge.value("errors").toArray().at(0).toObject().value("reason").toString();
+		if (reason == "quotaExceeded" || reason == "rateLimitExceeded")
+			return "today's YouTube allowance is used up. It comes back at midnight Pacific time";
+		if (reason == "liveStreamingNotEnabled")
+			return "live streaming isn't turned on for this channel in YouTube Studio";
+		m = ge.value("message").toString();
+	}
 	m = m.simplified();
 	if (m.size() > 120)
 		m = m.left(117) + "…";
@@ -272,13 +299,22 @@ bool Service::signed_in(int pf)
 bool Service::any_signed_in()
 {
 	std::lock_guard<std::mutex> g(m_);
-	return plat_[TWITCH].on() || plat_[KICK].on();
+	for (const Plat &P : plat_)
+		if (P.on())
+			return true;
+	return false;
 }
 
 QString Service::login(int pf)
 {
 	std::lock_guard<std::mutex> g(m_);
 	return QString::fromStdString(plat_[pf].login);
+}
+
+QString Service::user_id(int pf)
+{
+	std::lock_guard<std::mutex> g(m_);
+	return QString::fromStdString(plat_[pf].user_id);
 }
 
 bool Service::signing_in(int *pf, QString *code)
@@ -414,7 +450,7 @@ Service::Renew Service::renew(int pf, const std::string &stale)
 	return Renew::Later; // (offline, or the platform is down for a moment: keep the sign-in)
 }
 
-// A call to Twitch's or Kick's API with the streamer's token. Renews the token first when it's about
+// A call to Twitch's, Kick's or YouTube's API with the streamer's token. Renews the token first when it's about
 // to run out, or once after a 401.
 HttpResult Service::call(int pf, const std::string &method, const std::string &url, const std::string &body)
 {
@@ -753,7 +789,10 @@ void Service::sign_out(int pf)
 		std::lock_guard<std::mutex> g(m_);
 		old = plat_[pf];
 		plat_[pf] = Plat();
-		if (!plat_[1 - pf].on()) { // the last one: this install signs out on sindruid.com too
+		bool others = false;
+		for (const Plat &P : plat_)
+			others |= P.on();
+		if (!others) { // the last one: this install signs out on sindruid.com too
 			tok = api_token_;
 			api_token_.clear();
 		}
@@ -772,6 +811,8 @@ void Service::sign_out(int pf)
 			     "https://id.kick.com/oauth/revoke?token=" + enc(QString::fromStdString(old.access)) +
 				     "&token_hint_type=access_token",
 			     {});
+		// (YouTube's never: Google's revoke would end every token of the grant, another OBS's too,
+		// OBSPETS' included. Signing out deletes it here; it runs out within the hour.)
 		if (!tok.empty())
 			http("POST", backend() + "/streamtools/api/device/signout",
 			     {"Authorization: Bearer " + tok, "Content-Type: application/json"}, "{}");
@@ -783,6 +824,8 @@ void Service::sign_out(int pf)
 
 Info Service::fetch_now(int pf)
 {
+	if (pf == YOUTUBE)
+		return youtube_fetch(nullptr, nullptr);
 	Info i;
 	HttpResult r;
 	if (pf == TWITCH) {
@@ -819,9 +862,186 @@ Info Service::fetch_now(int pf)
 	return i;
 }
 
+// ---------------------------------------------------------------------------------------------
+// YouTube: the stream is a video (the live broadcast, or else the next one coming up). Its title,
+// tags and category are the video's snippet. The API has no say over the game (YouTube Studio picks
+// it), so the category is one of YouTube's few, mapped from Twitch's and Kick's names.
+
+static const struct {
+	const char *id, *name;
+} YT_CATS[] = {
+	{"20", "Gaming"},          {"22", "People & Blogs"},        {"24", "Entertainment"},
+	{"10", "Music"},           {"17", "Sports"},                {"26", "Howto & Style"},
+	{"27", "Education"},       {"28", "Science & Technology"},  {"23", "Comedy"},
+	{"1", "Film & Animation"}, {"2", "Autos & Vehicles"},       {"15", "Pets & Animals"},
+	{"19", "Travel & Events"}, {"25", "News & Politics"},       {"29", "Nonprofits & Activism"},
+};
+
+static QString yt_cat_name(const QString &id)
+{
+	for (auto &c : YT_CATS)
+		if (id == c.id)
+			return c.name;
+	return {};
+}
+
+// Twitch's and Kick's non-game categories, as YouTube's (anything else is a game: Gaming)
+static QString yt_cat_for(const QString &name)
+{
+	QString n = name.trimmed().toCaseFolded();
+	for (auto &c : YT_CATS)
+		if (n == QString(c.name).toCaseFolded())
+			return c.id;
+	static const struct {
+		const char *word, *id;
+	} MAP[] = {
+		{"just chatting", "22"}, {"irl", "22"},          {"pools, hot tubs", "22"}, {"asmr", "24"},
+		{"talk shows", "24"},    {"podcast", "24"},      {"special events", "24"},  {"music", "10"},
+		{"dj", "10"},            {"sports", "17"},       {"fitness", "17"},         {"art", "26"},
+		{"makers", "26"},        {"crafting", "26"},     {"food", "26"},            {"beauty", "26"},
+		{"software", "28"},      {"science", "28"},      {"technology", "28"},      {"travel", "19"},
+		{"outdoors", "19"},      {"politics", "25"},     {"animals", "15"},         {"education", "27"},
+		{"co-working", "27"},    {"writing", "27"},      {"movies", "1"},           {"cars", "2"},
+	};
+	// (whole words: "art" isn't "Smart Kitty", "irl" isn't "Girl")
+	for (auto &m : MAP) {
+		QString w = m.word;
+		for (int at = n.indexOf(w); at >= 0; at = n.indexOf(w, at + 1)) {
+			bool start = at == 0 || !n[at - 1].isLetterOrNumber();
+			bool end = at + w.size() >= n.size() || !n[at + w.size()].isLetterOrNumber();
+			if (start && end)
+				return m.id;
+		}
+	}
+	return "20";
+}
+
+// The broadcast to set: the live one, else the next one coming up (YouTube's default stream is one
+// that's always "upcoming" while you're offline). "" and `err` when there's none.
+static QString yt_broadcast(const std::function<HttpResult(const std::string &)> &get, QString *err)
+{
+	for (const char *status : {"active", "upcoming"}) {
+		HttpResult r = get(youtube_api() + "/liveBroadcasts?part=id&broadcastType=all&maxResults=5&broadcastStatus=" + status);
+		if (!r.ok()) {
+			*err = why(r);
+			return {};
+		}
+		QString id = jobj(r.body).value("items").toArray().at(0).toObject().value("id").toString();
+		if (!id.isEmpty())
+			return id;
+	}
+	*err = "no live or scheduled stream on YouTube yet. Go live, or schedule one in YouTube Studio";
+	return {};
+}
+
+Info Service::youtube_fetch(QJsonObject *snippet, QString *video_id)
+{
+	Info i;
+	auto get = [this](const std::string &url) { return call(YOUTUBE, "GET", url); };
+	QString id = yt_broadcast(get, &i.error);
+	if (id.isEmpty())
+		return i;
+	HttpResult r = get(youtube_api() + "/videos?part=snippet&id=" + enc(id));
+	QJsonObject sn = jobj(r.body).value("items").toArray().at(0).toObject().value("snippet").toObject();
+	if (!r.ok() || sn.isEmpty()) {
+		i.error = r.ok() ? QString("YouTube didn't find the stream's video") : why(r);
+		return i;
+	}
+	i.ok = true;
+	i.title = sn.value("title").toString();
+	i.category_id = sn.value("categoryId").toString();
+	i.category = yt_cat_name(i.category_id);
+	i.tags = jlist(sn.value("tags"));
+	if (snippet)
+		*snippet = sn;
+	if (video_id)
+		*video_id = id;
+	return i;
+}
+
+Outcome Service::youtube_apply(const Update &u)
+{
+	Outcome o;
+	o.pf = YOUTUBE;
+	QJsonObject sn;
+	QString id;
+	Info was = youtube_fetch(&sn, &id);
+	if (!was.ok) {
+		o.error = was.error;
+		return o;
+	}
+	// videos.update replaces the whole snippet: send back everything it has, changed where asked
+	QJsonObject out;
+	for (const char *k : {"title", "description", "tags", "categoryId", "defaultLanguage", "defaultAudioLanguage"})
+		if (sn.contains(k))
+			out[k] = sn.value(k);
+	QStringList notes;
+	if (!u.title.isEmpty()) {
+		QString t = u.title;
+		t.remove('<').remove('>'); // (YouTube refuses them)
+		t = t.trimmed();
+		if (t.size() > title_max(YOUTUBE)) {
+			t = t.left(title_max(YOUTUBE)).trimmed();
+			notes << QString("kept the first %1 characters of the title").arg(title_max(YOUTUBE));
+		}
+		out["title"] = t;
+	}
+	if (!u.category.isEmpty()) {
+		QString cat = u.category_id[YOUTUBE].isEmpty() ? yt_cat_for(u.category) : u.category_id[YOUTUBE];
+		out["categoryId"] = cat;
+		if (yt_cat_name(cat).compare(u.category, Qt::CaseInsensitive) != 0)
+			notes << QString("set %1 (YouTube Studio picks the game)").arg(yt_cat_name(cat));
+	}
+	if (out.value("categoryId").toString().isEmpty())
+		out["categoryId"] = "20";
+	if (u.set_tags) {
+		QJsonArray tags;
+		int len = 0;
+		for (const QString &t0 : u.tags) {
+			QString t = t0.trimmed();
+			t.remove('<').remove('>');
+			// (YouTube counts 500 characters for them all: a comma between, quotes round one with a space)
+			int add = t.size() + (t.contains(' ') ? 2 : 0) + (tags.isEmpty() ? 0 : 1);
+			if (t.isEmpty() || len + add > 500)
+				continue;
+			len += add;
+			tags.append(t);
+		}
+		out["tags"] = tags;
+	}
+	QJsonObject body{{"id", id}, {"snippet", out}};
+	HttpResult r = call(YOUTUBE, "PUT", youtube_api() + "/videos?part=snippet", dump(body));
+	if (!r.ok()) {
+		o.error = why(r);
+		obs_log(LOG_WARNING, "youtube: update refused (%ld): %s", r.status, qs(o.error).c_str());
+		return o;
+	}
+	o.ok = true;
+	o.error = notes.join("; ");
+	QJsonObject now = jobj(r.body).value("snippet").toObject();
+	if (now.isEmpty())
+		now = out;
+	o.now.ok = true;
+	o.now.title = now.value("title").toString();
+	o.now.category_id = now.value("categoryId").toString();
+	o.now.category = yt_cat_name(o.now.category_id);
+	o.now.tags = jlist(now.value("tags"));
+	return o;
+}
+
 std::vector<Category> Service::search_now(int pf, const QString &q)
 {
 	std::vector<Category> out;
+	if (pf == YOUTUBE) { // (YouTube's own few: the ones whose name has what was typed)
+		for (auto &c : YT_CATS)
+			if (QString(c.name).contains(q.trimmed(), Qt::CaseInsensitive) && out.size() < SEARCH_MAX) {
+				Category k;
+				k.name = c.name;
+				k.id[pf] = c.id;
+				out.push_back(k);
+			}
+		return out;
+	}
 	auto take = [&](const HttpResult &r) {
 		for (const auto &v : jobj(r.body).value("data").toArray()) {
 			QJsonObject c = v.toObject();
@@ -855,6 +1075,8 @@ std::vector<Category> Service::search_now(int pf, const QString &q)
 // A category's id on a platform, from its name (as typed, any case). "" = it has none by that name.
 QString Service::resolve(int pf, const QString &name)
 {
+	if (pf == YOUTUBE)
+		return yt_cat_for(name);
 	if (pf == TWITCH) {
 		HttpResult r = call(pf, "GET", std::string(HELIX) + "/games?name=" + enc(name));
 		QJsonObject g = jobj(r.body).value("data").toArray().at(0).toObject();
@@ -869,6 +1091,8 @@ QString Service::resolve(int pf, const QString &name)
 
 Outcome Service::apply_now(int pf, const Update &u)
 {
+	if (pf == YOUTUBE)
+		return youtube_apply(u);
 	Outcome o;
 	o.pf = pf;
 	QJsonObject body;

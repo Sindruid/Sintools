@@ -37,6 +37,13 @@ const Kind KINDS[] = {
 	{"streak", "Watch streak", "STREAK", "#7bd88f", false, "streams", 0, nullptr},
 	{"first", "First message", "FIRST", "#adadb8", false, nullptr, 0, nullptr},
 	{"ad", "Ad break", "AD", "#d29922", true, nullptr, 0, nullptr},
+	// YouTube's (a new subscriber is a follow). Super Chats count in rough US dollars.
+	{"superchat", "Super Chat", "SUPER CHAT", "#ffca28", true, "dollars", 20, nullptr},
+	{"sticker", "Super Sticker", "STICKER", "#ffca28", true, "dollars", 20, nullptr},
+	{"member", "New member", "MEMBER", "#2ba640", true, nullptr, 0, nullptr},
+	{"milestone", "Member milestone", "MILESTONE", "#2ba640", true, "months", 0, nullptr},
+	{"gifting", "Gifted memberships", "GIFTED", "#3ecf5a", true, "gifts", 10, nullptr},
+	{"jewels", "Jewels", "JEWELS", "#ff5fa2", true, "Jewels", 0, nullptr},
 };
 static_assert(std::size(KINDS) == KIND_COUNT);
 
@@ -97,6 +104,7 @@ Cfg from_json(const QJsonObject &o)
 	auto i = [&o](const char *k, int d, int lo, int hi) { return std::clamp(o.value(k).toInt(d), lo, hi); };
 	c.twitch = b("twitch", c.twitch);
 	c.kick = b("kick", c.kick);
+	c.youtube = b("youtube", c.youtube);
 	c.twitch_channel = o.value("twitchChannel").toString().trimmed().left(100);
 	c.kick_channel = o.value("kickChannel").toString().trimmed().left(100);
 	c.newest_top = b("newestTop", c.newest_top);
@@ -151,6 +159,7 @@ QJsonObject to_json(const Cfg &c)
 				     {"highlight", (double)x.highlight}};
 	return QJsonObject{{"twitch", c.twitch},
 			   {"kick", c.kick},
+			   {"youtube", c.youtube},
 			   {"twitchChannel", c.twitch_channel},
 			   {"kickChannel", c.kick_channel},
 			   {"newestTop", c.newest_top},
@@ -391,7 +400,7 @@ std::vector<std::pair<QString, bool>> describe(const Ev &e)
 	};
 	const QString &k = e.kind;
 	if (k == "follow") {
-		t("followed");
+		t(e.platform == "youtube" ? "subscribed" : "followed"); // a YouTube "follow" is a (free) subscription
 	} else if (k == "sub") {
 		t("subscribed");
 		tier();
@@ -456,6 +465,26 @@ std::vector<std::pair<QString, bool>> describe(const Ev &e)
 	} else if (k == "ad") {
 		b(v("length") + " s");
 		t(v("auto") == "1" ? " \xC2\xB7 scheduled" : " \xC2\xB7 started");
+	} else if (k == "superchat" || k == "sticker") {
+		t(k == "superchat" ? "sent a Super Chat " : "sent a Super Sticker ");
+		b(v("amount"));
+	} else if (k == "member") {
+		t(v("upgrade") == "1" ? "upgraded their membership" : "became a member");
+		if (!v("level").isEmpty())
+			t(" \xC2\xB7 " + v("level"));
+	} else if (k == "milestone") {
+		t("has been a member for ");
+		b(many(v("months"), "month", "months"));
+	} else if (k == "gifting") {
+		t("gifted ");
+		b(many(v("count"), "membership", "memberships"));
+		if (!v("level").isEmpty())
+			t(" \xC2\xB7 " + v("level"));
+	} else if (k == "jewels") {
+		t("sent ");
+		b(v("gift").isEmpty() ? many(v("amount"), "Jewel", "Jewels") : v("gift"));
+		if (!v("gift").isEmpty() && !v("amount").isEmpty())
+			t(" \xC2\xB7 " + many(v("amount"), "Jewel", "Jewels"));
 	}
 	return out;
 }

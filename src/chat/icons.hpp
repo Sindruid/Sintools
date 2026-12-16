@@ -23,12 +23,15 @@ inline constexpr const char *PAUSE_SVG =
 	ST_ICON("<rect x=\"14\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\"/><rect x=\"6\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\"/>");
 #undef ST_ICON
 
-// Twitch's and Kick's marks (Chat+'s, the Activity dock's)
+// Twitch's, Kick's and YouTube's marks (Chat+'s, the Activity dock's)
 inline constexpr const char *TWITCH_SVG =
 	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><path fill=\"#a970ff\" d=\"M3 1 1.5 4v10H5v2h2l2-2h3l3-3V1zm10.5 "
 	"9.3-2 2H8.3l-2 2v-2H4V2.5h9.5z\"/><path fill=\"#a970ff\" d=\"M10 4.5h1.5V9H10zm-3.5 0H8V9H6.5z\"/></svg>";
 inline constexpr const char *KICK_SVG =
 	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" rx=\"3\" fill=\"#53fc18\"/><path "
 	"fill=\"#000\" d=\"M4 3h3v3h1V5h1V3h3v4h-1v1h-1v0h1v1h1v4H9v-2H8v-1H7v3H4z\"/></svg>";
+inline constexpr const char *YOUTUBE_SVG =
+	"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect y=\"2.5\" width=\"16\" height=\"11\" rx=\"3.2\" "
+	"fill=\"#ff0033\"/><path fill=\"#fff\" d=\"M6.5 5.4v5.2L10.8 8z\"/></svg>";
 
 } // namespace st::icons

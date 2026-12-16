@@ -26,6 +26,15 @@ HttpResult http(const std::string &method, const std::string &url, const std::ve
 HttpResult http_download(const std::string &url, const std::vector<std::string> &headers, const std::string &path,
 			 const std::function<bool(int64_t, int64_t)> &progress, long timeout_s = 600);
 
+// A GET whose answer keeps coming (a server-streaming API, like YouTube's live chat): each piece of a
+// 2xx answer goes to `chunk` as it arrives (any other answer is kept in the result's body instead).
+// It ends when the server ends it, when `chunk` returns false, when `keep_going` returns false
+// (asked a few times a second), or after `idle_s` with nothing coming in. The result's error is
+// "stopped" when the caller ended it.
+HttpResult http_stream(const std::string &url, const std::vector<std::string> &headers,
+		       const std::function<bool(const char *, size_t)> &chunk, const std::function<bool()> &keep_going,
+		       long idle_s);
+
 void net_init();
 void net_abort(); // ends every request in flight, and fails new ones (OBS is closing)
 void net_shutdown();

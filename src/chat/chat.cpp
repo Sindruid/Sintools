@@ -56,7 +56,7 @@ QDockWidget *dock_of(QWidget *w)
 	return nullptr;
 }
 
-// who is signed in: {"twitch":{"login":".."}|null,"kick":...}
+// who is signed in: {"twitch":{"login":".."}|null,"kick":...,"youtube":...}
 std::string accounts_now()
 {
 	si::Service &s = si::Service::get();
@@ -208,7 +208,7 @@ HttpResp chat_api(const HttpReq &r)
 {
 	const std::string &p = r.path;
 	std::string pfs = r.q("pf");
-	int pf = pfs == "kick" ? si::KICK : pfs == "twitch" ? si::TWITCH : -1;
+	int pf = si::pf_of(QString::fromStdString(pfs));
 	if (p == "/chat/api/token" && r.method == "GET") {
 		if (pf < 0)
 			return json_resp("{\"error\":\"platform\"}", 400);

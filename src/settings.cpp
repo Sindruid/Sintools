@@ -5,14 +5,17 @@
 #include "ears.hpp"
 #include "net.hpp"
 #include "activity/activity.hpp"
+#include "goals/goals.hpp"
 #include "directmic/directmic.hpp"
 #include "overlay/alerts.hpp"
 #include "overlay/sources.hpp"
 #include "engine.hpp"
 #include "look.hpp"
+#include "account.hpp"
 #include "streaminfo/service.hpp"
 #include "updater.hpp"
 #include "util.hpp"
+#include "youtube/youtube.hpp"
 
 #include <obs-frontend-api.h>
 #include <util/platform.h>
@@ -89,6 +92,7 @@ const Key KEYS[] = {
 	{"twitchChannel", TEXT, "\"\"", 0, 25, "channel"}, // "" = the signed-in channel
 	{"kick", BOOL, "true", 0, 0, nullptr},            // show Kick chat
 	{"kickChannel", TEXT, "\"\"", 0, 25, "kick"},      // "" = the signed-in channel
+	{"youtube", BOOL, "true", 0, 0, nullptr},         // show YouTube chat (the channel Sintools or OBSPETS reads)
 	{"timestamps", BOOL, "true", 0, 0, nullptr},
 	{"clock24", BOOL, "false", 0, 0, nullptr},         // 21:04 instead of 9:04
 	{"alternate", BOOL, "false", 0, 0, nullptr},       // every other line a shade lighter
@@ -454,6 +458,22 @@ std::string accounts_json()
 	}
 	out += ",\"code\":" + jstr(code.toStdString()) + "}";
 	return out;
+}
+
+// YouTube's chat: whose it is, which plugin reads it (Sintools, or OBSPETS when it's signed in to
+// the same channel) and how it's going
+std::string youtube_json()
+{
+	si::Service &s = si::Service::get();
+	ov::Account a = ov::account();
+	std::string mine = yt::state();
+	bool signed_in = s.signed_in(si::YOUTUBE);
+	std::string reader = !mine.empty()                               ? "sintools"
+			     : !a.yt_login.empty() && !a.yt_state.empty() ? "obspet"
+			     : signed_in                                  ? "sintools"
+									  : "";
+	return "{\"login\":" + jstr(a.yt_login) + ",\"reader\":" + jstr(reader) + ",\"state\":" + jstr(a.yt_state) +
+	       ",\"signedIn\":" + (signed_in ? "true" : "false") + "}";
 }
 
 } // namespace
@@ -993,13 +1013,24 @@ HttpResp settings_api(const HttpReq &r)
 	const std::string &p = r.path;
 	if (p == "/settings/api/state" && r.method == "GET") {
 		return json_resp("{\"version\":" + jstr(PLUGIN_VERSION) + ",\"chat\":" + chat_settings_json() +
-				 ",\"accounts\":" + accounts_json() + ",\"browser\":" + (chat_has_browser() ? "true" : "false") +
+				 ",\"accounts\":" + accounts_json() + ",\"youtube\":" + youtube_json() +
+				 ",\"browser\":" + (chat_has_browser() ? "true" : "false") +
 				 ",\"dock\":" + (chat_dock_visible() ? "true" : "false") +
 				 ",\"screenChat\":" + screen_chat_json() + ",\"overlay\":" + overlay_json() +
 				 ",\"chatLook\":" + chat_look_state() +
 				 ",\"alerts\":" + alerts_json() + ",\"alertKinds\":" + alert_kinds_json() +
 				 ",\"voices\":" + ov::tts_voices_json() + ",\"activity\":" + act::page_json() +
-				 ",\"activityKinds\":" + act::page_kinds_json() + "}");
+				 ",\"activityKinds\":" + act::page_kinds_json() + ",\"goals\":" + goals::page_json() + "}");
+	}
+	if (p == "/settings/api/goals" && r.method == "GET") // the goals and their progress (polled while shown)
+		return json_resp("{\"ok\":true,\"goals\":" + goals::page_json() + "}");
+	if (p == "/settings/api/goals/preview" && r.method == "GET") { // ?id=&w=: the goal as its source draws it now
+		HttpResp out;
+		out.type = "image/png";
+		out.body = goals::preview_png(r.q("id"), std::atoi(r.q("w").c_str()));
+		if (out.body.empty())
+			return json_resp("{\"error\":\"Couldn't draw that goal.\"}", 500);
+		return out;
 	}
 	if (p == "/settings/api/alerts/preview" && r.method == "GET") { // ?look=paper|onyx&kind=&w=&h=
 		HttpResp out;
@@ -1057,7 +1088,7 @@ HttpResp settings_api(const HttpReq &r)
 	}
 	if (p == "/settings/api/account") {
 		std::string what = r.q("do"), pfs = r.q("pf");
-		int pf = pfs == "kick" ? si::KICK : pfs == "twitch" ? si::TWITCH : -1;
+		int pf = si::pf_of(QString::fromStdString(pfs));
 		si::Service &s = si::Service::get();
 		if (what == "sign_in" && pf >= 0)
 			s.sign_in(pf);
@@ -1129,6 +1160,35 @@ HttpResp settings_api(const HttpReq &r)
 		if (j.empty())
 			return json_resp("{\"error\":\"That isn't a .wav file OBS can read.\"}", 400);
 		return json_resp("{\"ok\":true,\"activity\":" + j + "}");
+	}
+	if (p == "/settings/api/goals") // {"goal": {"id": ..., keys}} or the top-level keys (goals.hpp)
+		return json_resp("{\"ok\":true,\"goals\":" + goals::page_patch(r.body) + "}");
+	if (p == "/settings/api/goals/new") { // ?preset=follow|sub|tip|money|raid|custom
+		std::string id = goals::page_new(r.q("preset"));
+		if (id.empty())
+			return json_resp("{\"error\":\"That's 50 goals already.\"}", 409);
+		return json_resp("{\"ok\":true,\"id\":" + jstr(id) + ",\"goals\":" + goals::page_json() + "}");
+	}
+	if (p == "/settings/api/goals/delete") {
+		if (!goals::page_delete(r.q("id")))
+			return json_resp("{\"error\":\"unknown\"}", 404);
+		return json_resp("{\"ok\":true,\"goals\":" + goals::page_json() + "}");
+	}
+	if (p == "/settings/api/goals/move") { // ?id=&by=-1|1
+		if (!goals::page_move(r.q("id"), std::atoi(r.q("by").c_str())))
+			return json_resp("{\"error\":\"unknown\"}", 404);
+		return json_resp("{\"ok\":true,\"goals\":" + goals::page_json() + "}");
+	}
+	if (p == "/settings/api/goals/do") { // ?id=&what=add|set|reset|test|celebrate|sync|dup&n=
+		if (!goals::page_do(r.q("id"), r.q("what"), std::strtod(r.q("n").c_str(), nullptr)))
+			return json_resp("{\"error\":\"unknown\"}", 404);
+		return json_resp("{\"ok\":true}");
+	}
+	if (p == "/settings/api/goals/sound") { // ?id=, a .wav as the body
+		std::string j = goals::page_sound(r.q("id"), r.body);
+		if (j.empty())
+			return json_resp("{\"error\":\"That isn't a .wav Sintools can read (PCM or float).\"}", 400);
+		return json_resp("{\"ok\":true,\"goals\":" + j + "}");
 	}
 	if (p == "/settings/api/dock") { // show the Chat+ dock (it may be closed)
 		chat_dock_show();

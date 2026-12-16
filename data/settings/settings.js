@@ -31,8 +31,15 @@
 	const ICON = {
 		twitch: '<svg viewBox="0 0 16 16"><path fill="#a970ff" d="M3 1 1.5 4v10H5v2h2l2-2h3l3-3V1zm10.5 9.3-2 2H8.3l-2 2v-2H4V2.5h9.5z"/><path fill="#a970ff" d="M10 4.5h1.5V9H10zm-3.5 0H8V9H6.5z"/></svg>',
 		kick: '<svg viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#53fc18"/><path fill="#000" d="M4 3h3v3h1V5h1V3h3v4h-1v1h-1v0h1v1h1v4H9v-2H8v-1H7v3H4z"/></svg>',
+		youtube: '<svg viewBox="0 0 16 16"><rect y="2.5" width="16" height="11" rx="3.2" fill="#ff0033"/><path fill="#fff" d="M6.5 5.4v5.2L10.8 8z"/></svg>',
 	};
-	const NAME = { twitch: 'Twitch', kick: 'Kick' };
+	const NAME = { twitch: 'Twitch', kick: 'Kick', youtube: 'YouTube' };
+	const PFS = ['twitch', 'kick', 'youtube'];
+	const SIGN_IN_FOR = {
+		twitch: 'For moderating, sending, the activity feed and Stream Info',
+		kick: 'For moderating, sending, Kick follows and Stream Info',
+		youtube: 'For your live chat, Super Chats and members, moderating, sending and Stream Info',
+	};
 
 	// ------------------------------------------------------------ talking to the plugin
 
@@ -103,7 +110,7 @@
 	function renderAccounts() {
 		const box = $('#accounts');
 		const a = state.accounts || {};
-		box.replaceChildren(...['twitch', 'kick'].map(pf => {
+		box.replaceChildren(...PFS.map(pf => {
 			const s = a[pf] || {};
 			const row = document.createElement('div');
 			row.className = 'pf' + (s.waiting ? ' waiting' : '');
@@ -130,7 +137,9 @@
 				}
 				ctl.append(btn('Open it again', '', () => account('open')), btn('Cancel', 'ghost', () => account('cancel')));
 			} else {
-				sub.textContent = pf === 'twitch' ? 'For moderating, sending, the activity feed and Stream Info' : 'For moderating, sending, Kick follows and Stream Info';
+				sub.textContent = SIGN_IN_FOR[pf];
+				if (pf === 'youtube' && state.youtube?.reader === 'obspet' && state.youtube.login)
+					sub.textContent = `OBSPETS reads ${state.youtube.login}'s chat already. Sign in too to moderate, send and set Stream Info`;
 				ctl.append(btn('Sign in', 'primary', () => account('sign_in', pf)));
 			}
 			row.append(icon, name, sub, ctl);
@@ -181,7 +190,34 @@
 			text.onchange = commit;
 			text.onkeydown = e => { if (e.key === 'Enter') commit(); };
 			return row;
-		}));
+		}), youtubeRow());
+	}
+
+	// YouTube: your own channel only (the one Sintools or OBSPETS reads), on or off
+	function youtubeRow() {
+		const y = state.youtube || {};
+		const on = chat.youtube !== false;
+		const row = document.createElement('div');
+		row.className = 'set';
+		row.dataset.k = 'youtube';
+		row.innerHTML = `<div class="set-name"><span class="pf-icon" style="display:inline-grid;width:18px;height:18px;vertical-align:-4px;margin-right:6px">${ICON.youtube}</span>YouTube chat</div>
+			<div class="set-hint"></div>
+			<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="YouTube chat"><span class="toggle-track"></span></label></div>`;
+		const hint = row.querySelector('.set-hint'), box = row.querySelector('input[type=checkbox]');
+		const STATE = {
+			on_air: 'live now', looking: 'waiting for the stream to go live', idle: 'shows once you go live',
+			quota: "paused: today's YouTube allowance is used up", not_enabled: "live streaming isn't on in YouTube Studio",
+			error: "can't reach YouTube right now",
+		};
+		const how = STATE[y.state] ? ` (${STATE[y.state]})` : '';
+		hint.textContent = !on ? 'Off.'
+			: !y.login ? "Sign in with YouTube above. Your own channel's live chat shows while you're live."
+			: y.reader === 'obspet' ? `Showing ${y.login}'s live chat, which OBSPETS reads${how}.` + (y.signedIn ? '' : ' Sign in with YouTube above to moderate and send.')
+			: `Showing ${y.login}'s live chat${how}.`;
+		box.checked = on;
+		row.classList.toggle('off', !on);
+		box.onchange = () => change({ youtube: box.checked });
+		return row;
 	}
 
 	function fmt(k, v) {
@@ -206,7 +242,7 @@
 	function bind() {
 		for (const set of $$('[data-k]')) {
 			const k = set.dataset.k;
-			if (k === 'twitch' || k === 'kick') continue;
+			if (k === 'twitch' || k === 'kick' || k === 'youtube') continue;
 			const box = set.matches('label.toggle') ? set.querySelector('input') : set.querySelector('.ctl input[type=checkbox]');
 			const range = set.querySelector('input[type=range]');
 			const text = set.querySelector('input[type=text]');
@@ -1289,13 +1325,13 @@
 	// sign-in can change in OBS too).
 	function schedule(ms) {
 		clearTimeout(pollTimer);
-		const waiting = state && ['twitch', 'kick'].some(pf => state.accounts?.[pf]?.waiting);
+		const waiting = state && PFS.some(pf => state.accounts?.[pf]?.waiting);
 		pollTimer = setTimeout(async () => { await refresh(); schedule(); }, ms ?? (gone ? 3000 : waiting ? 1500 : 8000));
 	}
 
 	// ------------------------------------------------------------ the menu: one section at a time, and Find a setting
 
-	const PAGES = ['chat', 'overlay', 'alerts', 'activity', 'directmic'];
+	const PAGES = ['chat', 'overlay', 'alerts', 'activity', 'goals', 'directmic'];
 	let page = 'chat';
 	try { const p = localStorage.getItem('page'); if (PAGES.includes(p)) page = p; } catch { /* no storage */ }
 
@@ -1336,7 +1372,7 @@
 	}
 
 	// The tab buttons that show an element, outermost first (a look row sits in On stream › Look).
-	const TAB_BARS = [['pane', '#ovTabs'], ['alpane', '#alTabs'], ['acpane', '#acTabs'], ['cltab', '#clTabs']];
+	const TAB_BARS = [['pane', '#ovTabs'], ['alpane', '#alTabs'], ['acpane', '#acTabs'], ['cltab', '#clTabs'], ['gopane', '#goTabs']];
 	function tabsOf(el) {
 		const out = [];
 		for (let n = el; n && n !== document.body; n = n.parentElement) {

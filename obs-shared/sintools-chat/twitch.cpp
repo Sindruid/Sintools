@@ -2,7 +2,10 @@
 #include "msg.hpp"
 #include "ws.hpp"
 
+#include <QDateTime>
+#include <QJsonObject>
 #include <QRandomGenerator>
+#include <QStringList>
 #include <QTimer>
 
 #include <algorithm>
@@ -220,6 +223,47 @@ TwitchChat::~TwitchChat()
 		d->ws->close();
 	delete d->dead;
 	delete d->again;
+}
+
+// One line of YouTube chat (in the shape Sintools' and OBSPETS' readers broadcast it) as a Msg
+Msg yt_msg(const QJsonObject &l)
+{
+	Msg m;
+	m.platform = "youtube";
+	m.cmd = "PRIVMSG";
+	QString user = l.value("user").toString();
+	QString login = user.startsWith('@') ? user.mid(1).toLower() : user.toLower();
+	m.nick = login;
+	m.text = l.value("text").toString();
+	QStringList badges;
+	if (l.value("owner").toBool())
+		badges << "broadcaster/yt";
+	if (l.value("mod").toBool())
+		badges << "moderator/yt";
+	if (l.value("member").toBool())
+		badges << "subscriber/yt";
+	m.set("id", l.value("id").toString());
+	m.set("user-id", l.value("uid").toString().isEmpty() ? QString() : "y" + l.value("uid").toString());
+	m.set("login", login);
+	m.set("display-name", user);
+	m.set("badges", badges.join(','));
+	qint64 ts = (qint64)l.value("ts").toDouble();
+	m.set("tmi-sent-ts", QString::number(ts > 0 ? ts : QDateTime::currentMSecsSinceEpoch()));
+	QString kind = l.value("kind").toString(), amount = l.value("amount").toString();
+	QString tag = kind == "superchat" || kind == "sticker" || kind == "milestone" ? amount
+		      : kind == "member"                                              ? QString("member")
+		      : kind == "gifting"                                             ? QString("gift")
+		      : kind == "gift"                                                ? QString("jewels")
+										      : QString();
+	if (!tag.isEmpty())
+		m.set("yt-tag", tag);
+	if (!kind.isEmpty())
+		m.set("yt-kind", kind);
+	if (!amount.isEmpty())
+		m.set("yt-amount", amount);
+	if (kind != "chat" && !kind.isEmpty())
+		m.set("msg-id", "highlighted-message");
+	return m;
 }
 
 } // namespace cp

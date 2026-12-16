@@ -3,6 +3,7 @@
 #include "collect.hpp"
 #include "feed.hpp"
 #include "overlay/events.hpp"
+#include "youtube/youtube.hpp"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -26,6 +27,26 @@ qint64 now_ms()
 	return QDateTime::currentMSecsSinceEpoch();
 }
 
+// A Super Chat's worth in US dollars, roughly (for Min and Highlight). A currency not listed counts
+// as dollars.
+double usd(double micros, const QString &cur)
+{
+	static const std::pair<const char *, double> USD_PER[] = {
+		{"USD", 1},      {"EUR", 1.08},     {"GBP", 1.27},    {"CAD", 0.73},     {"AUD", 0.66},  {"NZD", 0.6},
+		{"CHF", 1.12},   {"JPY", 0.0066},   {"KRW", 0.00073}, {"INR", 0.012},    {"IDR", 0.000063}, {"PHP", 0.017},
+		{"THB", 0.028},  {"VND", 0.00004},  {"TWD", 0.031},   {"HKD", 0.128},    {"SGD", 0.74},  {"MYR", 0.21},
+		{"BRL", 0.18},   {"MXN", 0.055},    {"ARS", 0.001},   {"CLP", 0.0011},   {"COP", 0.00025}, {"PEN", 0.27},
+		{"PLN", 0.25},   {"SEK", 0.095},    {"NOK", 0.093},   {"DKK", 0.145},    {"CZK", 0.043}, {"HUF", 0.0027},
+		{"TRY", 0.03},   {"RUB", 0.011},    {"UAH", 0.024},   {"ZAR", 0.054},    {"SAR", 0.27},  {"AED", 0.27},
+		{"ILS", 0.27},   {"EGP", 0.02},     {"NGN", 0.00065},
+	};
+	double rate = 1;
+	for (auto &[c, r] : USD_PER)
+		if (cur == c)
+			rate = r;
+	return micros / 1e6 * rate;
+}
+
 } // namespace
 
 struct Collector::Impl : std::enable_shared_from_this<Impl> {
@@ -34,6 +55,8 @@ struct Collector::Impl : std::enable_shared_from_this<Impl> {
 	std::shared_ptr<ov::EventLink> evl;
 	std::shared_ptr<ov::KickFollowLink> kfl;
 	QString tw_on, kk_on;
+	int yt_listen = 0;
+	QSet<QString> yt_seen;
 	QSet<QString> mass_gifts;
 	QString hype_id;
 	int hype_level = 0;
@@ -156,6 +179,84 @@ struct Collector::Impl : std::enable_shared_from_this<Impl> {
 		} else if (m.cmd == "PRIVMSG" && m.tag("first-msg") == "1") {
 			e.kind = "first";
 			e.msg = m.text;
+			emit_ev(std::move(e));
+		}
+	}
+
+	// YouTube, as the reader broadcasts it (Sintools' or OBSPETS')
+	void on_youtube(const QString &call, const QJsonObject &a)
+	{
+		auto seen = [this](const QString &id) {
+			if (id.isEmpty())
+				return false;
+			if (yt_seen.size() > 20000)
+				yt_seen.clear();
+			return !yt_seen.contains(id) ? (yt_seen.insert(id), false) : true;
+		};
+		if (call == "youtube_follow") {
+			Ev e;
+			e.kind = "follow";
+			e.platform = "youtube";
+			e.name = yt::plain_name(a.value("user").toString());
+			e.login = e.name.toLower();
+			e.v.insert("uid", a.value("uid").toString());
+			if (seen("f" + a.value("uid").toString()))
+				return;
+			emit_ev(std::move(e));
+			return;
+		}
+		if (call != "youtube")
+			return;
+		for (auto v : a.value("lines").toArray()) {
+			QJsonObject l = v.toObject();
+			qint64 ts = (qint64)l.value("ts").toDouble();
+			// (only what happens now: a chat that just started, or the reader catching up, sends old ones)
+			if (l.value("old").toBool() || (ts > 0 && now_ms() - ts > 120000) || seen(l.value("id").toString()))
+				continue;
+			QString k = l.value("kind").toString();
+			if (k.isEmpty() || k == "chat")
+				continue;
+			Ev e;
+			e.platform = "youtube";
+			e.name = yt::plain_name(l.value("user").toString());
+			e.login = e.name.toLower();
+			e.v.insert("uid", l.value("uid").toString());
+			e.at = ts > 0 ? ts : 0;
+			QString text = l.value("text").toString();
+			if (k == "superchat" || k == "sticker") {
+				e.kind = k;
+				e.v.insert("amount", l.value("amount").toString());
+				e.n = std::llround(usd(l.value("micros").toDouble(), l.value("currency").toString()));
+				if (k == "superchat")
+					e.msg = text;
+			} else if (k == "member") {
+				e.kind = "member";
+				e.v.insert("level", l.value("level").toString());
+				e.v.insert("upgrade", text.startsWith("upgraded") ? "1" : "");
+			} else if (k == "milestone") {
+				static const QRegularExpression N("(\\d+)");
+				e.kind = "milestone";
+				e.n = l.contains("months") ? (long long)l.value("months").toDouble()
+							   : N.match(l.value("amount").toString()).captured(1).toLongLong();
+				e.v.insert("months", num(e.n));
+				e.msg = text;
+			} else if (k == "gifting") {
+				static const QRegularExpression N("(\\d+)");
+				e.kind = "gifting";
+				e.n = l.contains("count") ? (long long)l.value("count").toDouble()
+							  : std::max(1LL, N.match(text).captured(1).toLongLong());
+				e.v.insert("count", num(e.n));
+				e.v.insert("level", l.value("level").toString());
+			} else if (k == "gift") {
+				e.kind = "jewels";
+				e.n = (long long)l.value("jewels").toDouble();
+				if (e.n > 0)
+					e.v.insert("amount", num(e.n));
+				QString g = text.startsWith("sent ") ? text.mid(5) : text;
+				e.v.insert("gift", g);
+			} else {
+				continue;
+			}
 			emit_ev(std::move(e));
 		}
 	}
@@ -284,6 +385,9 @@ Collector::~Collector()
 
 void Collector::stop()
 {
+	if (d->yt_listen)
+		yt::unlisten(d->yt_listen);
+	d->yt_listen = 0;
 	d->tw = nullptr;
 	d->kk = nullptr;
 	d->evl = nullptr;
@@ -327,6 +431,16 @@ void Collector::apply(const Cfg &c)
 			ov::want_events(d->evl);
 		}
 	}
+	if (c.youtube != (d->yt_listen != 0)) {
+		if (d->yt_listen)
+			yt::unlisten(d->yt_listen);
+		d->yt_listen = 0;
+		if (c.youtube)
+			d->yt_listen = yt::listen([w](const QString &call, const QJsonObject &a) {
+				if (auto i = w.lock())
+					i->on_youtube(call, a);
+			});
+	}
 	bool kf = c.kick && c.of("follow").show; // (asked of sindruid.com every 10 s: only while shown)
 	if (kf != (d->kfl != nullptr)) {
 		d->kfl = nullptr;
@@ -355,7 +469,8 @@ Ev Collector::sample(const QString &kind)
 	e.kind = kind;
 	e.test = true;
 	e.at = now_ms();
-	e.platform = kind == "kicks" || kind == "host" ? "kick" : "twitch";
+	static const QSet<QString> YT = {"superchat", "sticker", "member", "milestone", "gifting", "jewels"};
+	e.platform = kind == "kicks" || kind == "host" ? "kick" : YT.contains(kind) ? "youtube" : "twitch";
 	e.name = NAMES[i++ % std::size(NAMES)];
 	e.login = e.name.toLower();
 	auto n = [&e](const char *var, long long v) {
@@ -411,6 +526,21 @@ Ev Collector::sample(const QString &kind)
 		e.login.clear();
 		n("length", 90);
 		e.v.insert("auto", "1");
+	} else if (kind == "superchat" || kind == "sticker") {
+		e.n = 10;
+		e.v.insert("amount", "$10.00");
+		if (kind == "superchat")
+			e.msg = "love the stream, keep it up!";
+	} else if (kind == "member") {
+		e.v.insert("level", "Member");
+	} else if (kind == "milestone") {
+		n("months", 6);
+		e.msg = "half a year already";
+	} else if (kind == "gifting") {
+		n("count", 5);
+	} else if (kind == "jewels") {
+		n("amount", 50);
+		e.v.insert("gift", "Rose");
 	}
 	return e;
 }

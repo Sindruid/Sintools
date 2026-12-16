@@ -1,5 +1,5 @@
-// Chat+'s calls as the channel signed in with Sintools: moderation, sending, Helix and Kick's
-// public API. The token comes from the sign-in (si::Service::token), which renews it; when the
+// Chat+'s calls as the channel signed in with Sintools: moderation, sending, Helix, Kick's
+// public API and YouTube's live chat. The token comes from the sign-in (si::Service::token), which renews it; when the
 // platform refuses it, this asks for a fresh one once (never renews by itself: Kick hands out each
 // refresh token once). Everything runs on a worker; `done` runs on the UI thread. No requests
 // until the first call. The same as mod.js and api.js in the page it replaces.
@@ -14,9 +14,9 @@
 
 namespace cp {
 
-extern const char *SIGN_IN_AGAIN[2]; // what to do when a platform refuses the sign-in
-extern const char *NO_LOGIN[2];
-enum { TW = 0, KK = 1 };
+extern const char *SIGN_IN_AGAIN[3]; // what to do when a platform refuses the sign-in
+extern const char *NO_LOGIN[3];
+enum { TW = 0, KK = 1, YT = 2 };
 
 struct Me {
 	QString id, login, name;
@@ -36,7 +36,7 @@ public:
 	int pf() const;
 	bool has_login() const;
 
-	// Helix (Twitch: path after /helix/) or Kick's /public/v1/ (path after it)
+	// Helix (Twitch: path after /helix/), Kick's /public/v1/ or YouTube's /youtube/v3/ (path after it)
 	void call(const QString &method, const QString &path, const QJsonObject &body,
 		  std::function<void(Answer)> done, bool has_body = true);
 	void call(const QString &method, const QString &path, std::function<void(Answer)> done)
@@ -47,7 +47,8 @@ public:
 	void who(std::function<void(const Me *)> done);
 	const Me *me() const; // once known
 
-	// "" or what went wrong (seconds 0: a ban)
+	// "" or what went wrong (seconds 0: a ban). YouTube: `room` is left out (its calls go to the live
+	// chat, looked up), there are no replies, and unban only knows the bans made from this OBS.
 	void ban(const QString &room, const QString &user, int seconds, const QString &reason,
 		 std::function<void(QString)> done);
 	void unban(const QString &room, const QString &user, std::function<void(QString)> done);

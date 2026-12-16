@@ -10,10 +10,12 @@
 #include <functional>
 #include <memory>
 
+class QJsonObject;
+
 namespace cp {
 
 struct Msg {
-	QString platform = "twitch"; // "twitch" or "kick"
+	QString platform = "twitch"; // "twitch", "kick" or "youtube"
 	QString cmd, nick, chan, text;
 	QHash<QString, QString> tags;
 	struct Img {
@@ -25,7 +27,15 @@ struct Msg {
 	bool has(const char *k) const { return tags.contains(QString::fromLatin1(k)); }
 	void set(const char *k, const QString &v) { tags.insert(QString::fromLatin1(k), v); }
 	bool kick() const { return platform == QLatin1String("kick"); }
+	bool youtube() const { return platform == QLatin1String("youtube"); }
 };
+
+// One YouTube line as the readers broadcast it ({id, uid, user, text, kind, owner, mod, member,
+// amount, ts}), in the same shape: platform "youtube", user ids "y" + the channel id, badges
+// broadcaster/moderator/subscriber with version "yt", "yt-tag" = the amount, "member", "gift" or
+// "jewels", "yt-kind" = the line's kind, "yt-amount" = its amount as shown, and anything but plain
+// chat a highlighted message.
+Msg yt_msg(const QJsonObject &l);
 
 // "@a=1;b=x\sy :nick!u@h CMD #chan :text"
 Msg irc_parse(const QString &line);

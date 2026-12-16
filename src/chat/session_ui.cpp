@@ -65,7 +65,12 @@ qint64 iso_ms(const QString &t)
 
 QString pname(const QString &p)
 {
-	return p == "kick" ? "Kick" : "Twitch";
+	return p == "kick" ? "Kick" : p == "youtube" ? "YouTube" : "Twitch";
+}
+
+int pf_index(const QString &p)
+{
+	return p == "kick" ? KK : p == "youtube" ? YT : TW;
 }
 
 QString enc(const QString &s)
@@ -212,7 +217,7 @@ void Session::open_card(const LineP &l)
 	n.keep = true;
 	n.gap = 4;
 	who.push_back(n);
-	if (n.text.toLower() != l->login) {
+	if (n.text.toLower() != l->login && l->platform != "youtube") { // (a YouTube "login" is the name again)
 		Run lg;
 		lg.font = F_TS;
 		lg.text = l->login;
@@ -331,16 +336,17 @@ void Session::card_say(const QString &text, bool bad)
 void Session::card_buttons(const Line &l)
 {
 	Card &c = ui->card;
-	bool self = l.uid.isEmpty() || l.uid == room_of(l), kick = l.platform == "kick";
+	bool self = l.uid.isEmpty() || l.uid == room_of(l), kick = l.platform == "kick", yt = l.platform == "youtube";
 	c.del->setEnabled(!l.id.isEmpty() && !l.del);
 	c.reply->setEnabled(!l.id.isEmpty());
 	for (QPushButton *b : {c.t[0], c.t[1], c.t[2], c.t[3], c.ban, c.unban, c.warn, c.warnsend})
 		b->setEnabled(!self);
 	c.hist->setEnabled(!l.uid.isEmpty());
 	c.pop->setEnabled(!l.uid.isEmpty());
-	if (kick)
-		c.warn->setEnabled(false); // Kick has no warnings
+	if (kick || yt)
+		c.warn->setEnabled(false); // Kick and YouTube have no warnings
 	c.pop->setToolTip(kick ? "Their Kick channel page (opens in your browser)"
+			  : yt ? "Their YouTube channel (opens in your browser)"
 			       : "Twitch's viewer card, with their whole message history (opens in your browser)");
 	c.x->setEnabled(true);
 }
@@ -377,7 +383,7 @@ void Session::card_action(const QString &a, int seconds)
 	LineP el = sel;
 	if (!el)
 		return;
-	const int pf = el->platform == "kick" ? KK : TW;
+	const int pf = pf_index(el->platform);
 	Api *m = api(el->platform);
 	QString room = room_of(*el);
 	if (a == "t") {
@@ -392,7 +398,9 @@ void Session::card_action(const QString &a, int seconds)
 			    if (fake(*el, "CLEARMSG"))
 				    return done({});
 			    m->remove(room, el->id, [done, pf](QString e) {
-				    done(e.isEmpty() ? QString() : QString("Couldn't delete it (%1?)").arg(SIGN_IN_AGAIN[pf]));
+				    done(e.isEmpty()  ? QString()
+					 : pf == YT ? "Couldn't delete it: " + e
+						    : QString("Couldn't delete it (%1?)").arg(SIGN_IN_AGAIN[pf]));
 			    });
 		    }),
 		    "Deleted");
@@ -468,7 +476,9 @@ void Session::card_info(const Line &l, std::function<void(const UserInfo &)> don
 			for (auto &f : w)
 				f(p->info);
 		};
-		if (l.platform == "kick") {
+		if (l.platform == "youtube") {
+			ready(UserInfo{});
+		} else if (l.platform == "kick") {
 			if (testing) {
 				UserInfo i;
 				i.created = now_ms() - 200LL * 86400000;
@@ -583,6 +593,8 @@ void Session::find_user(const QString &login, const QString &p,
 	QString lg = login.toLower();
 	if (lg.startsWith('@'))
 		lg.remove(0, 1);
+	if (p == "youtube") // (looking someone up costs YouTube quota: only who chatted here)
+		return done({}, {}, nullptr);
 	if (p == "kick")
 		kick_user(lg, [lg, done](const QJsonObject &j) {
 			QString id = j.value("id").isDouble() ? QString::number((qint64)j.value("id").toDouble()) : j.value("id").toString();
@@ -632,6 +644,8 @@ void Session::pop_out(const Line &l)
 {
 	if (l.platform == "kick")
 		st::open_url("https://kick.com/" + enc(l.login).toStdString());
+	else if (l.platform == "youtube")
+		st::open_url("https://www.youtube.com/channel/" + enc(l.uid.mid(1)).toStdString());
 	else
 		st::open_url("https://www.twitch.tv/popout/" + enc(channel).toStdString() + "/viewercard/" +
 			     enc(l.login).toStdString() + "?popout=");
@@ -825,15 +839,17 @@ void Session::paint_target()
 {
 	ui->target->setVisible(multi);
 	auto on = [this](const QString &p) { return reply ? reply->platform == p : target == "both" || target == p; };
+	const QStringList pfs = on_list();
+	const int w = std::max(1, (int)pfs.size()) * 18 - 4;
 	const qreal dpr = ui->w->devicePixelRatioF();
-	QPixmap pm(QSize(32, 14) * dpr);
+	QPixmap pm(QSize(w, 14) * dpr);
 	pm.setDevicePixelRatio(dpr);
 	pm.fill(Qt::transparent);
 	{
 		QPainter p(&pm);
 		p.setRenderHint(QPainter::SmoothPixmapTransform);
 		int x = 0;
-		for (const char *pf : {"twitch", "kick"}) {
+		for (const QString &pf : pfs) {
 			QVector<Run> mk = mark(pf, 14);
 			if (const Img *img = images::find(mk[0].url, 14, dpr); img && !img->frames.isEmpty()) {
 				p.setOpacity(on(pf) ? 1.0 : 0.2);
@@ -843,10 +859,13 @@ void Session::paint_target()
 		}
 	}
 	ui->target->setIcon(QIcon(pm));
-	ui->target->setIconSize(QSize(32, 14));
+	ui->target->setIconSize(QSize(w, 14));
+	QStringList names;
+	for (const QString &pf : pfs)
+		names << pname(pf);
+	QString all = names.size() > 1 ? names.mid(0, names.size() - 1).join(", ") + " and " + names.back() : names.join("");
 	ui->target->setToolTip(reply ? "Replying on " + pname(reply->platform)
-				     : "Sending to " + (target == "both" ? QString("Twitch and Kick") : pname(target)) +
-					       " (click to change)");
+				     : "Sending to " + (target == "both" ? all : pname(target)) + " (click to change)");
 	if (!ui->say->property("bad").toBool())
 		ui->say->setPlaceholderText(multi && !reply && target != "both" ? "Send a message to " + pname(target)
 										: "Send a message");
@@ -856,7 +875,10 @@ void Session::target_click()
 {
 	if (reply)
 		return;
-	target = target == "both" ? "twitch" : target == "twitch" ? "kick" : "both";
+	// all of them, then each one that's on, in turn
+	QStringList order = QStringList{"both"} + on_list();
+	int i = order.indexOf(target);
+	target = order.value((i + 1) % order.size(), "both");
 	st::Data saved = st::data_new();
 	obs_data_set_string(saved.get(), "target", target.toUtf8().constData());
 	obs_data_save_json_safe(saved.get(), st::config_path("chatplus-ui.json").c_str(), "tmp", "bak");
@@ -873,7 +895,7 @@ void Session::reply_to(const LineP &l)
 	ui->replying->setVisible(!!reply);
 	paint_target();
 	if (reply) {
-		ui->reply_text->setText("Replying to @" + reply->name + (multi ? " on " + pname(reply->platform) : QString()));
+		ui->reply_text->setText("Replying to " + (reply->name.startsWith('@') ? QString() : QString("@")) + reply->name + (multi ? " on " + pname(reply->platform) : QString()));
 		ui->say->setFocus();
 	}
 	ui->place();
@@ -923,9 +945,12 @@ void Session::enter()
 	if (reply)
 		to << reply->platform;
 	else
-		for (const char *p : {"twitch", "kick"})
-			if ((QString(p) == "twitch" ? twitch_on : kick_on) && (target == "both" || target == p || !multi))
+		for (const QString &p : on_list())
+			if (target == "both" || target == p || !multi)
 				to << p;
+	if (to.contains("youtube") && !ymod->has_login())
+		return say_error(to.size() > 1 ? "To chat on YouTube from here, sign in to YouTube in Sintools (All settings)"
+					       : NO_LOGIN[YT]);
 	bool ready = !to.isEmpty();
 	for (const QString &p : to)
 		if (room_for(p).isEmpty())
@@ -962,8 +987,15 @@ void Session::enter()
 		return sent(QString());
 	auto errs = std::make_shared<Errs>(Errs{(int)to.size(), to.size() > 1, {}, sent});
 	QString rid = reply ? reply->id : QString();
-	for (const QString &p : to)
-		api(p)->send(room_for(p), text, rid, guard([errs, p](QString e) { errs->one(p, e); }));
+	for (const QString &p : to) {
+		QString t = text;
+		if (p == "youtube" && reply) { // (YouTube has no replies: their @name goes in front)
+			QString at = reply->name.startsWith('@') ? reply->name : "@" + reply->name;
+			if (!t.startsWith(at, Qt::CaseInsensitive))
+				t = at + " " + t;
+		}
+		api(p)->send(room_for(p), t, rid, guard([errs, p](QString e) { errs->one(p, e); }));
+	}
 }
 
 // ------------------------------------------------------------------ commands
@@ -978,9 +1010,11 @@ void Session::command(const QString &text, std::function<void(QString)> done)
 	if (!d)
 		return done("There's no /" + c + ": /help lists the commands");
 	QStringList sends;
-	for (const char *p : {"twitch", "kick"})
-		if ((QString(p) == "twitch" ? twitch_on : kick_on) && (!multi || target == "both" || target == p))
+	for (const QString &p : on_list())
+		if (!multi || target == "both" || target == p)
 			sends << p;
+	if (sends.contains("youtube") && !ymod->has_login() && c != "user" && c != "help")
+		sends.removeAll("youtube"); // (OBSPETS reads it, but only Sintools' own sign-in can moderate it)
 	QStringList to;
 	if (d->t)
 		to = sends.contains("twitch") ? QStringList{"twitch"} : QStringList{};
@@ -989,7 +1023,7 @@ void Session::command(const QString &text, std::function<void(QString)> done)
 	else
 		to = sends;
 	if (to.isEmpty())
-		return done(d->t && !sends.isEmpty() ? "/" + c + " works only on Twitch (Kick has no API for it)"
+		return done(d->t && !sends.isEmpty() ? "/" + c + " works only on Twitch (Kick and YouTube have no API for it)"
 						     : "Not connected to chat yet");
 	for (const QString &p : to)
 		if (room_for(p).isEmpty())
@@ -1019,7 +1053,7 @@ void Session::on_user(const QString &p, const QString &name, std::function<void(
 
 void Session::run_cmd(const QString &c, const QString &p, QStringList args, std::function<void(QString)> done)
 {
-	const int pf = p == "kick" ? KK : TW;
+	const int pf = pf_index(p);
 	Api *m = api(p);
 	QString room = room_for(p);
 	auto fake_chat = [this, p](const QString &cmd, QString name, const QString &uid, QHash<QString, QString> ex = {}) {
@@ -1153,7 +1187,7 @@ void Session::run_cmd(const QString &c, const QString &p, QStringList args, std:
 			if (!d.t || twitch_on)
 				add(sys(QString("/%1%2: %3%4")
 						.arg(d.name, *d.use ? QString(" ") + d.use : QString(), d.what,
-						     d.t && kick_on ? " (Twitch)" : "")));
+						     d.t && (kick_on || yt_on) ? " (Twitch)" : "")));
 		done({});
 	} else {
 		done({});
@@ -1266,13 +1300,14 @@ void Session::quick(const LineP &l, int which)
 {
 	if (!l || l->login.isEmpty() || l->kind == Line::Sys || l->kind == Line::Held)
 		return;
-	const int pf = l->platform == "kick" ? KK : TW;
+	const int pf = pf_index(l->platform);
 	if (which == 0) {
 		if (l->id.isEmpty() || l->del || fake(*l, "CLEARMSG"))
 			return;
 		api(l->platform)->remove(room_of(*l), l->id, guard([this, pf](QString e) {
 						 if (!e.isEmpty())
-							 add(sys(QString("Couldn't delete that message (%1?)").arg(SIGN_IN_AGAIN[pf])));
+							 add(sys(pf == YT ? "Couldn't delete that message: " + e
+									  : QString("Couldn't delete that message (%1?)").arg(SIGN_IN_AGAIN[pf])));
 					 }));
 	} else if (which == 1) {
 		if (l->uid.isEmpty() || l->uid == room_of(*l) || fake(*l, "CLEARCHAT", {{"ban-duration", "600"}}))

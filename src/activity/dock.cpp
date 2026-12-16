@@ -524,7 +524,9 @@ protected:
 				x += tw;
 			}
 			if (cfg().icon) {
-				const char *svg = e.platform == "kick" ? st::icons::KICK_SVG : st::icons::TWITCH_SVG;
+				const char *svg = e.platform == "kick"      ? st::icons::KICK_SVG
+						  : e.platform == "youtube" ? st::icons::YOUTUBE_SVG
+									    : st::icons::TWITCH_SVG;
 				if (const cp::Img *g = cp::images::find(QString("svg:") + svg, isz, dpr); g && !g->frames.isEmpty()) {
 					QSize s = g->size();
 					p.drawImage(QRect(x, ly + (lh - s.height()) / 2, s.width(), s.height()), g->frames[0]);
@@ -697,7 +699,8 @@ bool Dock::Impl::shows(const Ev &e) const
 	const KindCfg &kc = cfg.of(e.kind);
 	if (!k || !kc.show)
 		return false;
-	if ((e.platform == "kick" && !cfg.kick) || (e.platform == "twitch" && !cfg.twitch))
+	if ((e.platform == "kick" && !cfg.kick) || (e.platform == "twitch" && !cfg.twitch) ||
+	    (e.platform == "youtube" && !cfg.youtube))
 		return false;
 	if (k->unit && e.n < kc.min && !e.test)
 		return false;
@@ -844,7 +847,7 @@ void Dock::Impl::save_now()
 	QJsonArray a;
 	if (cfg.persist)
 		for (auto &it : items)
-			if (!it->e.test)
+			if (!it->e.test && it->e.platform != "youtube") // (YouTube's data stays in memory: the privacy policy says so)
 				a.append(it->e.to_json());
 	QJsonObject o{{"events", a}};
 	st::Data dd = st::data_json(QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString());
@@ -864,7 +867,7 @@ void Dock::Impl::load_events()
 	for (auto v : a) {
 		auto it = std::make_shared<Item>();
 		it->e = Ev::from_json(v.toObject());
-		if (!it->e.kind.isEmpty())
+		if (!it->e.kind.isEmpty() && it->e.platform != "youtube")
 			items.push_back(it);
 	}
 	while ((int)items.size() > cfg.keep)
@@ -875,7 +878,8 @@ void Dock::Impl::load_events()
 
 void Dock::Impl::apply(const Cfg &c, bool save)
 {
-	bool relink = c.twitch != cfg.twitch || c.kick != cfg.kick || c.twitch_channel != cfg.twitch_channel ||
+	bool relink = c.twitch != cfg.twitch || c.kick != cfg.kick || c.youtube != cfg.youtube ||
+		      c.twitch_channel != cfg.twitch_channel ||
 		      c.kick_channel != cfg.kick_channel || c.of("follow").show != cfg.of("follow").show;
 	bool persist_off = cfg.persist && !c.persist;
 	cfg = c;
@@ -1013,8 +1017,12 @@ void Dock::Impl::row_menu(const ItemP &it, const QPoint &global)
 		QApplication::clipboard()->setText(t.trimmed());
 	});
 	QAction *oc = m.addAction("Open channel");
-	oc->setEnabled(!e.login.isEmpty());
+	oc->setEnabled(e.platform == "youtube" ? !e.v.value("uid").isEmpty() : !e.login.isEmpty());
 	QObject::connect(oc, &QAction::triggered, [e] {
+		if (e.platform == "youtube") {
+			QDesktopServices::openUrl(QUrl("https://www.youtube.com/channel/" + QUrl::toPercentEncoding(e.v.value("uid"))));
+			return;
+		}
 		QString base = e.platform == "kick" ? "https://kick.com/" : "https://www.twitch.tv/";
 		QDesktopServices::openUrl(QUrl(base + QUrl::toPercentEncoding(e.login)));
 	});

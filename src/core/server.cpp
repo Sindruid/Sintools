@@ -105,6 +105,7 @@ struct File {
 	{"settings", "settings.js", "text/javascript; charset=utf-8"},
 	{"settings", "settings.css", "text/css; charset=utf-8"},
 	{"settings", "screen-overlay.js", "text/javascript; charset=utf-8"},
+	{"settings", "goals.js", "text/javascript; charset=utf-8"},
 	{"update", "update.js", "text/javascript; charset=utf-8"},
 	{"update", "uninstall.js", "text/javascript; charset=utf-8"},
 	{"chat", "index.html", "text/html; charset=utf-8"}, // (with the key only: chat_page())
@@ -431,7 +432,7 @@ void serve(sock_t s, bool chat)
 		respond(s, HttpResp{405, "text/plain", "method"});
 		return;
 	}
-	size_t most = !api ? 0 : r.path == "/settings/api/alerts/file" && r.method == "POST" ? MAX_UPLOAD : MAX_API_BODY;
+	size_t most = !api ? 0 : (r.path == "/settings/api/alerts/file" || r.path == "/settings/api/goals/sound") && r.method == "POST" ? MAX_UPLOAD : MAX_API_BODY;
 	if (len > most) {
 		respond(s, HttpResp{413, "text/plain", "too big"});
 		return;

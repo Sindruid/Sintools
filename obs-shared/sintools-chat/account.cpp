@@ -109,26 +109,45 @@ bool other_loaded()
 	return obs_get_module(other_name().c_str()) != nullptr;
 }
 
-std::vector<std::string> ask_all(const std::string &what, const std::string &args)
+// Asks every provider; `take` gets each plugin's answer (nullptr: none) while the calldata lives
+static void ask(const std::string &what, const std::string &args, const std::function<void(calldata_t *)> &take)
 {
-	std::vector<std::string> out;
 	signal_handler_t *sh = obs_get_signal_handler();
 	if (!sh)
-		return out;
+		return;
 	calldata_t cd;
 	calldata_init(&cd);
 	calldata_set_string(&cd, "args", args.c_str());
 	signal_handler_signal(sh, sig_ask(what).c_str(), &cd);
-	auto take = [&](const std::string &p) {
-		const char *a = calldata_string(&cd, ("answer_" + p).c_str());
-		if (a && *a)
-			out.push_back(a);
-	};
-	take(g_plugin); // (this plugin's first)
-	for (const char *p : PLUGINS)
-		if (p != g_plugin)
-			take(p);
+	take(&cd);
 	calldata_free(&cd);
+}
+
+std::vector<std::string> ask_all(const std::string &what, const std::string &args)
+{
+	std::vector<std::string> out;
+	ask(what, args, [&](calldata_t *cd) {
+		auto take = [&](const std::string &p) {
+			const char *a = calldata_string(cd, ("answer_" + p).c_str());
+			if (a && *a)
+				out.push_back(a);
+		};
+		take(g_plugin); // (this plugin's first)
+		for (const char *p : PLUGINS)
+			if (p != g_plugin)
+				take(p);
+	});
+	return out;
+}
+
+std::string ask_one(const std::string &plugin, const std::string &what, const std::string &args)
+{
+	std::string out;
+	ask(what, args, [&](calldata_t *cd) {
+		const char *a = calldata_string(cd, ("answer_" + plugin).c_str());
+		if (a)
+			out = a;
+	});
 	return out;
 }
 

@@ -16,14 +16,20 @@
 #include "net.hpp" // (core/)
 
 class QObject;
+class QJsonObject;
 
 namespace si {
 
 using st::HttpResult;
 
-enum { TWITCH = 0, KICK = 1, PF_COUNT = 2 };
-const char *pf_id(int pf); // "twitch", "kick"
-QString pf_name(int pf);   // "Twitch", "Kick"
+enum { TWITCH = 0, KICK = 1, YOUTUBE = 2, PF_COUNT = 3 };
+const char *pf_id(int pf); // "twitch", "kick", "youtube"
+QString pf_name(int pf);   // "Twitch", "Kick", "YouTube"
+int pf_of(const QString &id); // -1 = none of them
+int title_max(int pf);    // the longest title the platform takes
+
+// YouTube's Data API (SINTOOLS_YOUTUBE_API points it at a stand-in, for tests)
+const std::string &youtube_api();
 
 // A channel's stream info as the platform has it.
 struct Info {
@@ -56,8 +62,8 @@ struct Outcome {
 	Info now;      // what was set (ok)
 };
 
-// The sign-in (Stream Tools' device sign-in, as product "sintools"), shared by Stream Info and
-// Chat+, and Stream Info's calls to Twitch and Kick. (Chat+ calls them from its page, with the
+// The sign-in (Stream Tools' device sign-in, as product "sintools"), shared by Stream Info, Chat+
+// and the YouTube reader, and Stream Info's calls to Twitch, Kick and YouTube. (Chat+ calls them from its page, with the
 // tokens it gets from token().)
 // Network calls run on one worker thread, so token renewals never race (Kick takes each refresh
 // token once); a sign-in waits for the browser on its own thread. Results come back on OBS's UI
@@ -72,6 +78,7 @@ public:
 	bool signed_in(int pf);
 	bool any_signed_in();
 	QString login(int pf);
+	QString user_id(int pf); // (YouTube's: the channel id)
 	// a sign-in waiting for the browser: its platform and the code the link page shows ("" when it
 	// shows none: the browser comes back through this OBS, see loopback.hpp)
 	bool signing_in(int *pf = nullptr, QString *code = nullptr);
@@ -144,6 +151,8 @@ private:
 	void signin_run(int pf, uint64_t gen);
 
 	Info fetch_now(int pf);
+	Info youtube_fetch(QJsonObject *snippet, QString *video_id);
+	Outcome youtube_apply(const Update &u);
 	std::vector<Category> search_now(int pf, const QString &q);
 	QString resolve(int pf, const QString &name);
 	Outcome apply_now(int pf, const Update &u);

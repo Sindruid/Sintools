@@ -98,6 +98,13 @@ target_sources(
     src/activity/collect.hpp
     src/activity/dock.cpp
     src/activity/dock.hpp
+    src/goals/goals.cpp
+    src/goals/goals.hpp
+    src/goals/source.cpp
+    src/goals/dock.cpp
+    src/goals/dock.hpp
+    src/youtube/youtube.cpp
+    src/youtube/youtube.hpp
     src/streaminfo/service.cpp
     src/streaminfo/service.hpp
     src/streaminfo/dock.cpp

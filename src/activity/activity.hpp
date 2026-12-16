@@ -6,7 +6,9 @@
 // shared chat feed), so it opens no connection of its own: Twitch's and Kick's chat (subs, gifts,
 // raids, cheers, Kicks, hosts, Kick redemptions, watch streaks, first messages), Twitch's EventSub
 // with the sign-in (follows, redemptions, emote unlocks, hype trains, power-ups, charity,
-// shoutouts, ad breaks) and Kick's follows through sindruid.com.
+// shoutouts, ad breaks), Kick's follows through sindruid.com, and YouTube's live chat as Sintools'
+// or OBSPETS' reader broadcasts it (youtube/: Super Chats, Super Stickers, members, milestones,
+// gifted memberships, Jewels, new subscribers).
 //
 // Its settings are on the settings page (Activity dock), kept in activity.json in the config
 // folder; the events it keeps are activity-events.json.
@@ -33,7 +35,7 @@ struct Kind {
 	int highlight;    // highlighted from this amount by default (0: never)
 	const char *alert; // the Sintools Alerts kind it replays as (nullptr: none)
 };
-inline constexpr size_t KIND_COUNT = 18;
+inline constexpr size_t KIND_COUNT = 24;
 extern const Kind KINDS[KIND_COUNT];
 const Kind *kind(const QString &id);
 
@@ -45,7 +47,7 @@ struct KindCfg {
 
 struct Cfg {
 	// feed
-	bool twitch = true, kick = true;
+	bool twitch = true, kick = true, youtube = true;
 	QString twitch_channel, kick_channel; // "" = the signed-in one
 	bool newest_top = true;
 	int keep = 500;
@@ -97,7 +99,7 @@ std::string page_sound_file(const std::string &bytes);
 // One thing that happened
 struct Ev {
 	QString kind;     // a KINDS id, or "_live" (a divider)
-	QString platform; // twitch | kick
+	QString platform; // twitch | kick | youtube
 	QString name, login;
 	QString msg;              // the viewer's message
 	QHash<QString, QString> v; // its details (Sintools Alerts' {vars}: amount, months, viewers, ...)

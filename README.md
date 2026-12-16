@@ -1,30 +1,33 @@
 # Sintools plugin
 
-An OBS Studio plugin (Windows, OBS 32+) with five docks, all in **Docks → Sintools** and all native Qt (no browser):
+An OBS Studio plugin (Windows, OBS 32+) with six docks, all in **Docks → Sintools** and all native Qt (no browser):
 
-- **Chat+**: Twitch and Kick chat in one dock, with moderation, an activity feed and a chat sound that only you hear.
+- **Chat+**: Twitch, Kick and YouTube chat in one dock, with moderation, an activity feed and a chat sound that only you hear.
 - **Activity**: follows, subs, gifts, raids, cheers and the rest in a list of their own, for when chat moves too fast to spot them.
 - **Stream Info**: your title, category and tags on Twitch, Kick or both at once.
 - **Multistream**: more platforms at once (Kick, YouTube, Facebook, any RTMP, RTMPS, SRT or RIST server), next to OBS's own stream and without encoding again.
 - **Ads**: run an ad on Twitch and Kick at once, see when Twitch's next auto ad is, and snooze it.
+- **Goals**: every goal bar's progress, with − and + and an amount to add by hand.
 
-It also adds sources for your scenes, drawn natively and not as browser sources: **Sintools Chat** (chat on stream) and **Sintools Alerts** (follows, subs, raids and the rest). **Sintools Direct Mic** brings your mic in from AudioCleaner without a virtual cable (see *Sintools Direct Mic* below). And a transition with its backdrop: **Hex Wave** and **Sintools Hex Backdrop**, the Onyx hex menu handoff (see *Hex Wave* below).
+It also adds sources for your scenes, drawn natively and not as browser sources: **Sintools Chat** (chat on stream), **Sintools Alerts** (follows, subs, raids and the rest) and **Sintools Goal** (a goal bar that counts Twitch, Kick and YouTube together; see *Goals* below). **Sintools Direct Mic** brings your mic in from AudioCleaner without a virtual cable (see *Sintools Direct Mic* below). And a transition with its backdrop: **Hex Wave** and **Sintools Hex Backdrop**, the Onyx hex menu handoff (see *Hex Wave* below).
 
 It replaces three separate plugins from this repo (`streaminfo`, `multistream` and `ears`). The installer removes them. Their settings move in by themselves the first time it loads (see *Where things are kept*).
 
-**Tools → Sintools: Settings** opens the settings page in your browser. A menu on the left shows one section at a time (Chat+, Chat overlays, Alerts, Activity dock, Direct Mic), and **Find a setting** (or `/`) searches every setting, then opens its section and tab and lights it up. It has the Twitch and Kick sign-in, every Chat+ setting with a preview, the Activity dock's settings, the chat overlays' look and Screen chat's link, every alert setting with a preview, the Direct Mic setup, the update check, and Uninstall.
+**Tools → Sintools: Settings** opens the settings page in your browser. A menu on the left shows one section at a time (Chat+, Chat overlays, Alerts, Activity dock, Goals, Direct Mic), and **Find a setting** (or `/`) searches every setting, then opens its section and tab and lights it up. It has the Twitch, Kick and YouTube sign-in, every Chat+ setting with a preview, the Activity dock's settings, the chat overlays' look and Screen chat's link, every alert setting with a preview, every goal with a live preview, the Direct Mic setup, the update check, and Uninstall.
 
 Its page is [sindruid.com/streamtools/sintools](https://sindruid.com/streamtools/sintools) (`sindruidToolsPage` in `streamtools/backend/src/pages.js`, product `sintools`). The backend also serves its sign-in and update check.
 
 ## Chat+
 
 - **The dock is native Qt, not a browser.** The chat list is drawn by hand, and only the lines in view are painted. Emotes and badges are decoded once, scaled to the size they're drawn at, and kept within a 48 MB budget. Twitch's chat comes over anonymous IRC and Kick's over its Pusher socket, both on Windows' own WebSockets (WinHTTP), because OBS ships neither Qt WebSockets nor Qt TLS. Everything else goes over OBS's libcurl.
-- **Sign-in comes from the plugin.** Chat+ asks the sign-in (`si::Service::token`) for a Twitch or Kick token, and the plugin renews it through sindruid.com when it's stale.
-- **Settings** live in the plugin (`settings.json`, under `chat`; the chat overlays' look is under `overlay`, so changing it never restarts Chat+). A change on the settings page reaches the dock at once: the sound, the activity feed, the text size and deleted messages apply as they are, and anything else starts Chat+ over. The dock's gear has the chat modes (slow, followers-only, …), the activity feed, the chat sound and a link to the settings page. Where the box sends (both chats, Twitch or Kick) is kept in `chatplus-ui.json`.
+- **Sign-in comes from the plugin.** Chat+ asks the sign-in (`si::Service::token`) for a Twitch, Kick or YouTube token, and the plugin renews it through sindruid.com when it's stale.
+- **Settings** live in the plugin (`settings.json`, under `chat`; the chat overlays' look is under `overlay`, so changing it never restarts Chat+). A change on the settings page reaches the dock at once: the sound, the activity feed, the text size and deleted messages apply as they are, and anything else starts Chat+ over. The dock's gear has the chat modes (slow, followers-only, …), the activity feed, the chat sound and a link to the settings page. Where the box sends (every chat that's on, or one of them) is kept in `chatplus-ui.json`.
 - **Not signed in:** the dock shows sign-in buttons. Or type a channel in the settings to read any chat without signing in.
 - **The chat sound** is played by Ears (below).
-- **Typing:** Tab completes names (who chatted lately) and emotes, and `/` commands run in the dock instead of being sent: `/ban`, `/timeout user [10m] [reason]`, `/unban`, `/untimeout`, `/warn`, `/user`, `/clear`, `/slow`, `/followers`, `/subscribers`, `/emoteonly`, `/uniquechat` (each with an `…off`), `/marker` and `/help`. Kick has an API only for the bans and timeouts.
+- **Typing:** Tab completes names (who chatted lately) and emotes, and `/` commands run in the dock instead of being sent: `/ban`, `/timeout user [10m] [reason]`, `/unban`, `/untimeout`, `/warn`, `/user`, `/clear`, `/slow`, `/followers`, `/subscribers`, `/emoteonly`, `/uniquechat` (each with an `…off`), `/marker` and `/help`. Kick and YouTube have an API only for the bans and timeouts. YouTube lifts only bans made from this OBS (it needs the ban's id); others are lifted in YouTube Studio.
 - **The viewer card** (click a line) has Delete, timeouts, Reply, Warn, Ban and Unban, their last messages, and **Pop out**, which opens Twitch's own viewer card in your browser. Hold Shift over a line for Delete, 10m and Reply.
+- **YouTube** shows your own channel's live chat while you're live: Super Chats and Super Stickers (gold), new members, milestones and gifted memberships (green) and Jewels (pink), with owner, moderator and member badges, and new subscribers in the activity feed. Sending, Delete, timeouts and bans need Sintools' own YouTube sign-in. A YouTube message has 200 characters at most and no replies, so a reply starts with `@name`. Viewer cards have no account age or follow date: YouTube's API doesn't say.
+  - **One reader per channel** (`src/youtube/`): Sintools reads the live chat (one streamed call, as OBSPETS does) unless OBSPETS is signed in to the same channel, which then reads it, and Sintools takes its lines. Every listener (Chat+, Activity, Goals, Sintools Chat) gets them on the `sintools_chat_broadcast` signal (`youtube`, `youtube_gone`, `youtube_follow`, `account_changed`), whichever plugin reads. Every 15 s Sintools asks whether OBSPETS reads now. OBSPETS 0.17.3 and newer also send new subscribers (`yt_follows`); with an older one, Sintools asks YouTube for them itself while live.
 - **Optional, on the settings page:** a 24-hour clock, alternate line backgrounds, deleted messages gone instead of struck through, chat holding still under the pointer, highlight words, and viewers and uptime on top while live (one ask to each platform a minute, only while the dock shows).
 
 ### Ears: the sound only you hear
@@ -52,24 +55,68 @@ CallVendorRequest {
 
 **Docks → Sintools → Activity.** One line per event: the time, the platform, a coloured tag, who and what (the amount in bold), and the viewer's message under it. It's meant for channels whose chat moves too fast to catch these in Chat+'s activity feed.
 
-- **What it shows:** Twitch and Kick follows, subs, resubs, gift subs, gift bombs (with who got them, on one line), raids, Kick hosts, cheers, Kicks, channel-point redemptions, emote unlocks and other automatic rewards, hype trains (start, each level, end and the top contributor), power-ups, charity, shoutouts, ad breaks, watch streaks and first messages.
-- **No sockets of its own.** It listens to the ones Sintools Alerts uses (`overlay/events.cpp` and the shared chat feed): Twitch's and Kick's anonymous chat, Twitch's EventSub with the sign-in (the signed-in channel's) and Kick's follows through sindruid.com. Kick's follows are only asked for while follows are shown. EventSub also carries `channel.channel_points_automatic_reward_redemption.add` and `channel.ad_break.begin` for it; Alerts ignores them.
+- **What it shows:** Twitch and Kick follows, subs, resubs, gift subs, gift bombs (with who got them, on one line), raids, Kick hosts, cheers, Kicks, channel-point redemptions, emote unlocks and other automatic rewards, hype trains (start, each level, end and the top contributor), power-ups, charity, shoutouts, ad breaks, watch streaks and first messages. From YouTube: new subscribers, Super Chats, Super Stickers, new members, member milestones, gifted memberships and Jewels. A Super Chat's amount is shown in its own currency; the Min and Highlight-at settings compare a rough US dollar value.
+- **No sockets of its own.** It listens to the ones Sintools Alerts uses (`overlay/events.cpp` and the shared chat feed): Twitch's and Kick's anonymous chat, Twitch's EventSub with the sign-in (the signed-in channel's) and Kick's follows through sindruid.com. Kick's follows are only asked for while follows are shown. YouTube's events come from the YouTube reader (see Chat+), only while **YouTube** is on in the Feed settings. EventSub also carries `channel.channel_points_automatic_reward_redemption.add` and `channel.ad_break.begin` for it; Alerts ignores them.
 - **The dock:** search, a filter menu (each kind, only unread, only highlighted), **Mark all read**, **Pause** (new events wait, counted on the button) and the gear (**Settings…**, **Test event**, **Clear**). Scrolled away from the newest, the list holds still and a pill counts what came. Click a line to mark it read. Right-click it for **Replay alert** (on every Sintools Alerts source, through `ov::alerts_show`), **Copy name**, **Copy line**, **Open channel** and **Remove**.
 - **Drawn by hand** like Chat+: each line is laid out once per width and settings, and only the lines in view are painted. "Time ago" repaints every 30 s; nothing else ticks.
 - **Settings** are on the settings page (**Activity dock**), in `activity.json`, and the dock takes a change at once:
   - **Events:** per kind, show or hide, its colour, a smallest amount, a highlight from an amount, and its sound.
-  - **Feed:** Twitch and Kick (a channel, or the signed-in one), newest on top or at the bottom, how many it keeps, what going live does (nothing, a divider or a clear), keeping the list after a restart (`activity-events.json`, saved at most 3 s after a change), unread marks and gift bomb recipients.
+  - **Feed:** Twitch and Kick (a channel, or the signed-in one), newest on top or at the bottom, how many it keeps, what going live does (nothing, a divider or a clear), keeping the list after a restart (`activity-events.json`, saved at most 3 s after a change; YouTube's events aren't kept, as the privacy policy promises), unread marks and gift bomb recipients.
   - **Look:** text size, spacing, the time (off, 12-hour, 24-hour, time ago), the platform icon, the tag, the colour bar, alternate rows, messages and how many lines, the toolbar, and the background and text colours (the OBS theme's by default).
   - **Sound:** on or off, Chime, Low or an uploaded `.wav` (`activity-sound.wav`), its volume, and how often at most. It's played by Ears, so only you hear it.
 
+## Goals
+
+A goal counts what you pick from Twitch, Kick and YouTube together, and a **Sintools Goal** source shows it as a bar or a ring. A goal is kept apart from the sources that show it: every source showing it, in every scene, looks the same, and it keeps counting while no source shows it. Its progress survives OBS closing (`goal-state.json`).
+
+- **What counts:** follows, subs, Bits/Kicks/Super Chats, raids, redemptions and charity, each with its own weight per platform. 1 counts it once, 0 leaves it out, and a money goal puts what each is worth (a Twitch sub 2.50, a Bit 0.01). Options:
+  - whether resubs count;
+  - how Tier 2 and 3 subs count (1 each, Twitch's sub points 2 and 6, or by price 2 and 5);
+  - whether a raid counts once or by its viewers;
+  - which rewards count;
+  - whether it starts from your follower totals, kept in sync every 3 minutes;
+  - whether it counts only while you're live.
+
+  One setting for every goal can take Twitch and Kick from another channel instead of the signed-in one.
+- **Where it comes from:**
+  - Twitch and Kick events come from the Activity dock's collector (`act::Collector`). Goals run their own collector, and only while some goal counts Twitch or Kick.
+  - YouTube comes from the YouTube reader (Sintools', or OBSPETS' when it reads your channel; see Chat+): Super Chats, Super Stickers, memberships and new subscribers, on the `sintools_chat_broadcast` signal. Lines older than 2 minutes are skipped, and ids are counted once.
+  - Follower totals come from Helix `channels/followers` (Twitch, with the sign-in) and `kick.com/api/v2/channels/<slug>` (Kick).
+- **The goal:**
+  - A target, and milestones with names. A passed milestone's name turns bright; the ones still to come stay dim.
+  - The bar fills to the target, or to the next milestone.
+  - When it's reached, it stays full or starts over (`{laps}` counts the times).
+  - It can go back to 0 each stream. A restart or a dropped stream isn't a new stream if you were live in the last 30 minutes.
+  - The step size for − and +.
+  - The numbers as a number or as money, with text before and after, decimals and short numbers (1.2K).
+- **The look:**
+  - Four styles: a bar with the texts over it, the texts inside the bar, one line, and a ring.
+  - The fill is one colour, a gradient, or each platform's part in its own colour (Twitch, Kick, YouTube and by hand).
+  - The track's colour and outline, the font, its weight, size and shadow (a tight, hard one), and a panel behind it. The numbers keep every digit the same width, so they hold still while they count.
+  - By default it's Sintools' own look: one orange, square corners, nothing glowing. Eight ready-made looks to start from: Clean, Platforms, Broadcast, Outline, Onyx, Paper, Minimal and Ring.
+  - Effects, all off unless you turn them on: glow, gloss, a shine that sweeps over it now and then, and moving stripes.
+- **The texts:** a title, the numbers, a line under the bar, a legend (each platform's part) and the text shown when the goal is reached. They take `{current}` `{target}` `{left}` `{percent}` `{next}` `{nextAt}` `{last}` `{lastAmount}` `{twitch}` `{kick}` `{youtube}` `{manual}` and the rest. A `[ … ]` part is left out when a value in it is empty, as in `[Next: {next} at {nextAt}]`.
+- **Motion and sound:**
+  - The numbers count up to the new value, and "+5 name" rises over the bar.
+  - It can hide when idle and show for a while after a change.
+  - Reaching a goal or a milestone brings a flash, confetti if you turn it on, and a sound (the built-in confetti pop `data/sounds/goal-reached.wav`, or an uploaded `.wav`, at its own volume).
+  - The source is kept out of the Audio Mixer when it's made, because its only sound is the goal's. Unhide it there if you want a fader.
+- **The Goals dock:** each goal's value, with − and +, an amount field and a menu (**Set to…**, **Start over**, **Test**, **Celebrate**, **Sync follower totals**, **Edit**). Hover a value to see its parts by platform and who gave last.
+- **Hotkeys:** each source has *add one step*, *take one step off* and *start it over*.
+- **Drawn on the GPU** with `data/goals.effect`: the track, the fill, the split, the glow, the ticks, the shine and stripes, and the flash. The texts are drawn with Qt only when they change.
+- **Settings page (Goals):** the list of goals, a live preview with the dock's buttons, and the tabs *What counts*, *Goal*, *Look*, *Text* and *Motion and sound*.
+  - The preview is the real source, drawn off screen (`/settings/api/goals/preview`).
+  - **Test** shows made-up progress for 5 seconds, which is never saved.
+
 ## Stream Info
 
-- **Docks → Sintools → Stream Info.** A title, a category, tags, a tick for Twitch and Kick, and **Apply**. One line at the bottom says what happened, per platform ("Twitch ✓ · Kick: …"). Hover it for the details.
+- **Docks → Sintools → Stream Info.** A title, a category, tags, a tick for Twitch, Kick and YouTube, and **Apply**. One line at the bottom says what happened, per platform ("Twitch ✓ · Kick: …"). Hover it for the details.
 - **Category:** type 2 letters or more and it suggests categories from the ticked platforms' own search. A category only one of them has says "Twitch only" or "Kick only". You can also type a name and Apply: each platform looks it up.
 - **Empty fields are left alone.** An empty title or category isn't sent. Tags are sent only when you've changed them. Commas go between tags (up to 10). Twitch takes letters and numbers only, up to 25 each.
-- **When OBS opens** (and when you open the dock, after a minute or more), it fills in what the platforms have now. If Twitch and Kick have different titles or categories, the line says so; hover it to see both. Anything typed and not applied yet is kept.
+- **YouTube** sets your live broadcast's title, tags and category (the active one, else the next scheduled one). Its API can't set the game, so a game sets the Gaming category and YouTube Studio picks the game; Just Chatting sets People & Blogs, and YouTube's own categories (Music, Education, …) are suggested as "YouTube category". The rest of the video's details (the description, languages) are kept. Titles are cut to 100 characters, without `<` or `>`, and tags to 500 characters in all.
+- **When OBS opens** (and when you open the dock, after a minute or more), it fills in what the platforms have now. If the ticked platforms have different titles, or Twitch and Kick different categories, the line says so; hover it to see them. Anything typed and not applied yet is kept.
 - **The gear:** sign in and out per platform, reload the current title and category, the last 10 titles (**Recent**), show or hide tags, and **Sintools settings…**.
-- Nothing runs while idle: no polling, and every call to Twitch, Kick and sindruid.com runs on one worker thread, never on OBS's window thread. One thread also means two token renewals never race (Kick takes each refresh token once).
+- Nothing runs while idle: no polling, and every call to Twitch, Kick, YouTube and sindruid.com runs on one worker thread, never on OBS's window thread. One thread also means two token renewals never race (Kick takes each refresh token once).
 
 ## Multistream
 
@@ -191,10 +238,10 @@ Chat+'s chats over your game, for your eyes only. It's a link for an app that sh
 
 ## Signing in
 
-It uses a Stream Tools account on sindruid.com, like OBSPETS. Stream Tools holds the Twitch and Kick app secrets, so the plugin holds none.
+It uses a Stream Tools account on sindruid.com, like OBSPETS. Stream Tools holds the Twitch, Kick and YouTube app secrets, so the plugin holds none.
 
 1. **Sign in** (on the settings page, in the Chat+ dock or in Stream Info's gear) opens sindruid.com in your browser. It shows a code, and the settings page shows the same code.
-2. Twitch or Kick asks you to allow Sintools: managing the stream info, reading and moderating chat, and running ads. The full scope list is the `sintools` product in `streamtools/backend/src/products.js`.
+2. Twitch, Kick or Google asks you to allow Sintools: managing the stream info, reading and moderating chat, and running ads (Twitch and Kick). For YouTube that's seeing your channel, live chat, Super Chats, members and new subscribers, changing the stream's title and tags, and moderating and chatting as you. The full scope list is the `sintools` product in `streamtools/backend/src/products.js`.
 3. Within a few seconds the settings page and the docks say you're signed in.
 
 It shows as its own "OBS on <PC>" under **Your OBS** on the account page. Tokens are renewed through sindruid.com when they run out.
@@ -207,13 +254,14 @@ The settings page checks sindruid.com (`/streamtools/api/sindruidtools/update`) 
 
 `%APPDATA%\obs-studio\plugin_config\sintools\`:
 
-- `account.json`: the sign-in (the Stream Tools install token and the Twitch and Kick tokens), encrypted with Windows DPAPI, so only this Windows account on this PC can read it.
+- `account.json`: the sign-in (the Stream Tools install token and the Twitch, Kick and YouTube tokens), encrypted with Windows DPAPI, so only this Windows account on this PC can read it.
 - `settings.json`: the Chat+ settings (`chat`), the chat overlays' look (`overlay`: the stream's, Screen chat's own, and whether it uses its own) and Sintools Alerts' (`alerts`).
 - `alerts/`: the sounds and pictures uploaded on the settings page's Alerts card.
 - `streaminfo.json`: Stream Info's ticks, whether tags show, and recent titles.
 - `targets.json`: the Multistream destinations and hotkeys. Stream keys are encrypted with DPAPI.
 - `ads.json`: the Ads dock's ad length.
 - `activity.json`: the Activity dock's settings. `activity-events.json`: the events it keeps between restarts. `activity-sound.wav`: its uploaded sound.
+- `goals.json`: the goals and how they look. `goal-state.json`: their progress and when you were last live. `goals/`: their uploaded sounds.
 - `screen-overlay.json`: the Screen overlay's switches, place and hotkeys (show or hide, move, moderate), and its chat's settings (`source`).
 - `server.json`: the local page server's port and key (DPAPI), so the docks' addresses stay the same between runs, whether Screen chat is on and its port, and whether moderating from it is on and its moderation key (DPAPI).
 
@@ -234,6 +282,7 @@ The version is in `buildspec.json`. `package.py` needs Inno Setup 6.7+ for the i
 For testing, use a portable OBS copy (not the real install):
 
 - `SINTOOLS_BACKEND=http://127.0.0.1:8799`: a local `wrangler dev` of `streamtools/backend` instead of sindruid.com.
+- `SINTOOLS_YOUTUBE_API=http://127.0.0.1:8798`: a fake YouTube Data API instead of googleapis.com (Chat+, the YouTube reader and Stream Info).
 - `SINTOOLS_NO_BROWSER=1`: the sign-in page's address goes to OBS's log instead of the browser.
 - `SINTOOLS_PAGES=<folder>`: serve the pages from that folder (live edits) instead of `data/`. The page server also starts with OBS then, and while Screen chat is on; otherwise it starts when the settings page opens.
 - `SINTOOLS_CHAT_TEST=1`: Chat+ opens its dock and shows a made-up chat. Nothing goes to Twitch or Kick: mod actions and sending play back what the platform would send.
@@ -253,12 +302,14 @@ For testing, use a portable OBS copy (not the real install):
 | `src/chat/api.cpp` | Moderation and API calls as the signed-in channel. |
 | `src/ads/dock.cpp` | The Ads dock (its calls go through Chat+'s `api.cpp`). |
 | `src/activity/` | The Activity dock (`dock.cpp`: the list, the toolbar and menus), what it hears (`collect.cpp`), and its kinds, settings and the settings page's side of them (`activity.cpp`). |
+| `src/goals/` | Goals: the goals, counting, their files and the settings page's side (`goals.cpp`), the Sintools Goal source and its off-screen preview (`source.cpp`, drawn by `data/goals.effect`), and the Goals dock (`dock.cpp`). |
 | `../../obs-shared/sintools-chat/` | Sintools Chat, shared with OBSPETS (which builds a copy, `tools/sync-shared-chat.py`): the source (`engine.cpp`), its look (`look.cpp`), the chat sockets (`feed.cpp`, `twitch.cpp`, `kick.cpp`, `ws.cpp`), drawing a line with Qt (`chat-paint.cpp`) and on the GPU every frame (`gfx.cpp`, `data/overlay.effect`), and the pets' calls (`pet-link.hpp`). Chat+ uses its Twitch, Kick and WebSocket code too, and its images (`images.cpp`), worker threads (`async.cpp`), HTTP over OBS's libcurl (`net.cpp`) and helpers (`util.cpp`). |
 | `src/overlay/` | Sintools Alerts (`alert-source.cpp`, `paint.cpp`, `audio.cpp`, `alerts.hpp`), the EventSub socket and Kick follows (`events.cpp`), and what Sintools Chat asks this plugin for (`provider.cpp`: the sign-ins and channel badges). |
 | `src/ears.cpp` | The sound only you hear, and the obs-websocket vendor. |
 | `src/hex/` | Hex Wave (`wave.cpp`: the transition and the handoff it drives) and Sintools Hex Backdrop (`backdrop.cpp`), drawn by `data/hex/*.effect`. |
 | `src/directmic/` | Sintools Direct Mic: reads AudioCleaner's shared-memory feed and hands it to OBS with its timestamps (`directmic.cpp`). |
-| `src/streaminfo/` | The sign-in (`service.cpp`: device sign-in, token renewal, the worker thread, Twitch and Kick calls) and the Stream Info dock. |
+| `src/streaminfo/` | The sign-in (`service.cpp`: device sign-in, token renewal, the worker thread, Twitch, Kick and YouTube calls) and the Stream Info dock. |
+| `src/youtube/` | The YouTube reader: your live chat and new subscribers while you're live, unless OBSPETS reads the same channel, sent to every listener on `sintools_chat_broadcast`. |
 | `src/multistream/` | The destinations (`targets.cpp`), Enhanced Broadcasting (`multitrack.cpp`) and the Multistream dock. |
 | `src/core/` | The local page server (and Screen chat's port) and the updater. |
 | `data/chat/` | The browser version of Chat+ that the native dock replaced. Only its `twitch.js` and `kick.js` are still used, by Screen chat. |

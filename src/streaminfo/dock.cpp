@@ -39,7 +39,7 @@ static const char *AMBER = "#d29922";
 static const char *RED = "#f85149";
 static const int NAME_ROLE = Qt::UserRole;         // the name a suggestion puts in the field
 static const int ID_ROLE = Qt::UserRole + 1;       // + pf: its id on that platform
-static const int TWITCH_TITLE_MAX = 140;           // (Twitch's limit; Kick takes as much)
+static const int TWITCH_TITLE_MAX = 140;           // (Twitch's limit; Kick takes as much, YouTube 100: title_max)
 static const int TAGS_MAX = 10;                    // (both platforms' limit)
 static const size_t RECENT_MAX = 10;
 static const qint64 RELOAD_AFTER_MS = 60 * 1000;   // showing the dock again reloads after this long
@@ -161,8 +161,8 @@ Dock::Dock()
 
 	tags = new QLineEdit(body);
 	tags->setPlaceholderText("Tags, comma-separated");
-	tags->setToolTip("Up to 10 tags, with commas between them. Twitch takes letters and numbers only, up to 25 each.\n"
-			 "They're only sent when you change them.");
+	tags->setToolTip("Up to 10 tags, with commas between them. Twitch takes letters and numbers only, up to 25 each;\n"
+			 "YouTube takes up to 500 characters in all. They're only sent when you change them.");
 	root->addWidget(tags);
 
 	auto *row = new QHBoxLayout();
@@ -232,7 +232,7 @@ Dock::Dock()
 			save_settings();
 			update_controls();
 			// show what the ticked platforms have (what was typed and not applied is kept)
-			if (!loading && !applying && (have[TWITCH] || have[KICK])) {
+			if (!loading && !applying && std::any_of(std::begin(have), std::end(have), [](bool h) { return h; })) {
 				fill();
 				show_loaded();
 			}
@@ -386,14 +386,22 @@ void Dock::show_loaded()
 		if (!have[pf2] && !cur[pf2].error.isEmpty())
 			bad << QString("%1: %2").arg(pf_name(pf2), cur[pf2].error);
 	}
-	std::vector<int> t = targets();
-	if (t.size() == 2 && have[TWITCH] && have[KICK]) {
-		const Info &a = cur[TWITCH], &b = cur[KICK];
-		if (a.title != b.title)
+	// (YouTube's category is one of its few, never the game: only Twitch's and Kick's are compared)
+	std::vector<int> t, differ;
+	for (int pf2 : targets())
+		if (have[pf2])
+			t.push_back(pf2);
+	for (size_t i = 1; i < t.size(); i++) {
+		if (cur[t[i]].title != cur[t[0]].title && !other.contains("titles"))
 			other << "titles";
-		if (fold(a.category) != fold(b.category))
+		if (t[0] != YOUTUBE && t[i] != YOUTUBE && fold(cur[t[i]].category) != fold(cur[t[0]].category) &&
+		    !other.contains("categories"))
 			other << "categories";
 	}
+	QStringList names;
+	for (int pf2 : t)
+		names << pf_name(pf2);
+	QString all = names.size() > 1 ? names.mid(0, names.size() - 1).join(", ") + " and " + names.back() : names.join("");
 	QString tip;
 	for (int pf2 = 0; pf2 < PF_COUNT; pf2++)
 		if (have[pf2])
@@ -405,10 +413,12 @@ void Dock::show_loaded()
 	if (!bad.isEmpty())
 		set_status("Couldn't load " + bad.join(" · "), BAD, tip);
 	else if (!other.isEmpty())
-		set_status(QString("Twitch and Kick have different %1 (hover for both)").arg(other.join(" and ")), WARN, tip);
+		set_status(QString("%1 have different %2 (hover for %3)")
+				   .arg(all, other.join(" and "), names.size() > 2 ? QString("all") : QString("both")),
+			   WARN, tip);
 	else if (!borrowed.isEmpty())
 		set_status(borrowed, MUTED, tip);
-	else if (have[TWITCH] || have[KICK])
+	else if (std::any_of(std::begin(have), std::end(have), [](bool h) { return h; }))
 		set_status("Up to date", MUTED, tip);
 }
 
@@ -481,13 +491,25 @@ void Dock::got_search(const std::vector<Category> &list)
 {
 	if (category->text().trimmed() != last_query)
 		return; // (typed on since: a newer search is on its way)
-	std::vector<int> pfs = targets();
-	bool both = pfs.size() == 2;
+	// which ticked platforms have it (YouTube sets any game as Gaming, so only its own few are noted)
+	std::vector<int> pfs;
+	for (int pf : targets())
+		if (pf != YOUTUBE)
+			pfs.push_back(pf);
 	suggestions->clear();
 	for (const Category &c : list) {
 		QString shown = c.name;
-		if (both && (c.id[TWITCH].isEmpty() || c.id[KICK].isEmpty()))
-			shown += c.id[TWITCH].isEmpty() ? "  · Kick only" : "  · Twitch only";
+		bool missing = false;
+		QStringList has;
+		for (int pf : pfs)
+			if (!c.id[pf].isEmpty())
+				has << pf_name(pf);
+			else
+				missing = true;
+		if (!c.id[YOUTUBE].isEmpty() && has.isEmpty())
+			shown += "  · YouTube category";
+		else if (missing && !has.isEmpty() && pfs.size() > 1)
+			shown += "  · " + has.join(" and ") + " only";
 		auto *item = new QStandardItem(shown);
 		item->setData(c.name, NAME_ROLE);
 		for (int pf = 0; pf < PF_COUNT; pf++) {
@@ -516,7 +538,7 @@ void Dock::apply()
 	for (int pf : t)
 		u.on[pf] = true;
 	if (t.empty()) {
-		set_status(Service::get().any_signed_in() ? "Tick Twitch or Kick first." : "Sign in first (gear menu).", BAD);
+		set_status(Service::get().any_signed_in() ? "Tick Twitch, Kick or YouTube first." : "Sign in first (gear menu).", BAD);
 		return;
 	}
 	u.title = title->text().trimmed();

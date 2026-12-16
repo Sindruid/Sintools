@@ -341,7 +341,8 @@ struct Ui : std::enable_shared_from_this<Ui> {
 					{"not_enabled", "Can't show YouTube chat: live streaming isn't on in YouTube Studio."},
 					{"error", "Can't reach YouTube chat right now. Trying again…"}};
 				auto it = YT.find(a.yt_state);
-				out << QString::fromUtf8(it != YT.end() ? it->second : "Connecting to YouTube…").arg(n);
+				QString line = QString::fromUtf8(it != YT.end() ? it->second : "Connecting to YouTube…");
+				out << (line.contains("%1") ? line.arg(n) : line);
 			}
 			if (out.isEmpty())
 				out << "No channel yet: type your Twitch or Kick channel, or sign in to Sintools or OBSPETS.";
@@ -730,43 +731,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			}
 	}
 
-	// ---- YouTube (OBSPETS reads it and broadcasts it)
-
-	static cp::Msg yt_msg(const QJsonObject &l)
-	{
-		cp::Msg m;
-		m.platform = "youtube";
-		m.cmd = "PRIVMSG";
-		QString user = l.value("user").toString();
-		QString login = user.startsWith('@') ? user.mid(1).toLower() : user.toLower();
-		m.nick = login;
-		m.text = l.value("text").toString();
-		QStringList badges;
-		if (l.value("owner").toBool())
-			badges << "broadcaster/yt";
-		if (l.value("mod").toBool())
-			badges << "moderator/yt";
-		if (l.value("member").toBool())
-			badges << "subscriber/yt";
-		m.set("id", l.value("id").toString());
-		m.set("user-id", l.value("uid").toString().isEmpty() ? QString() : "y" + l.value("uid").toString());
-		m.set("login", login);
-		m.set("display-name", user);
-		m.set("badges", badges.join(','));
-		qint64 ts = (qint64)l.value("ts").toDouble();
-		m.set("tmi-sent-ts", QString::number(ts > 0 ? ts : QDateTime::currentMSecsSinceEpoch()));
-		QString kind = l.value("kind").toString(), amount = l.value("amount").toString();
-		QString tag = kind == "superchat" || kind == "sticker" || kind == "milestone" ? amount
-			      : kind == "member"                                              ? QString("member")
-			      : kind == "gifting"                                             ? QString("gift")
-			      : kind == "gift"                                                ? QString("jewels")
-											      : QString();
-		if (!tag.isEmpty())
-			m.set("yt-tag", tag);
-		if (kind != "chat" && !kind.isEmpty())
-			m.set("msg-id", "highlighted-message");
-		return m;
-	}
+	// ---- YouTube (Sintools or OBSPETS reads it and broadcasts it)
 
 	void youtube(const QJsonArray &lines, bool old)
 	{
@@ -776,7 +741,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		qint64 now = QDateTime::currentMSecsSinceEpoch();
 		for (auto v : lines) {
 			QJsonObject l = v.toObject();
-			cp::Msg m = yt_msg(l);
+			cp::Msg m = cp::yt_msg(l);
 			if (m.text.isEmpty() && m.tag("yt-tag").isEmpty())
 				continue;
 			if (old && cfg.look.fade > 0 && now - m.tag("tmi-sent-ts").toLongLong() > cfg.look.fade * 1000LL)
@@ -1574,8 +1539,8 @@ struct ChatSrc {
 		obs_properties_add_text(p, "channel", "Twitch channel", OBS_TEXT_DEFAULT);
 		obs_properties_add_bool(p, "kick_on", "Kick chat");
 		obs_properties_add_text(p, "kick", "Kick channel", OBS_TEXT_DEFAULT);
-		obs_property_t *yt = obs_properties_add_bool(p, "youtube", "YouTube chat (signed in with OBSPETS)");
-		obs_property_set_long_description(yt, "Your own YouTube live chat, which OBSPETS reads while you're live.");
+		obs_property_t *yt = obs_properties_add_bool(p, "youtube", "YouTube chat (signed in with Sintools or OBSPETS)");
+		obs_property_set_long_description(yt, "Your own YouTube live chat, which Sintools or OBSPETS reads while you're live.");
 		obs_properties_add_int(p, "width", "Width", 100, 8192, 10);
 		obs_properties_add_int(p, "height", "Height", 50, 8192, 10);
 		obs_properties_add_bool(p, "test", "Made-up chat (for placing it and trying looks)");

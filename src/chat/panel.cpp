@@ -304,9 +304,11 @@ void Panel::Impl::build()
 		auto *r1 = new QHBoxLayout;
 		r1->setSpacing(6);
 		r1->addStretch(1);
-		auto *tw = button(welcome, "Sign in with Twitch"), *kk = button(welcome, "Sign in with Kick");
+		auto *tw = button(welcome, "Sign in with Twitch"), *kk = button(welcome, "Sign in with Kick"),
+		     *yt = button(welcome, "Sign in with YouTube");
 		r1->addWidget(tw);
 		r1->addWidget(kk);
+		r1->addWidget(yt);
 		r1->addStretch(1);
 		wl->addLayout(r1);
 		auto *r2 = new QHBoxLayout;
@@ -326,6 +328,7 @@ void Panel::Impl::build()
 		};
 		QObject::connect(tw, &QPushButton::clicked, w, [sign_in] { sign_in(si::TWITCH); });
 		QObject::connect(kk, &QPushButton::clicked, w, [sign_in] { sign_in(si::KICK); });
+		QObject::connect(yt, &QPushButton::clicked, w, [sign_in] { sign_in(si::YOUTUBE); });
 		QObject::connect(set, &QPushButton::clicked, w, [] { st::open_settings("chat"); });
 	}
 	welcome->hide();
