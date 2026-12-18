@@ -362,10 +362,12 @@ void Api::ban(const QString &room, const QString &user, int seconds, const QStri
 					sn["banDurationSeconds"] = seconds;
 				return QJsonObject{{"snippet", sn}};
 			},
-			[d2 = d, user, done](Answer a) {
+			[d2 = d, user, cid, done](Answer a) {
 				QString id = a.json.value("id").toString();
 				if (a.ok() && !id.isEmpty())
 					d2->yt_bans.insert(user, id);
+				if (a.ok())
+					yt::removed({}, cid);
 				done(a.error);
 			});
 		return;
@@ -456,7 +458,11 @@ void Api::remove(const QString &room, const QString &msg_id, std::function<void(
 	if (pf == YT) {
 		if (msg_id.isEmpty())
 			return done("no message");
-		call_(d, "DELETE", "liveChat/messages?id=" + enc(msg_id), [done](Answer a) { done(a.error); });
+		call_(d, "DELETE", "liveChat/messages?id=" + enc(msg_id), [msg_id, done](Answer a) {
+			if (a.ok())
+				yt::removed(msg_id);
+			done(a.error);
+		});
 		return;
 	}
 	who_(d, [d2 = d, pf, room, msg_id, done](const Me *me) {

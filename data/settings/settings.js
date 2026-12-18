@@ -205,16 +205,8 @@
 			<div class="set-hint"></div>
 			<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="YouTube chat"><span class="toggle-track"></span></label></div>`;
 		const hint = row.querySelector('.set-hint'), box = row.querySelector('input[type=checkbox]');
-		const STATE = {
-			on_air: 'live now', looking: 'waiting for the stream to go live', idle: 'shows once you go live',
-			quota: "paused: today's YouTube allowance is used up", not_enabled: "live streaming isn't on in YouTube Studio",
-			error: "can't reach YouTube right now",
-		};
-		const how = STATE[y.state] ? ` (${STATE[y.state]})` : '';
-		hint.textContent = !on ? 'Off.'
-			: !y.login ? "Sign in with YouTube above. Your own channel's live chat shows while you're live."
-			: y.reader === 'obspet' ? `Showing ${y.login}'s live chat, which OBSPETS reads${how}.` + (y.signedIn ? '' : ' Sign in with YouTube above to moderate and send.')
-			: `Showing ${y.login}'s live chat${how}.`;
+		hint.textContent = on && !y.signedIn ? 'Sign in with YouTube to moderate and send.' : '';
+		hint.hidden = !hint.textContent;
 		box.checked = on;
 		row.classList.toggle('off', !on);
 		box.onchange = () => change({ youtube: box.checked });

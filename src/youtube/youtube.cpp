@@ -266,6 +266,23 @@ struct JsonObjects {
 	}
 };
 
+// A message (mid) or everything a viewer (user_id) said is gone: off the recent lines, and struck in
+// every chat in OBS
+void gone(const std::string &mid, const std::string &user_id)
+{
+	{
+		std::lock_guard<std::mutex> g(g_m);
+		g_recent.erase(std::remove_if(g_recent.begin(), g_recent.end(),
+					      [&](const std::string &l) {
+						      return (!mid.empty() && l.find("\"id\":\"" + mid + "\"") != std::string::npos) ||
+							     (!user_id.empty() && l.find("\"uid\":\"" + user_id + "\"") != std::string::npos);
+					      }),
+			       g_recent.end());
+	}
+	ov::broadcast("youtube_gone",
+		      dump(QJsonObject{{"id", QString::fromStdString(mid)}, {"uid", QString::fromStdString(user_id)}}));
+}
+
 // One chat item. `old`: it came before this OBS was listening (the stream starts with the last
 // messages): chats show it, nothing counts it.
 void item(const QJsonObject &it, bool old)
@@ -314,21 +331,6 @@ void item(const QJsonObject &it, bool old)
 		}
 		ov::broadcast("youtube", "{\"lines\":[" + json + "]}");
 	};
-	auto gone = [&](const std::string &mid, const std::string &user_id) {
-		{
-			std::lock_guard<std::mutex> g(g_m);
-			g_recent.erase(std::remove_if(g_recent.begin(), g_recent.end(),
-						      [&](const std::string &l) {
-							      return (!mid.empty() && l.find("\"id\":\"" + mid + "\"") != std::string::npos) ||
-								     (!user_id.empty() &&
-								      l.find("\"uid\":\"" + user_id + "\"") != std::string::npos);
-						      }),
-				       g_recent.end());
-		}
-		ov::broadcast("youtube_gone", dump(QJsonObject{{"id", QString::fromStdString(mid)},
-							       {"uid", QString::fromStdString(user_id)}}));
-	};
-
 	if (type == "textMessageEvent") {
 		QString text = sn.value("textMessageDetails").toObject().value("messageText").toString();
 		line("chat", text.isEmpty() ? sn.value("displayMessage").toString() : text);
@@ -666,6 +668,12 @@ void on_signal(void *, calldata_t *cd)
 }
 
 } // namespace
+
+void removed(const QString &message_id, const QString &channel_id)
+{
+	if (!message_id.isEmpty() || !channel_id.isEmpty())
+		gone(message_id.toStdString(), channel_id.toStdString());
+}
 
 void start()
 {

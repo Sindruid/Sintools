@@ -41,6 +41,11 @@ std::string chat_id(bool fresh = false);
 int listen(std::function<void(const QString &call, const QJsonObject &args)> fn);
 void unlisten(int id);
 
+// A delete, ban or timeout made here went through (any thread): strike the message (message_id)
+// or all of a viewer's (channel_id, without the "y") in every chat in OBS. YouTube doesn't always
+// send its own event back to the channel that made it; when it does, the second strike changes nothing.
+void removed(const QString &message_id, const QString &channel_id = {});
+
 // "@someone" -> "someone" (YouTube shows handles with an @)
 QString plain_name(const QString &display);
 
