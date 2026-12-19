@@ -93,6 +93,12 @@ void ChatLook::read(obs_data_t *d)
 	rd(d, "me_color", me_color);
 	rd(d, "hide_users", hide_users);
 	hide_users = st::lower(hide_users);
+	rd(d, "hide_twitch", hide_twitch);
+	hide_twitch = st::lower(hide_twitch);
+	rd(d, "hide_kick", hide_kick);
+	hide_kick = st::lower(hide_kick);
+	rd(d, "hide_youtube", hide_youtube);
+	hide_youtube = st::lower(hide_youtube);
 	rd(d, "hide_commands", hide_commands);
 	rd(d, "hide_links", hide_links);
 	rd(d, "words", words);
@@ -145,6 +151,9 @@ void ChatLook::write(obs_data_t *d) const
 	obs_data_set_bool(d, "replies", replies);
 	obs_data_set_bool(d, "me_color", me_color);
 	obs_data_set_string(d, "hide_users", hide_users.c_str());
+	obs_data_set_string(d, "hide_twitch", hide_twitch.c_str());
+	obs_data_set_string(d, "hide_kick", hide_kick.c_str());
+	obs_data_set_string(d, "hide_youtube", hide_youtube.c_str());
 	obs_data_set_bool(d, "hide_commands", hide_commands);
 	obs_data_set_bool(d, "hide_links", hide_links);
 	obs_data_set_string(d, "words", words.c_str());
@@ -193,6 +202,9 @@ std::string ChatLook::paint_key() const
 	ChatLook k = *this;
 	// (these change which lines show, or how the list moves, not how a line is drawn)
 	k.hide_users.clear();
+	k.hide_twitch.clear();
+	k.hide_kick.clear();
+	k.hide_youtube.clear();
 	k.hide_commands = k.hide_links = false;
 	k.words.clear();
 	k.max = k.fade = 0;

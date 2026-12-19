@@ -264,6 +264,11 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .cl-shared { margin: 0 0 10px; padding: 7px 10px; border: 1px solid var(--line2); background: var(--well); font-size: 12.5px; }
 .cl-shared b { color: var(--text, inherit); }
 .cl-prev .al-prev-img { min-height: 320px; }
+.cl-target { margin: 10px 0; }
+.cl-target > .set { border-top: 0; padding-top: 0; }
+.cl-target .seg { flex-wrap: wrap; }
+.cl-target .seg button.live::before { content: "\25CF"; margin-right: 6px; color: var(--accent); font-size: 9px; vertical-align: 1px; }
+.cl-own { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line2); background: var(--well); font-size: 12.5px; }
 #clRows .set:first-of-type { border-top: 1px solid var(--line); padding-top: 11px; }
 #clRows .set[hidden] { display: none; }
 #clRows input[type=text] { width: 100%; }

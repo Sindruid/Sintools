@@ -116,7 +116,10 @@ const Key KEYS[] = {
 	{"thirdPartyEmotes", BOOL, "true", 0, 0, nullptr}, // 7TV, BTTV, FFZ
 	{"animatedEmotes", BOOL, "true", 0, 0, nullptr},
 	{"textSize", INT, "13", 11, 18, nullptr},
-	{"hide", TEXT, "\"\"", 0, 1000, "names"},          // users whose messages don't show
+	{"hide", TEXT, "\"\"", 0, 1000, "names"},          // users whose messages don't show, on any platform
+	{"hideTwitch", TEXT, "\"\"", 0, 1000, "names"},    // ... on that platform only
+	{"hideKick", TEXT, "\"\"", 0, 1000, "names"},
+	{"hideYoutube", TEXT, "\"\"", 0, 1000, "names"},
 	{"maxLines", INT, "150", 20, 1000, nullptr},
 	{"scroll", NUM, "2.5", 0.5, 10, nullptr},
 	{"activity", BOOL, "false", 0, 0, nullptr},        // the activity feed
@@ -599,11 +602,13 @@ std::string stream_to_look(obs_data_t *in)
 
 } // namespace
 
-// for the page: the shared look, and who shares it ({look, shared: "OBSPETS" | ""})
+// for the page: the shared look, who shares it, and every chat in OBS (those with a look of their own
+// carry it): {look, shared: "OBSPETS" | "", sources: [...]}
 std::string chat_look_state()
 {
 	return "{\"look\":" + ov::shared_look_json() + ",\"shared\":" +
-	       jstr(ov::other_loaded() ? ov::other_title() : std::string()) + "}";
+	       jstr(ov::other_loaded() ? ov::other_title() : std::string()) + ",\"sources\":" + ov::chat_sources_json() +
+	       "}";
 }
 
 void chat_look_seed()
@@ -1139,6 +1144,9 @@ std::string screenchat_config()
 	bool emotes = s && obs_data_get_bool(s.get(), "thirdPartyEmotes");
 	return "{\"twitch\":" + jstr(tw) + ",\"kick\":" + jstr(k) + ",\"kickInfo\":" + (k.empty() ? "null" : kick_info(k)) +
 	       ",\"emotes\":" + (emotes ? "true" : "false") + ",\"hide\":" + jstr(s ? str(s.get(), "hide") : "") +
+	       ",\"hideTwitch\":" + jstr(s ? str(s.get(), "hideTwitch") : "") +
+	       ",\"hideKick\":" + jstr(s ? str(s.get(), "hideKick") : "") +
+	       ",\"hideYoutube\":" + jstr(s ? str(s.get(), "hideYoutube") : "") +
 	       ",\"look\":" + overlay_look_json(true) + "}";
 }
 
@@ -1220,6 +1228,16 @@ HttpResp settings_api(const HttpReq &r)
 	}
 	if (r.method != "POST")
 		return json_resp("{\"error\":\"method\"}", 405);
+	if (p == "/settings/api/chatlook" && !r.q("src").empty()) { // ?src=<a chat with its own look>[&do=share|follow]
+		std::string src = r.q("src"), what = r.q("do");
+		bool ok = what == "share"    ? ov::source_follow(src, true)
+			  : what == "follow" ? ov::source_follow(src, false)
+			  : r.body == "reset" ? ov::reset_source_look(src)
+					      : ov::patch_source_look(src, r.body);
+		if (!ok)
+			return json_resp("{\"error\":\"That chat isn't in OBS any more.\"}", 404);
+		return json_resp("{\"ok\":true,\"chatLook\":" + chat_look_state() + "}");
+	}
 	if (p == "/settings/api/chatlook") { // look keys (look.hpp), any of them
 		if (r.body == "reset") {
 			ov::patch_shared_look(ov::ChatLook::defaults().json());

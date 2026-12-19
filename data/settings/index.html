@@ -199,10 +199,26 @@
 				<div class="set-hint">A line with any of these gets an amber background. Words or phrases, separated by commas. Lines that mention you are always highlighted.</div>
 				<div class="ctl"><input type="text" placeholder="giveaway, clip it" spellcheck="false" autocomplete="off" aria-label="Highlight words"></div>
 			</div>
+			<p class="muted small pane-intro" style="margin-top:12px">Hidden users: their messages don't show in Chat+. Names, separated by commas. Your stream's chat has its own list, under <b>Chat overlays → Filters</b>, so you can hide someone on stream and still see them here.</p>
 			<div class="set wide" data-k="hide">
-				<div class="set-name">Hidden users</div>
-				<div class="set-hint">Names, separated by commas. Their messages don't show. Bots never set off the chat sound anyway.</div>
-				<div class="ctl"><input type="text" placeholder="nightbot, streamelements" spellcheck="false" autocomplete="off" aria-label="Hidden users"></div>
+				<div class="set-name">Hidden users · every platform</div>
+				<div class="set-hint">Bots never set off the chat sound anyway.</div>
+				<div class="ctl"><input type="text" placeholder="nightbot, streamelements" spellcheck="false" autocomplete="off" aria-label="Hidden users on every platform"></div>
+			</div>
+			<div class="set wide" data-k="hideTwitch">
+				<div class="set-name">Hidden on Twitch</div>
+				<div class="set-hint">Only their Twitch messages.</div>
+				<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" aria-label="Hidden users on Twitch"></div>
+			</div>
+			<div class="set wide" data-k="hideKick">
+				<div class="set-name">Hidden on Kick</div>
+				<div class="set-hint">Only their Kick messages.</div>
+				<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" aria-label="Hidden users on Kick"></div>
+			</div>
+			<div class="set wide" data-k="hideYoutube">
+				<div class="set-name">Hidden on YouTube</div>
+				<div class="set-hint">Only their YouTube messages. Their handle, with or without the @.</div>
+				<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" aria-label="Hidden users on YouTube"></div>
 			</div>
 		</section>
 
@@ -219,9 +235,22 @@
 			<div data-pane="stream">
 				<p class="muted small pane-intro">For every <b>Sintools Chat</b> source (in OBS: <b>+</b> under Sources). Every one of them looks like this, unless you untick <b>Use the shared look</b> in its Properties. No browser: Sintools draws it. <span id="ovShared"></span></p>
 				<p class="cl-shared" id="clShared" hidden></p>
+				<div class="cl-target" id="clTarget" hidden>
+					<div class="set wide">
+						<div class="set-name">Which chat</div>
+						<div class="set-hint" id="clTargetHint"></div>
+						<div class="ctl seg" id="clTargetPick" role="radiogroup" aria-label="Which chat's look to change"></div>
+					</div>
+					<div class="cl-own" id="clOwn" hidden>
+						<span id="clOwnText"></span>
+						<span class="grow"></span>
+						<button type="button" class="small" id="clShare" title="This chat's look becomes the shared look, and it uses the shared look from now on">Make this the shared look</button>
+						<button type="button" class="small ghost" id="clFollow" title="This chat drops its own look and uses the shared look">Use the shared look</button>
+					</div>
+				</div>
 				<div class="al-prev cl-prev">
 					<div class="al-prev-bar">
-						<span class="muted small">Made-up chat in this look</span>
+						<span class="muted small" id="clPrevLabel">Made-up chat in this look</span>
 						<span class="grow"></span>
 						<button type="button" class="small" id="clReset" title="Every look setting back to how it came">Reset the look</button>
 					</div>

@@ -192,16 +192,41 @@ void Mine::set(const QStringList &l)
 						     QRegularExpression::CaseInsensitiveOption);
 }
 
-void Filter::set(const ChatLook &L)
+namespace {
+QSet<QString> name_set(const std::string &list)
 {
-	hide_users.clear();
-	for (const QString &u : QString::fromStdString(L.hide_users).toLower().split(',', Qt::SkipEmptyParts)) {
+	QSet<QString> out;
+	for (const QString &u : QString::fromStdString(list).toLower().split(',', Qt::SkipEmptyParts)) {
 		QString t = u.trimmed();
 		if (t.startsWith('@'))
 			t.remove(0, 1);
 		if (!t.isEmpty())
-			hide_users.insert(t);
+			out.insert(t);
 	}
+	return out;
+}
+} // namespace
+
+bool Filter::hides(const QString &platform, const QString &login, const QString &name) const
+{
+	QString n = name.toLower();
+	if (n.startsWith('@'))
+		n.remove(0, 1);
+	const QSet<QString> &pf = platform == QLatin1String("kick")      ? hide_kick
+				 : platform == QLatin1String("youtube") ? hide_youtube
+									: hide_twitch;
+	for (const QSet<QString> *s : {&hide_users, &pf})
+		if (s->contains(login) || (!n.isEmpty() && s->contains(n)))
+			return true;
+	return false;
+}
+
+void Filter::set(const ChatLook &L)
+{
+	hide_users = name_set(L.hide_users);
+	hide_twitch = name_set(L.hide_twitch);
+	hide_kick = name_set(L.hide_kick);
+	hide_youtube = name_set(L.hide_youtube);
 	QStringList w;
 	for (const QString &x : QString::fromStdString(L.words).split(',', Qt::SkipEmptyParts))
 		if (!x.trimmed().isEmpty())
@@ -224,7 +249,7 @@ std::optional<ChatParts> chat_parts(const cp::Msg &m, const Room &room, const Ch
 	}
 	p.login = (m.tag("login").isEmpty() ? m.nick : m.tag("login")).toLower();
 	p.name = m.tag("display-name").isEmpty() ? m.nick : m.tag("display-name");
-	if (f.hide_users.contains(p.login) || f.hide_users.contains(p.name.toLower()))
+	if (f.hides(m.platform, p.login, p.name))
 		return std::nullopt;
 	if (L.hide_commands && text.startsWith('!'))
 		return std::nullopt;

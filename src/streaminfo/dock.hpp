@@ -49,6 +49,7 @@ private:
 	QCheckBox *on[PF_COUNT] = {};
 	QToolButton *warn[PF_COUNT] = {}; // under each tick: updated, but with a note (hover; click: dismiss or mute)
 	QStringList warn_kinds[PF_COUNT]; // the note kinds the shown warning is about
+	QString warn_text[PF_COUNT];      // what the shown warning says (also at the top of its menu)
 	QStringList muted_notes;          // "youtube:yt_category", ...: never warned about (streaminfo.json)
 	QPushButton *apply_btn = nullptr;
 	ElideLabel *status = nullptr;

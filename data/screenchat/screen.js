@@ -43,7 +43,7 @@
 	}
 
 	const BOTS = "nightbot,streamelements,streamlabs,moobot,fossabot,wizebot,sery_bot,soundalerts,botrix,kickbot";
-	let hide = new Set(BOTS.split(","));
+	let hide = new Set(BOTS.split(",")), hidePf = {}; // every platform; { twitch, kick, youtube }: that one only
 	let extraOn = true;
 	let both = false;
 
@@ -179,7 +179,8 @@
 	function onMessage(m) {
 		const platform = m.platform || "twitch";
 		if (m.cmd === "PRIVMSG") {
-			if (hide.has(String(m.nick).toLowerCase())) return;
+			const who = String(m.nick).toLowerCase();
+			if (hide.has(who) || hidePf[platform]?.has(who)) return;
 			if (!showCommands && m.text.startsWith("!")) return;
 			add(build(m));
 		} else if (m.cmd === "ROOMSTATE" && m.tags["room-id"]) {
@@ -199,7 +200,9 @@
 	const chats = c => `${c.twitch || ""}|${c.kick || ""}|${!!c.emotes}|${!!c.kickInfo}`;
 
 	function applyHide(c) {
-		hide = new Set([...BOTS.split(","), ...String(c.hide || "").toLowerCase().split(",")].filter(Boolean));
+		const names = s => String(s || "").toLowerCase().split(",").map(x => x.trim().replace(/^@/, "")).filter(Boolean);
+		hide = new Set([...BOTS.split(","), ...names(c.hide)]);
+		hidePf = { twitch: new Set(names(c.hideTwitch)), kick: new Set(names(c.hideKick)), youtube: new Set(names(c.hideYoutube)) };
 	}
 
 	function startTest() {

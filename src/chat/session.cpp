@@ -194,9 +194,21 @@ Session::Session(Panel::Impl *u) : ui(u), S(u->S)
 	if (!hl.isEmpty())
 		hl_re = QRegularExpression("(?<![\\p{L}\\p{N}_])(?:" + hl.join('|') + ")(?![\\p{L}\\p{N}_])",
 					   QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
-	for (const QString &h : S.value("hide").toString().toLower().split(','))
-		if (!h.trimmed().isEmpty())
-			hide.insert(h.trimmed());
+	auto names = [this](const char *k) {
+		QSet<QString> out;
+		for (QString h : S.value(k).toString().toLower().split(',')) {
+			h = h.trimmed();
+			if (h.startsWith('@'))
+				h.remove(0, 1);
+			if (!h.isEmpty())
+				out.insert(h);
+		}
+		return out;
+	};
+	hide = names("hide");
+	hide_twitch = names("hideTwitch");
+	hide_kick = names("hideKick");
+	hide_youtube = names("hideYoutube");
 	MAX = std::max(20, S.value("maxLines").toInt(150));
 	scale = qApp->devicePixelRatio() > 1.25 ? 2 : 1;
 	QString tc = S.value("twitchChannel").toString(), kch = S.value("kickChannel").toString();
@@ -941,6 +953,19 @@ void Session::chatted(const QString &login, const QString &display)
 
 // ------------------------------------------------------------------ chat
 
+// a chatter in "Hidden users": on every platform, or on the message's
+bool Session::hidden(const Msg &m, const QString &login) const
+{
+	QString l = login.toLower(), name = m.tag("display-name").toLower();
+	if (name.startsWith('@'))
+		name.remove(0, 1);
+	const QSet<QString> &pf = m.kick() ? hide_kick : m.youtube() ? hide_youtube : hide_twitch;
+	for (const QSet<QString> *s : {&hide, &pf})
+		if ((!l.isEmpty() && s->contains(l)) || (!name.isEmpty() && s->contains(name)))
+			return true;
+	return false;
+}
+
 void Session::on_message(const Msg &m)
 {
 	const bool kick = m.kick();
@@ -948,7 +973,7 @@ void Session::on_message(const Msg &m)
 	if (cmd == "PRIVMSG") {
 		if (!kick && !m.tag("room-id").isEmpty() && room_id.isEmpty())
 			set_room(m.tag("room-id"));
-		if (hide.contains(m.nick.toLower()))
+		if (hidden(m, m.nick))
 			return;
 		if (m.youtube() && !m.tag("id").isEmpty()) {
 			if (yt_ids.size() > 5000)
@@ -959,7 +984,7 @@ void Session::on_message(const Msg &m)
 		heard(m);
 		chatted((m.tag("login").isEmpty() ? m.nick : m.tag("login")).toLower(), m.tag("display-name"));
 	} else if (cmd == "USERNOTICE") { // subs, gifts, raids, announcements
-		if (hide.contains(m.tag("login").toLower()))
+		if (hidden(m, m.tag("login")))
 			return;
 		QString id = m.tag("msg-id");
 		QString notice = !m.tag("system-msg").isEmpty() ? m.tag("system-msg")
@@ -997,7 +1022,7 @@ void Session::on_message(const Msg &m)
 				(m.text.isEmpty() ? QString("someone") : m.text),
 			"kick"));
 	} else if (cmd == "REDEEM") { // Kick: a channel-point reward
-		if (hide.contains(m.tag("login").toLower()))
+		if (hidden(m, m.tag("login")))
 			return;
 		Msg x = m;
 		x.cmd = "PRIVMSG";
@@ -1192,12 +1217,8 @@ void Session::heard(const Msg &m)
 	qint64 at = chat_live ? now_ms() : m.tag("tmi-sent-ts").toLongLong();
 	if (!chat_live && !at)
 		at = m.tag("rm-received-ts").toLongLong();
-	auto same = [](QString a, QString b) {
-		return !a.isEmpty() && !b.isEmpty() && a.replace('_', '-') == b.replace('_', '-');
-	};
-	QString me_login = mod->me() ? mod->me()->login.toLower() : QString();
-	bool mine = same(channel, login) || same(kick_channel, login) || same(me_login, login) || same(own_youtube, login);
-	if (chat_live && !mine && snd_mode != "off" && snd_vol > 0 &&
+	// your own messages chime too (by request), so a test message or a mod-account line is heard
+	if (chat_live && snd_mode != "off" && snd_vol > 0 &&
 	    (snd_mode == "all" ? at - last_chime >= 3000 : at - last_chat >= (qint64)snd_quiet * 1000)) {
 		last_chime = at;
 		chime();

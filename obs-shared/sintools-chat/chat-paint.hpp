@@ -54,7 +54,10 @@ struct Mine {
 
 // The filters and the look: a chat message -> what to draw, or nothing (hidden).
 struct Filter {
-	QSet<QString> hide_users;
+	QSet<QString> hide_users;                           // every platform
+	QSet<QString> hide_twitch, hide_kick, hide_youtube; // that platform only
+	// platform: the message's ("twitch", "kick", "youtube"; "test", the made-up chat, counts as Twitch)
+	bool hides(const QString &platform, const QString &login, const QString &name) const;
 	QRegularExpression words;
 	bool mask = false;
 	void set(const ChatLook &L);

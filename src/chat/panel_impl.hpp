@@ -130,7 +130,9 @@ struct Session : std::enable_shared_from_this<Session> {
 	// what the settings say
 	bool animated = true, show_time = true, clock24 = false;
 	QRegularExpression hl_re;
-	QSet<QString> hide;
+	QSet<QString> hide;                                 // hidden chatters, every platform
+	QSet<QString> hide_twitch, hide_kick, hide_youtube; // ... that platform only
+	bool hidden(const Msg &m, const QString &login) const;
 	int MAX = 150, scale = 1;
 	QString channel, kick_channel;
 	bool twitch_wanted = false, twitch_on = false, kick_on = false, multi = false;

@@ -522,7 +522,28 @@
 	// One look for every Sintools Chat in OBS (look.json in OBS's plugin_config/sintools-chat/), the
 	// same one OBSPETS' settings change when OBSPETS is installed. Colors are OBS's (0xAABBGGRR).
 	let cl = null, clBusy = 0, clChain = Promise.resolve(), clTab = 'look', clPrevTimer = null, clPrevSeq = 0;
+	// Whose look the page changes: '' the shared one, or the name of a chat in OBS with a look of its
+	// own ("Use the shared look" unticked, as OBSPETS' old chats are). null: not picked yet; the
+	// first state picks the chat that's on stream.
+	let clSrc = null;
 	try { clTab = localStorage.getItem('chatLookTab') || 'look'; } catch { /* no storage */ }
+	const clSources = () => state.chatLook?.sources || [];
+	const clOwnSources = () => clSources().filter(s => !s.follow && s.look);
+	// the look being changed, from a chatLook state ({look, shared, sources})
+	function clLookOf(st) {
+		if (!st) return null;
+		if (clSrc === null) { // first time: the one on stream
+			const own = (st.sources || []).filter(s => !s.follow && s.look), follow = (st.sources || []).filter(s => s.follow);
+			const live = own.find(s => s.active) || own.find(s => s.showing);
+			clSrc = live && !follow.some(s => s.active) ? live.name : own.length && !follow.length ? own[0].name : '';
+		}
+		if (clSrc) {
+			const s = (st.sources || []).find(x => x.name === clSrc && !x.follow && x.look);
+			if (s) return s.look;
+			clSrc = ''; // (gone, or it follows the shared look now)
+		}
+		return st.look;
+	}
 	const custom = () => cl?.theme === 'custom';
 	// [key, kind, name, hint, extra]: seg "v:Label,...", range [min, max, step, unit], toggle, color, alpha, text
 	const CL_ROWS = {
@@ -575,7 +596,10 @@
 			['history', 'toggle', 'Last messages when it starts', 'The chat shows the channel\'s last few messages when OBS opens, instead of starting empty.'],
 		],
 		filters: [
-			['hide_users', 'text', 'Hide these chatters', 'Comma separated: bots, usually.'],
+			['hide_users', 'text', 'Hide these chatters · every platform', 'Comma separated: bots, usually. Only on stream: Chat+ keeps its own list, so you still see them there.'],
+			['hide_twitch', 'text', 'Hide on Twitch', 'Only their Twitch messages.'],
+			['hide_kick', 'text', 'Hide on Kick', 'Only their Kick messages.'],
+			['hide_youtube', 'text', 'Hide on YouTube', 'Only their YouTube messages. Their handle, with or without the @.'],
 			['hide_commands', 'toggle', 'Hide !commands', 'Messages that start with !, like !discord.'],
 			['hide_links', 'toggle', 'Hide messages with links', ''],
 			['words', 'text', 'Words', 'Comma separated. Messages with them are hidden, or the words are turned into ***.'],
@@ -596,8 +620,8 @@
 		clBusy++;
 		clChain = clChain.then(async () => {
 			try {
-				const j = await api('chatlook', { method: 'POST', body: patch });
-				if (clBusy === 1 && j.chatLook) { cl = j.chatLook.look; state.chatLook = j.chatLook; }
+				const j = await api('chatlook', { method: 'POST', body: patch, query: clSrc ? { src: clSrc } : {} });
+				if (clBusy === 1 && j.chatLook) { state.chatLook = j.chatLook; cl = clLookOf(j.chatLook); }
 				saved('ok', 'Saved');
 			} catch (e) {
 				saved('err', e.status ? 'Not saved' : "Can't reach OBS");
@@ -699,10 +723,54 @@
 		box.append(dl);
 	}
 
+	function renderTarget() {
+		const own = clOwnSources(), box = $('#clTarget');
+		box.hidden = !own.length;
+		if (!own.length) return;
+		const follow = clSources().filter(s => s.follow);
+		const pick = $('#clTargetPick');
+		const opts = [['', 'Shared look'], ...own.map(s => [s.name, s.name])];
+		if (pick.dataset.opts !== JSON.stringify(opts)) {
+			pick.dataset.opts = JSON.stringify(opts);
+			pick.textContent = '';
+			for (const [v, label] of opts) {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.dataset.v = v;
+				b.textContent = label;
+				b.onclick = () => {
+					if (clSrc === v || clBusy) return;
+					clSrc = v;
+					cl = clLookOf(state.chatLook);
+					renderChatLook();
+					clPreview(0);
+				};
+				pick.append(b);
+			}
+		}
+		for (const b of pick.querySelectorAll('button')) {
+			const s = own.find(x => x.name === b.dataset.v);
+			b.classList.toggle('on', b.dataset.v === (clSrc || ''));
+			b.title = s ? (s.active ? 'On stream now. ' : '') + 'Has a look of its own' : 'For every chat with "Use the shared look" ticked';
+			b.classList.toggle('live', !!s?.active);
+		}
+		const names = l => l.map(s => s.name).join(', ');
+		$('#clTargetHint').textContent = clSrc
+			? `${clSrc} has a look of its own (in OBS, "Use the shared look" is unticked in its Properties). What you change here changes only it.`
+			: follow.length ? `The shared look: ${names(follow)} use${follow.length === 1 ? 's' : ''} it. ${names(own)} ${own.length === 1 ? 'has' : 'have'} a look of ${own.length === 1 ? 'its' : 'their'} own: pick ${own.length === 1 ? 'it' : 'one'} to change ${own.length === 1 ? 'it' : 'that'}.`
+				: `No chat in OBS uses the shared look yet. ${names(own)} ${own.length === 1 ? 'has' : 'have'} a look of ${own.length === 1 ? 'its' : 'their'} own: pick ${own.length === 1 ? 'it' : 'one'} to change what's on stream.`;
+		$('#clOwn').hidden = !clSrc;
+		if (clSrc) $('#clOwnText').textContent = follow.length
+			? `Make ${clSrc}'s look the shared one (${names(follow)} change${follow.length === 1 ? 's' : ''} to it too), or have it use the shared look.`
+			: `Make this the shared look, so every new Sintools Chat${state.chatLook?.shared ? ' and OBSPETS' : ''} uses it too.`;
+		$('#clPrevLabel').textContent = clSrc ? `Made-up chat in ${clSrc}'s look` : 'Made-up chat in the shared look';
+	}
+
 	function renderChatLook() {
 		const look = cl;
+		renderTarget();
 		const sh = state.chatLook?.shared;
-		$('#clShared').hidden = !sh;
+		$('#clShared').hidden = !sh || !!clSrc;
 		if (sh) $('#clShared').innerHTML = `<b>Shared with ${sh}.</b> ${sh}'s settings change this same look: a change here shows there too, and on every chat either one draws.`;
 		for (const b of $$('#clTabs button')) {
 			const on = b.dataset.tab === clTab;
@@ -735,12 +803,30 @@
 				renderChatLook();
 			};
 		}
-		$('#clReset').onclick = async () => {
-			if (!confirm('Put the chat look back to how it came? Every Sintools Chat that uses the shared look changes.')) return;
+		const follow = async (share) => {
+			const name = clSrc;
+			if (!name || clBusy) return;
+			const others = clSources().filter(s => s.follow).map(s => s.name);
+			if (share && others.length && !confirm(`Make ${name}'s look the shared look? ${others.join(', ')} change${others.length === 1 ? 's' : ''} to it too.`)) return;
+			if (!share && !confirm(`${name} drops its own look and uses the shared look. Go ahead?`)) return;
 			try {
-				const r = await fetch(`/settings/api/chatlook?${new URLSearchParams({ k: KEY })}`, { method: 'POST', body: 'reset' });
+				const j = await api('chatlook', { method: 'POST', query: { src: name, do: share ? 'share' : 'follow' } });
+				clSrc = '';
+				if (j.chatLook) { state.chatLook = j.chatLook; cl = clLookOf(j.chatLook); }
+				renderChatLook();
+				clPreview(0);
+				toast(share ? `${name}'s look is the shared look now.` : `${name} uses the shared look now.`);
+			} catch (e) { toast(e.status ? e.message : "Can't reach OBS", true); }
+		};
+		$('#clShare').onclick = () => follow(true);
+		$('#clFollow').onclick = () => follow(false);
+		$('#clReset').onclick = async () => {
+			const name = clSrc;
+			if (!confirm(name ? `Put ${name}'s look back to how it came?` : 'Put the chat look back to how it came? Every Sintools Chat that uses the shared look changes.')) return;
+			try {
+				const r = await fetch(`/settings/api/chatlook?${new URLSearchParams({ k: KEY, ...(name ? { src: name } : {}) })}`, { method: 'POST', body: 'reset' });
 				const j = await r.json();
-				if (j.chatLook) { cl = j.chatLook.look; state.chatLook = j.chatLook; }
+				if (j.chatLook) { state.chatLook = j.chatLook; cl = clLookOf(j.chatLook); }
 				renderChatLook();
 				clPreview(0);
 				toast('The chat look is back to how it came.');
@@ -1336,7 +1422,7 @@
 			renderOverlay();
 			if (!clBusy && state.chatLook) {
 				const was = JSON.stringify(cl);
-				cl = state.chatLook.look;
+				cl = clLookOf(state.chatLook);
 				if (JSON.stringify(cl) !== was) clPreview(was === 'null' ? 0 : 120); // (changed in OBSPETS too)
 			}
 			renderChatLook();

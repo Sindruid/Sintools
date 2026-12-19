@@ -1624,7 +1624,10 @@ struct ChatSrc {
 		obs_property_list_add_string(an, "Pop in", "pop");
 		obs_property_list_add_string(an, "Just appear", "none");
 		obs_properties_add_bool(what, "history", "Show the last messages when it starts");
-		obs_properties_add_text(what, "hide_users", "Hide these chatters (comma separated)", OBS_TEXT_DEFAULT);
+		obs_properties_add_text(what, "hide_users", "Hide these chatters, every platform (comma separated)", OBS_TEXT_DEFAULT);
+		obs_properties_add_text(what, "hide_twitch", "Hide on Twitch only", OBS_TEXT_DEFAULT);
+		obs_properties_add_text(what, "hide_kick", "Hide on Kick only", OBS_TEXT_DEFAULT);
+		obs_properties_add_text(what, "hide_youtube", "Hide on YouTube only", OBS_TEXT_DEFAULT);
 		obs_properties_add_bool(what, "hide_commands", "Hide !commands");
 		obs_properties_add_bool(what, "hide_links", "Hide messages with links");
 		obs_properties_add_text(what, "words", "Words (comma separated)", OBS_TEXT_DEFAULT);
@@ -1887,24 +1890,118 @@ void engine_unload()
 	account_unload();
 }
 
+namespace {
+
+// Every Sintools Chat in OBS, whichever plugin draws it (OBSPETS draws "obspet_chat"), by its settings
+// only: the other plugin's sources aren't this plugin's ChatSrc.
+std::vector<obs_source_t *> all_chats() // (each one a ref: release it)
+{
+	std::vector<obs_source_t *> out;
+	obs_enum_sources(
+		[](void *p, obs_source_t *s) {
+			if (is_chat(obs_source_get_unversioned_id(s)))
+				if (obs_source_t *r = obs_source_get_ref(s))
+					static_cast<std::vector<obs_source_t *> *>(p)->push_back(r);
+			return true;
+		},
+		&out);
+	return out;
+}
+
+obs_source_t *chat_by_name(const std::string &name) // a ref, or null
+{
+	obs_source_t *s = name.empty() ? nullptr : obs_get_source_by_name(name.c_str());
+	if (s && !is_chat(obs_source_get_unversioned_id(s))) {
+		obs_source_release(s);
+		s = nullptr;
+	}
+	return s;
+}
+
+ChatLook own_look(obs_source_t *src) // its own look's keys (its defaults included: the old chat's are its own)
+{
+	st::Data s(obs_source_get_settings(src));
+	ChatLook L = ChatLook::defaults();
+	L.read(s.get());
+	return L;
+}
+
+} // namespace
+
 std::string chat_sources_json()
 {
-	QJsonArray arr;
+	std::map<obs_source_t *, std::string> status; // (this plugin's own know theirs)
 	each_src([&](ChatSrc &c) {
-		st::Data s(obs_source_get_settings(c.self));
-		std::string status;
-		{
-			std::lock_guard<std::mutex> g(c.sh->mu);
-			status = c.sh->status;
-		}
-		const char *name = obs_source_get_name(c.self);
-		arr.append(QJsonObject{{"name", QString::fromUtf8(name ? name : "")},
-				       {"id", QString::fromUtf8(obs_source_get_unversioned_id(c.self))},
-				       {"follow", obs_data_get_bool(s.get(), "follow")},
-				       {"active", obs_source_active(c.self)},
-				       {"status", QString::fromStdString(status)}});
+		std::lock_guard<std::mutex> g(c.sh->mu);
+		status[c.self] = c.sh->status;
 	});
+	QJsonArray arr;
+	for (obs_source_t *src : all_chats()) {
+		st::Data s(obs_source_get_settings(src));
+		const char *name = obs_source_get_name(src);
+		bool follow = obs_data_get_bool(s.get(), "follow");
+		QJsonObject o{{"name", QString::fromUtf8(name ? name : "")},
+			      {"id", QString::fromUtf8(obs_source_get_unversioned_id(src))},
+			      {"follow", follow},
+			      {"active", obs_source_active(src)},
+			      {"showing", obs_source_showing(src)},
+			      {"status", QString::fromStdString(status.count(src) ? status[src] : std::string())}};
+		if (!follow)
+			o.insert("look", jobj(own_look(src).json()));
+		arr.append(o);
+		obs_source_release(src);
+	}
 	return QJsonDocument(arr).toJson(QJsonDocument::Compact).toStdString();
+}
+
+bool patch_source_look(const std::string &name, const std::string &patch)
+{
+	obs_source_t *src = chat_by_name(name);
+	if (!src)
+		return false;
+	st::Data p = st::data_json(patch);
+	bool ok = (bool)p;
+	if (ok) {
+		ChatLook L = own_look(src);
+		L.read(p.get());
+		st::Data d = st::data_new();
+		L.write(d.get());
+		obs_source_update(src, d.get());
+	}
+	obs_source_release(src);
+	return ok;
+}
+
+bool reset_source_look(const std::string &name)
+{
+	obs_source_t *src = chat_by_name(name);
+	if (!src)
+		return false;
+	{
+		st::Data s(obs_source_get_settings(src));
+		st::Data keys = st::data_new();
+		ChatLook::defaults().write(keys.get());
+		for (obs_data_item_t *it = obs_data_first(keys.get()); it; obs_data_item_next(&it))
+			obs_data_unset_user_value(s.get(), obs_data_item_get_name(it)); // (back to its own defaults)
+	}
+	st::Data none = st::data_new();
+	obs_source_update(src, none.get());
+	obs_source_release(src);
+	return true;
+}
+
+bool source_follow(const std::string &name, bool take_its_look)
+{
+	obs_source_t *src = chat_by_name(name);
+	if (!src)
+		return false;
+	if (take_its_look)
+		patch_shared_look(own_look(src).json());
+	st::Data d = st::data_new();
+	obs_data_set_bool(d.get(), "follow", true);
+	obs_source_update(src, d.get());
+	obs_source_release(src);
+	return true;
 }
 
 bool chat_preview_png(const std::string &look_json, int w, int h, std::string &png, bool &pending)

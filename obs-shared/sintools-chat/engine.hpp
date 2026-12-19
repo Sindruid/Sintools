@@ -57,7 +57,14 @@ bool is_chat(const char *source_id); // any of the three
 // JSON (look.hpp's keys) drawn as a still of made-up chat, `w` x `h`, as PNG. pending: some
 // pictures are still loading (ask again in a moment).
 bool chat_preview_png(const std::string &look_json, int w, int h, std::string &png, bool &pending);
-// Every Sintools Chat in OBS this plugin draws: [{name, id, follow, active, status}] (UI thread)
+// Every Sintools Chat in OBS, either plugin's: [{name, id, follow, active, showing, status, look}]. `look`
+// (its own look's keys) only when it doesn't follow the shared look; `status` only for this plugin's.
 std::string chat_sources_json();
+// A chat with a look of its own ("follow" off), by its source name: `patch` (look keys) into it; its
+// own look back to its defaults; or it uses the shared look from now on, with `take_its_look` making
+// its look the shared one first (every chat that follows changes to it). False: no such chat.
+bool patch_source_look(const std::string &name, const std::string &patch);
+bool reset_source_look(const std::string &name);
+bool source_follow(const std::string &name, bool take_its_look);
 
 } // namespace ov

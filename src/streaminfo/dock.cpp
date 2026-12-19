@@ -29,6 +29,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 #include <algorithm>
 
@@ -184,6 +185,17 @@ Dock::Dock()
 		warn[pf]->hide();
 		connect(warn[pf], &QToolButton::clicked, this, [this, pf] {
 			QMenu m(this);
+			// what the warning is, first, so a click tells it without hovering
+			auto *text = new QLabel(warn_text[pf], &m);
+			text->setWordWrap(true);
+			text->setTextFormat(Qt::PlainText);
+			text->setContentsMargins(10, 6, 10, 6);
+			text->setMinimumWidth(std::min(300, std::max(160, text->sizeHint().width())));
+			text->setMaximumWidth(300);
+			auto *info = new QWidgetAction(&m);
+			info->setDefaultWidget(text);
+			m.addAction(info);
+			m.addSeparator();
 			m.addAction("Dismiss", this, [this, pf] { set_warning(pf, QString()); });
 			m.addAction("Don't warn me about this again", this, [this, pf] {
 				for (const QString &k : warn_kinds[pf])
@@ -195,6 +207,7 @@ Dock::Dock()
 			m.exec(warn[pf]->mapToGlobal(QPoint(0, warn[pf]->height())));
 		});
 		col->addWidget(warn[pf], 0, Qt::AlignLeft);
+		col->addStretch(1); // (the ticks stay in line when one column has a warning sign under it)
 		row->addLayout(col);
 	}
 	row->addStretch(1);
@@ -308,6 +321,7 @@ void Dock::set_status(const QString &text, Kind kind, const QString &tip)
 void Dock::set_warning(int pf, const QString &text, const QStringList &kinds)
 {
 	warn_kinds[pf] = text.isEmpty() ? QStringList() : kinds;
+	warn_text[pf] = text;
 	warn[pf]->setToolTip(text.isEmpty() ? QString() : text + "\n\nClick to dismiss it, or to stop warning about it.");
 	warn[pf]->setVisible(!text.isEmpty());
 }
@@ -625,8 +639,9 @@ void Dock::applied(const Update &u, const std::vector<Outcome> &out)
 				tip << n + ": updated, but it " + o.error;
 				// the warning sign shows the notes that aren't muted
 				QStringList texts, kinds;
+				// (YouTube's category is almost never the game, so that note stays in the tooltip only)
 				for (const Outcome::Note &note : o.notes)
-					if (!muted_notes.contains(QString("%1:%2").arg(pf_id(o.pf), note.kind))) {
+					if (note.kind != "yt_category" && !muted_notes.contains(QString("%1:%2").arg(pf_id(o.pf), note.kind))) {
 						texts << note.text;
 						kinds << note.kind;
 					}

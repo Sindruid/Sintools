@@ -43,7 +43,8 @@ struct ChatLook {
 	bool mentions = true;   // messages that name the channel stand out
 	uint32_t mention_color = 0xFF3CB4F0;
 	bool highlights = true, first = true, replies = true, me_color = true;
-	std::string hide_users; // comma separated, lowercase
+	std::string hide_users; // comma separated, lowercase: on every platform
+	std::string hide_twitch, hide_kick, hide_youtube; // the same, on that platform only
 	bool hide_commands = true, hide_links = false;
 	std::string words, words_mode = "hide"; // hide | mask
 	int max = 14;  // messages on screen
