@@ -231,7 +231,7 @@ Session::Session(Panel::Impl *u) : ui(u), S(u->S)
 	int q = S.value("soundQuiet").toVariant().toInt();
 	snd_quiet = QList<int>{30, 60, 120, 300, 600}.contains(q) ? q : 120;
 	snd_file = S.value("soundFile").toString() == "low" ? "low" : "tap";
-	snd_vol = S.contains("soundVolume") ? std::clamp(S.value("soundVolume").toVariant().toInt(), 0, 100) : 80;
+	snd_vol = S.contains("soundVolume") ? std::clamp(S.value("soundVolume").toVariant().toInt(), 0, 200) : 80;
 
 	// where the box sends, when both chats are on (kept between runs)
 	st::Data saved(obs_data_create_from_json_file_safe(st::config_path("chatplus-ui.json").c_str(), "bak"));

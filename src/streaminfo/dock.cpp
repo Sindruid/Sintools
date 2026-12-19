@@ -211,6 +211,18 @@ Dock::Dock()
 		row->addLayout(col);
 	}
 	row->addStretch(1);
+	// Twitch's go-live notification: no API sets it, so this opens the page where it's set
+	// (Stream Manager's Edit Stream Info, as a popout).
+	notif = new QToolButton(body);
+	notif->setText("🔔");
+	notif->setAutoRaise(true);
+	notif->setCursor(Qt::PointingHandCursor);
+	notif->setToolTip("Change Twitch's go-live notification\n"
+			  "(opens Edit Stream Info on Twitch: no app can set it for you)");
+	connect(notif, &QToolButton::clicked, this, [] {
+		QDesktopServices::openUrl(QUrl("https://dashboard.twitch.tv/popout/stream-manager/edit-stream-info"));
+	});
+	row->addWidget(notif, 0, Qt::AlignTop);
 	apply_btn = new QPushButton("Apply", body);
 	apply_btn->setToolTip("Set this title, category and tags on the ticked platforms.\n"
 			      "An empty title or category is left as it is.");
@@ -352,6 +364,7 @@ void Dock::update_controls()
 	}
 	signin_row->setVisible(!any && !s.signing_in());
 	tags->setVisible(show_tags);
+	notif->setVisible(s.signed_in(TWITCH));
 	apply_btn->setEnabled(!applying && !targets().empty());
 	apply_btn->setText(applying ? "Applying…" : "Apply");
 }

@@ -128,7 +128,7 @@ const Key KEYS[] = {
 	{"sound", CHOICE, "\"quiet\"", 0, 0, "off,quiet,all"},
 	{"soundQuiet", CHOICE, "120", 0, 0, "30,60,120,300,600"},
 	{"soundFile", CHOICE, "\"tap\"", 0, 0, "tap,low"},
-	{"soundVolume", INT, "80", 0, 100, nullptr},
+	{"soundVolume", INT, "80", 0, 200, nullptr}, // up to 200%: 4x gain (felt loudness: squared)
 };
 const char *KINDS = "follow,cheer,hype,power,unlock,charity,shoutout";
 
@@ -170,6 +170,7 @@ const Key ALERT_KEYS[] = {
 	{"ttsMax", INT, "150", 10, 500, nullptr},   // characters read out, at most
 	{"ttsName", BOOL, "true", 0, 0, nullptr},   // "<name> says" first
 	{"paused", BOOL, "false", 0, 0, nullptr},   // alerts wait in the queue
+	{"look", CHOICE, "\"onyx\"", 0, 0, "paper,onyx"}, // every source's look (the page sets them all; new ones start with it)
 };
 // ...each look's ("paper", "onyx")...
 const Key ALERT_LOOK_PAPER[] = {
@@ -706,7 +707,7 @@ bool play_chime(const std::string &file, double volume)
 	std::string path = name ? module_data_path(name) : "";
 	if (!file_exists(path) || !std::isfinite(volume))
 		return false;
-	double v = std::min(100.0, std::max(0.0, volume)) / 100.0;
+	double v = std::min(200.0, std::max(0.0, volume)) / 100.0; // 0..200%
 	ears::play(path, (float)(v * v));
 	return true;
 }
@@ -1172,7 +1173,8 @@ HttpResp settings_api(const HttpReq &r)
 				 ",\"dock\":" + (chat_dock_visible() ? "true" : "false") +
 				 ",\"screenChat\":" + screen_chat_json() + ",\"overlay\":" + overlay_json() +
 				 ",\"chatLook\":" + chat_look_state() +
-				 ",\"alerts\":" + alerts_json() + ",\"alertKinds\":" + alert_kinds_json() +
+				 ",\"alerts\":" + alerts_json() + ",\"alertLooks\":" + ov::alert_looks_json() +
+				 ",\"alertKinds\":" + alert_kinds_json() +
 				 ",\"voices\":" + ov::tts_voices_json() + ",\"activity\":" + act::page_json() +
 				 ",\"activityKinds\":" + act::page_kinds_json() + ",\"goals\":" + goals::page_json() +
 				 ",\"tips\":" + tips::page_json() + "}");
@@ -1291,6 +1293,9 @@ HttpResp settings_api(const HttpReq &r)
 	}
 	if (p == "/settings/api/alerts") { // a patch: {"hold": 6, "paper": {...}, "ev": {"follow": {...}}}
 		alerts_patch(r.body);
+		Data d(obs_data_create_from_json(r.body.c_str()));
+		if (d && obs_data_has_user_value(d.get(), "look")) // the look is every source's: they all take it
+			ov::alerts_set_look(str(d.get(), "look") == "onyx");
 		return json_resp("{\"ok\":true,\"alerts\":" + alerts_json() + "}");
 	}
 	if (p == "/settings/api/alerts/reset") { // ?part=all|paper|onyx

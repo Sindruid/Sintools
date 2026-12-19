@@ -793,7 +793,7 @@ void Session::sound_click(int group, int i)
 
 void Session::vol_moved(int v, bool released)
 {
-	snd_vol = std::clamp(v, 0, 100);
+	snd_vol = std::clamp(v, 0, 200);
 	ui->menu.pct->setText(QString::number(snd_vol) + "%");
 	if (!released)
 		return;
@@ -822,7 +822,7 @@ void Session::apply_live(const QJsonObject &next, const QStringList &changed)
 	int q = S.value("soundQuiet").toVariant().toInt();
 	snd_quiet = QList<int>{30, 60, 120, 300, 600}.contains(q) ? q : 120;
 	snd_file = S.value("soundFile").toString() == "low" ? "low" : "tap";
-	snd_vol = S.contains("soundVolume") ? std::clamp(S.value("soundVolume").toVariant().toInt(), 0, 100) : 80;
+	snd_vol = S.contains("soundVolume") ? std::clamp(S.value("soundVolume").toVariant().toInt(), 0, 200) : 80;
 	if (changed.contains("activity") && activity != B("activity", false)) {
 		activity = B("activity", false);
 		ui->view->set_activity(activity);

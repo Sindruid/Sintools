@@ -25,25 +25,25 @@
 	}
 
 	box.innerHTML = `
-		<p class="muted small pane-intro"><b>On your screen too:</b> your stream's own pets and chat, over your game, where they are on stream. They're the same ones your viewers see, doing the same thing at the same moment. Clicks go through them, and your stream never sees them twice: they're left out of every capture.</p>
+		<p class="muted small pane-intro"><b>On your screen too:</b> your live scene's pets and chat over your game, where they sit on stream. Click-through, and hidden from captures.</p>
 		<div class="set">
 			<div class="set-name">Pets</div>
-			<div class="set-hint" data-sm="petsHint">Your OBSPETS pets in the scene you're live on.</div>
+			<div class="set-hint" data-sm="petsHint"></div>
 			<div class="ctl"><label class="toggle" title="Pets on your screen"><input type="checkbox" data-sm="pets" aria-label="Pets on your screen"><span class="toggle-track"></span></label></div>
 		</div>
 		<div class="set">
 			<div class="set-name">Chat</div>
-			<div class="set-hint" data-sm="chatHint">Every Sintools Chat in the scene you're live on, in its look.</div>
+			<div class="set-hint" data-sm="chatHint"></div>
 			<div class="ctl"><label class="toggle" title="Chat on your screen"><input type="checkbox" data-sm="chat" aria-label="Chat on your screen"><span class="toggle-track"></span></label></div>
 		</div>
 		<div class="set" data-sm="petsFpsRow" hidden>
 			<div class="set-name">Pets frame rate</div>
-			<div class="set-hint" data-sm="petsFpsHint">How often your pets are drawn again on your screen. Lower is lighter on a slow PC.</div>
+			<div class="set-hint" data-sm="petsFpsHint"></div>
 			<div class="ctl"><select data-sm="petsFps" aria-label="Pets frame rate on your screen"></select></div>
 		</div>
 		<div class="set" data-sm="chatFpsRow" hidden>
 			<div class="set-name">Chat frame rate</div>
-			<div class="set-hint" data-sm="chatFpsHint">How often your chat is drawn again on your screen. Lower is lighter on a slow PC.</div>
+			<div class="set-hint" data-sm="chatFpsHint"></div>
 			<div class="ctl"><select data-sm="chatFps" aria-label="Chat frame rate on your screen"></select></div>
 		</div>
 		<div class="set" data-sm="onRow" hidden>
@@ -53,7 +53,7 @@
 		</div>
 		<div class="set" data-sm="screenRow">
 			<div class="set-name">Screen</div>
-			<div class="set-hint">Your canvas is fitted to it, centred, so they sit where they do on stream.</div>
+			<div class="set-hint">Your canvas is fitted to it.</div>
 			<div class="ctl"><select data-sm="screen" aria-label="Screen to show them on"></select></div>
 		</div>`;
 
@@ -92,9 +92,7 @@
 			}
 		}
 		if (document.activeElement !== sel) sel.value = String(s[key]);
-		el(hint).textContent = obs && s[key] > obs
-			? `OBS itself runs at ${obs} fps, so your ${what} get ${obs} here too.`
-			: `How often your ${what} are drawn again on your screen. Lower is lighter on a slow PC.`;
+		el(hint).textContent = obs && s[key] > obs ? `Capped at OBS's ${obs} fps.` : 'Lower is lighter on your PC.';
 	}
 
 	function show() {
@@ -105,21 +103,16 @@
 		el('on').checked = !!s.on;
 		const live = s.status === 'on' || s.status === 'empty';
 		const f = s.found || {};
-		el('petsHint').textContent = !s.pets ? 'Your OBSPETS pets in the scene you\'re live on.'
-			: !live ? 'On.'
-			: f.pets ? `On: ${count(f.pets, 'pet source', 'pet sources')} in your live scene.`
-			: 'On, but your live scene has no OBSPETS source.';
-		el('chatHint').textContent = !s.chat ? 'Every Sintools Chat in the scene you\'re live on, in its look.'
-			: !live ? 'On.'
-			: f.chat ? `On: ${count(f.chat, 'chat', 'chats')} in your live scene.`
-			: 'On, but your live scene has no Sintools Chat.';
+		el('petsHint').textContent = !s.pets || !live ? ''
+			: f.pets ? `${count(f.pets, 'pet source', 'pet sources')} in your live scene.`
+			: 'None in your live scene.';
+		el('chatHint').textContent = !s.chat || !live ? ''
+			: f.chat ? `${count(f.chat, 'chat', 'chats')} in your live scene.`
+			: 'None in your live scene.';
 		el('onRow').hidden = !s.pets && !s.chat;
-		const hotkey = s.runs === 'obspet' ? 'OBSPETS: show or hide your pets and chat on your screen'
-			: 'Sintools: show or hide your pets and chat on your screen';
 		el('onHint').textContent = s.status === 'failed'
-			? "Windows wouldn't leave them out of captures, so they stay hidden (your stream would show them twice). It needs Windows 10 version 2004 or newer."
-			: !s.on ? `Hidden. A hotkey can show them mid-game: OBS Settings → Hotkeys → ${hotkey}.`
-			: `Over your game. Hotkey to hide them: OBS Settings → Hotkeys → ${hotkey}.`;
+			? "Windows couldn't hide them from captures, so they stay off. Needs Windows 10 (2004) or newer."
+			: s.on ? '' : 'Hidden.';
 		el('screenRow').hidden = !s.pets && !s.chat;
 		el('petsFpsRow').hidden = !s.pets;
 		el('chatFpsRow').hidden = !s.chat;

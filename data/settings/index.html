@@ -37,6 +37,7 @@
 					<a href="#sec-chats">Chats</a><a href="#sec-look">Look</a><a href="#sec-feed">Activity feed</a><a href="#sec-sound">Chat sound</a><a href="#sec-highlights">Highlights and hidden users</a>
 				</div>
 				<button type="button" data-go="overlay"><span class="pg-name">Chat overlays</span><span class="pg-sub">Chat on stream, and Screen chat</span></button>
+				<button type="button" data-go="screenoverlay"><span class="pg-name">Screen overlay</span><span class="pg-sub">Anything over your game, just for you</span></button>
 				<button type="button" data-go="alerts"><span class="pg-name">Alerts</span><span class="pg-sub">Follows, subs, raids and the rest</span></button>
 				<button type="button" data-go="activity"><span class="pg-name">Activity dock</span><span class="pg-sub">The events, away from chat</span></button>
 				<button type="button" data-go="goals"><span class="pg-name">Goals</span><span class="pg-sub">Goal bars for Twitch, Kick and YouTube together</span></button>
@@ -186,7 +187,7 @@
 			<div class="set" data-k="soundVolume">
 				<div class="set-name">Volume</div>
 				<div class="set-hint">Let go of the slider to hear it.</div>
-				<div class="ctl"><div class="slider"><input type="range" min="0" max="100" step="5" aria-label="Chat sound volume"><span class="value"></span></div><button type="button" class="small" id="testSound">Test</button></div>
+				<div class="ctl"><div class="slider"><input type="range" min="0" max="200" step="5" aria-label="Chat sound volume"><span class="value"></span></div><button type="button" class="small" id="testSound">Test</button></div>
 			</div>
 		</section>
 
@@ -268,26 +269,24 @@
 
 			<div data-pane="screen">
 				<div id="smRows"></div>
-				<div id="soRows"></div>
-				<p class="muted small pane-intro">Your chat over your game, for your eyes: a link to Chat+'s chats for an app that puts a web page on top of your game, like <a href="https://github.com/baffler/Transparent-Twitch-Chat-Overlay" target="_blank" rel="noopener">Transparent Twitch Chat Overlay</a> (tick <b>Custom URL</b> and paste the link). It reads chat, and with <b>Moderate from it</b> on, clicking a message gives Chat+'s viewer card there too.</p>
+				<p class="muted small pane-intro" style="margin-top:14px"><b>Or in another app:</b> a chat link for overlay apps like <a href="https://github.com/baffler/Transparent-Twitch-Chat-Overlay" target="_blank" rel="noopener">Transparent Twitch Chat Overlay</a> (tick <b>Custom URL</b>).</p>
 				<div class="set">
-					<div class="set-name">Screen chat</div>
-					<div class="set-hint" id="scHint">Off.</div>
-					<div class="ctl"><label class="toggle" title="Screen chat on or off"><input type="checkbox" id="scOn" aria-label="Screen chat"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Enable chat URL</div>
+					<div class="set-hint" id="scHint"></div>
+					<div class="ctl"><label class="toggle" title="Chat URL on or off"><input type="checkbox" id="scOn" aria-label="Enable chat URL"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set wide" id="scLinkRow" hidden>
 					<div class="set-name">Link</div>
-					<div class="set-hint">Safe to show on stream: it opens only on this PC, holds no password and shows only your public chat. It doesn't change when you change the look.</div>
 					<div class="ctl"><input type="text" id="scUrl" readonly spellcheck="false" aria-label="Screen chat link"><button type="button" class="small primary" id="scCopy">Copy</button><button type="button" class="small" id="scTry" title="Opens it with made-up messages">Try it</button></div>
 				</div>
 				<div class="set" id="scModRow" hidden>
 					<div class="set-name">Moderate from it</div>
-					<div class="set-hint">Gives it a second link. In the app, click a message: Delete, timeouts, Warn, Ban, Unban and Pop out, as in the Chat+ dock, as your signed-in account. Your sign-in stays in OBS.</div>
+					<div class="set-hint">A second link that lets you click messages to moderate.</div>
 					<div class="ctl"><label class="toggle" title="Moderating from Screen chat on or off"><input type="checkbox" id="scMod" aria-label="Moderate from Screen chat"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set wide" id="scModLinkRow" hidden>
 					<div class="set-name">Moderation link</div>
-					<div class="set-hint"><b>Keep this one off stream:</b> it holds a key that lets a page on this PC moderate your chat. Paste it into your overlay app instead of the first link, and turn on its "interact" mode (its hotkey) to click messages. <b>New link</b> makes the old one stop working.</div>
+					<div class="set-hint"><b>Keep this off stream:</b> it can moderate your chat. Use it instead of the first link. <b>New link</b> stops the old one.</div>
 					<div class="ctl"><input type="password" id="scModUrl" readonly spellcheck="false" aria-label="Screen chat moderation link"><button type="button" class="small primary" id="scModCopy">Copy</button><button type="button" class="small" id="scModTry" title="Opens it with made-up messages (nothing is sent)">Try it</button><button type="button" class="small" id="scModNew">New link</button></div>
 				</div>
 				<div class="set">
@@ -330,7 +329,16 @@
 				</div>
 			</div>
 
-			<p class="muted small" data-pane="screen" style="margin:10px 0 0">Your stream won't show the window when OBS captures your game with <b>Game Capture</b> and the game runs borderless windowed. Display Capture and Window Capture of the desktop do show it.</p>
+			<p class="muted small" data-pane="screen" style="margin:10px 0 0">Game Capture never picks these up. Display Capture can.</p>
+		</section>
+
+		<section class="card" id="screenoverlay" data-page="screenoverlay">
+			<div class="card-head">
+				<h2>Screen overlay</h2>
+				<span class="muted small">A click-through window over your game</span>
+			</div>
+			<p class="muted small pane-intro">Show your chat, a web page or any OBS source on top of your game, where only you can see it.</p>
+			<div id="soRows"></div>
 		</section>
 
 		<section class="card" id="alerts" data-page="alerts">
@@ -341,7 +349,7 @@
 				<button type="button" class="small" id="alSkip" title="The alert on screen goes now">Skip</button>
 				<button type="button" class="small" id="alReplay" title="The last real alert again">Replay</button>
 			</div>
-			<p class="muted small pane-intro">For every <b>Sintools Alerts</b> source (in OBS: <b>+</b> under Sources). Each source picks its look, Paper or Onyx, in its Properties, and has hotkeys for Skip, Replay and Pause in Settings → Hotkeys. Test alerts show on stream if the source is in your live scene.</p>
+			<p class="muted small pane-intro">For every <b>Sintools Alerts</b> source (in OBS: <b>+</b> under Sources). Paper or Onyx is the look of every source: picking it here switches them all. Each source has hotkeys for Skip, Replay and Pause in Settings → Hotkeys. Test alerts show on stream if the source is in your live scene.<span id="alLookMixed" hidden> <b>Your sources don't all have the same look</b> (one was changed in its Properties): pick one to put them all on it.</span></p>
 
 			<div class="al-prev">
 				<div class="al-prev-bar">

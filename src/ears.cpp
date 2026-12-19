@@ -23,7 +23,7 @@ not, see <https://www.gnu.org/licenses/>
 //                       requestData: { file: "C:/.../chat-sound.wav", volume: 0.64 } }
 //   -> responseData: { ok: true } or { ok: false, error: "..." }
 //
-// `volume` is a multiplier (0..1, default 1). Each file gets one private media source, made the
+// `volume` is a multiplier (0..4, default 1). Each file gets one private media source, made the
 // first time it's played and kept until OBS closes, the way OBSPETS keeps its "ears":
 // - private: in no scene and no output channel, so it never reaches the mix, and the Audio Mixer
 //   doesn't list it;
@@ -203,7 +203,7 @@ static void unregister_vendor()
 
 void play(const std::string &file, float volume)
 {
-	volume = volume < 0 ? 0 : volume > 1 ? 1 : volume;
+	volume = volume < 0 ? 0 : volume > 4 ? 4 : volume; // up to 4x (a 200% chat sound, squared)
 	obs_queue_task(OBS_TASK_UI, play_on_ui, new Play{file, volume}, false);
 }
 

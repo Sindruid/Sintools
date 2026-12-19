@@ -15,7 +15,7 @@ namespace ov {
 
 struct ChatLook {
 	// paper: ink text on paper chips; ink: bone text on dark chips; custom: everything below
-	std::string theme = "paper";
+	std::string theme = "ink"; // (the default: the minimal dark one, like Onyx alerts)
 	int size = 22; // text px
 
 	// custom only

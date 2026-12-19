@@ -53,6 +53,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <vector>
 
 namespace ov {
 
@@ -1603,7 +1604,14 @@ void defaults(obs_data_t *s)
 	obs_data_set_default_bool(s, "kick_on", true);
 	obs_data_set_default_bool(s, "youtube_on", true);
 	obs_data_set_default_bool(s, "tips_on", true);
-	obs_data_set_default_string(s, "style", "paper");
+	// (new sources start with the settings page's look)
+	obs_data_set_default_string(s, "style",
+				    QJsonDocument::fromJson(QByteArray::fromStdString(st::alerts_json()))
+						    .object()
+						    .value("look")
+						    .toString() == "paper"
+					    ? "paper"
+					    : "onyx");
 	obs_data_set_default_string(s, "sound", "");
 	obs_data_set_default_string(s, "pet", "");
 	obs_data_set_default_int(s, "width", 1000);
@@ -1669,6 +1677,54 @@ std::string tts_voices_json()
 	for (const QString &v : tts_voices())
 		a.append(v);
 	return QJsonDocument(a).toJson(QJsonDocument::Compact).toStdString();
+}
+
+namespace {
+// Every Sintools Alerts source, referenced (release each).
+std::vector<obs_source_t *> alert_sources()
+{
+	std::vector<obs_source_t *> v;
+	obs_enum_sources(
+		[](void *p, obs_source_t *s) {
+			if (is_alert_id(obs_source_get_unversioned_id(s)))
+				if (obs_source_t *r = obs_source_get_ref(s))
+					static_cast<std::vector<obs_source_t *> *>(p)->push_back(r);
+			return true;
+		},
+		&v);
+	return v;
+}
+} // namespace
+
+std::string alert_looks_json()
+{
+	int paper = 0, onyx = 0;
+	for (obs_source_t *s : alert_sources()) {
+		obs_data_t *set = obs_source_get_settings(s);
+		(st::str(set, "style") == "onyx" ? onyx : paper)++;
+		obs_data_release(set);
+		obs_source_release(s);
+	}
+	return "{\"paper\":" + std::to_string(paper) + ",\"onyx\":" + std::to_string(onyx) + "}";
+}
+
+void alerts_set_look(bool onyx)
+{
+	on_ui([onyx] {
+		for (obs_source_t *s : alert_sources()) {
+			obs_data_t *set = obs_source_get_settings(s);
+			bool was = st::str(set, "style") == "onyx";
+			obs_data_release(set);
+			if (was != onyx) {
+				obs_data_t *d = obs_data_create();
+				obs_data_set_string(d, "style", onyx ? "onyx" : "paper");
+				obs_source_update(s, d); // (saved with the scene collection)
+				obs_data_release(d);
+				st::info("alerts: '%s' takes the %s look", obs_source_get_name(s), onyx ? "Onyx" : "Paper");
+			}
+			obs_source_release(s);
+		}
+	});
 }
 
 std::string alert_preview_png(bool onyx, const std::string &kind, int w, int h)

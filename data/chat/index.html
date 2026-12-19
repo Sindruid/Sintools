@@ -277,7 +277,7 @@
     <div class="t">Sound</div>
     <div class="row"><button data-sndfile="tap" title="One soft, muffled tap">Tap</button><button data-sndfile="low" title="Two lower, muffled taps">Low ping</button></div>
     <div class="t">Volume</div>
-    <div class="row vol"><input type="range" min="0" max="100" step="5" aria-label="Chat sound volume"><span class="pct"></span><button data-sndtest>Test</button></div>
+    <div class="row vol"><input type="range" min="0" max="200" step="5" aria-label="Chat sound volume"><span class="pct"></span><button data-sndtest>Test</button></div>
     <div class="sndnote"></div>
   </div>
   <div class="say"></div>
@@ -933,7 +933,7 @@ function readSound() {
   sndMode = ["off", "quiet", "all"].includes(S.sound) ? S.sound : "quiet";
   sndQuiet = [30, 60, 120, 300, 600].includes(+S.soundQuiet) ? +S.soundQuiet : 120;
   sndFile = S.soundFile === "low" ? "low" : "tap";
-  sndVol = isFinite(+S.soundVolume) ? Math.min(100, Math.max(0, +S.soundVolume)) : 80;
+  sndVol = isFinite(+S.soundVolume) ? Math.min(200, Math.max(0, +S.soundVolume)) : 80;
 }
 readSound();
 let chatLive = false, lastChat = 0, lastChime = 0, chiming = false;

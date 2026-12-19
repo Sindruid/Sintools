@@ -417,7 +417,7 @@
 
 		const s = state.screenChat || {};
 		$('#scOn').checked = !!s.on;
-		$('#scHint').textContent = s.on ? 'On: its link works while OBS is open.' : "Off: its link doesn't open.";
+		$('#scHint').textContent = s.on ? 'Works while OBS is open.' : '';
 		$('#scLinkRow').hidden = !s.on;
 		$('#scUrl').value = s.url || '';
 		$('#scModRow').hidden = !s.on;
@@ -425,7 +425,7 @@
 		$('#scModLinkRow').hidden = !s.on || !s.mod || !s.modUrl;
 		$('#scModUrl').value = s.modUrl || '';
 		for (const b of $$('#scOwn button')) b.classList.toggle('on', b.dataset.v === (ov.screenOwn ? '1' : '0'));
-		$('#ownHint').textContent = ov.screenOwn ? 'Set below, for Screen chat alone.' : 'It looks like your stream: change it under On stream.';
+		$('#ownHint').textContent = '';
 		$('#ovShared').textContent = ov.screenOwn ? '' : 'Screen chat looks like this too.';
 
 		const target = ovTarget(), L = ov[target] || {};
@@ -483,7 +483,7 @@
 			try {
 				const j = await api('screenchat', { method: 'POST', query: { on: on ? '1' : '0' } });
 				state.screenChat = j.screenChat;
-				if (on) toast('Screen chat is on. Copy its link into your overlay app.');
+				if (on) toast('Chat URL on. Copy it into your overlay app.');
 			} catch (err) {
 				toast(err.status ? err.message : "Can't reach OBS", true);
 			}
@@ -840,12 +840,19 @@
 	// ("paper", "onyx") and each kind's ("ev"). Each change goes to the plugin at once; every source
 	// takes it on its next frame.
 	let al = null, alBusy = 0, alChain = Promise.resolve();
-	let alTab = 'events', alLook = 'paper', alPrevKind = 'follow';
+	let alTab = 'events', alLook = 'onyx', alPrevKind = 'follow';
 	const alOpen = new Set(); // the kinds opened for editing
 	try {
 		alTab = localStorage.getItem('alertsTab') || alTab;
-		alLook = localStorage.getItem('alertsLook') === 'onyx' ? 'onyx' : 'paper';
 	} catch { /* no storage */ }
+	// The look is every source's (the plugin sets them all): show the one they have. When sources
+	// differ (one changed in its Properties), the saved one, and say so.
+	function alSyncLook() {
+		const n = state?.alertLooks || {};
+		alLook = n.onyx && !n.paper ? 'onyx' : n.paper && !n.onyx ? 'paper' : al?.look === 'paper' ? 'paper' : 'onyx';
+		const mixed = $('#alLookMixed');
+		if (mixed) mixed.hidden = !(n.onyx && n.paper);
+	}
 	const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 	function merge(into, patch) {
@@ -1161,9 +1168,11 @@
 		}
 		for (const b of $$('#alLookPick button')) {
 			b.onclick = () => {
+				if (b.dataset.v === alLook && $('#alLookMixed').hidden) return;
 				alLook = b.dataset.v;
-				try { localStorage.setItem('alertsLook', alLook); } catch { /* no storage */ }
-				renderAlerts();
+				$('#alLookMixed').hidden = true;
+				state.alertLooks = null; // (until OBS answers: the sources are changing)
+				alChange({ look: alLook }); // every Sintools Alerts source takes it
 				preview();
 			};
 		}
@@ -1427,8 +1436,10 @@
 			}
 			renderChatLook();
 			const first = !al;
-			if (!alBusy && state.alerts) al = state.alerts;
+			const lookWas = alLook;
+			if (!alBusy && state.alerts) { al = state.alerts; alSyncLook(); }
 			if (first && al) { buildEvents(); preview(); }
+			else if (al && alLook !== lookWas) preview(); // (changed in a source's Properties)
 			renderAlerts();
 			const firstAc = !ac;
 			if (!acBusy && state.activity) ac = state.activity;
@@ -1451,7 +1462,7 @@
 
 	// ------------------------------------------------------------ the menu: one section at a time, and Find a setting
 
-	const PAGES = ['chat', 'overlay', 'alerts', 'activity', 'goals', 'directmic'];
+	const PAGES = ['chat', 'overlay', 'screenoverlay', 'alerts', 'activity', 'goals', 'directmic'];
 	let page = 'chat';
 	try { const p = localStorage.getItem('page'); if (PAGES.includes(p)) page = p; } catch { /* no storage */ }
 

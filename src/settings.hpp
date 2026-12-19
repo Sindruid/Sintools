@@ -10,7 +10,7 @@
 // POST /settings/api/chat                     {"key": value, ...}: only the keys that changed
 // POST /settings/api/chat/reset               Chat+'s settings back to the defaults
 // POST /settings/api/account?do=sign_in|cancel|sign_out|open&pf=twitch|kick
-// POST /settings/api/chime?file=tap|low&volume=0..100   hear the chat sound
+// POST /settings/api/chime?file=tap|low&volume=0..200   hear the chat sound
 // POST /settings/api/dock                     show the Chat+ dock
 // POST /settings/api/overlay                  {"stream": {...}} | {"screen": {...}} | {"screenOwn": bool}
 // POST /settings/api/screenchat?on=1|0        Screen chat's port open or closed (core/server.cpp)

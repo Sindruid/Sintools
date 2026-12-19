@@ -12,6 +12,7 @@
 #include <obs-module.h>
 #include <graphics/graphics.h>
 #include <graphics/vec4.h>
+#include <util/dstr.h>
 #include <util/platform.h>
 
 #include <QCloseEvent>
@@ -117,8 +118,8 @@ struct Gfx {
 };
 Gfx G;
 bool g_cb_on = false; // (UI thread)
-// "source": your source keeps its own size, so it's drawn fitted into the window's (physical) px
-std::atomic<bool> g_fit{false};
+// Every source keeps its own size and is drawn fitted into the window's (physical) px: resizing
+// the window scales it (the window keeps the source's shape)
 std::atomic<uint32_t> g_fit_w{0}, g_fit_h{0};
 
 std::mutex g_fmu;
@@ -179,7 +180,7 @@ void render_cb(void *, uint32_t, uint32_t)
 		return;
 	uint32_t w = sw, h = sh;
 	float vw = (float)sw, vh = (float)sh, ox = 0.0f, oy = 0.0f; // the view, in the source's px
-	if (g_fit) {
+	{
 		w = g_fit_w;
 		h = g_fit_h;
 		if (!w || !h || w > 16384 || h > 16384)
@@ -368,7 +369,8 @@ void src_set(const char *key, bool v)
 	}
 }
 
-// its own source (chat or web page): sized to the window, and the window follows its size
+// its own source (chat or web page): made at the window's size, then it keeps its own (the window
+// scales it)
 obs_source_t *owned()
 {
 	return g_src ? g_src : g_web;
@@ -378,19 +380,6 @@ obs_source_t *owned()
 obs_source_t *shown()
 {
 	return g_cfg.show == "source" ? g_ext : owned();
-}
-
-void push_size(int w_px, int h_px)
-{
-	obs_source_t *o = owned();
-	if (!o || w_px < 50 || h_px < 50)
-		return;
-	if ((int)obs_source_get_width(o) == w_px && (int)obs_source_get_height(o) == h_px)
-		return;
-	st::Data d(obs_data_create());
-	obs_data_set_int(d.get(), "width", w_px);
-	obs_data_set_int(d.get(), "height", h_px);
-	obs_source_update(o, d.get());
 }
 
 bool has_browser()
@@ -426,6 +415,9 @@ std::string clean_url(const std::string &in, bool *local = nullptr)
 	return q.toString().toStdString();
 }
 
+// the window's size in physical px (for its own source, the first time it's made)
+QSize window_px();
+
 void make_chat()
 {
 	if (g_src)
@@ -433,6 +425,11 @@ void make_chat()
 	st::Data s(obs_data_create());
 	if (g_src_settings)
 		obs_data_apply(s.get(), g_src_settings.get());
+	if (!obs_data_has_user_value(s.get(), "width")) { // (the first time: the window's size)
+		QSize px = window_px();
+		obs_data_set_int(s.get(), "width", std::max(50, px.width()));
+		obs_data_set_int(s.get(), "height", std::max(50, px.height()));
+	}
 	g_src = obs_source_create_private(ov::CHAT_ID, SOURCE_NAME, s.get());
 	if (!g_src) {
 		st::warn("screen overlay: couldn't make its chat (is the Sintools Chat source registered?)");
@@ -494,9 +491,6 @@ void drop_ext()
 	g_ext = nullptr;
 }
 
-// the window's size in physical px (for its own web page, before the window has pushed one)
-QSize window_px();
-
 void make_source()
 {
 	if (g_cfg.show == "url") {
@@ -507,7 +501,6 @@ void make_source()
 	} else {
 		make_chat();
 	}
-	g_fit = g_cfg.show == "source";
 }
 
 void free_source()
@@ -795,23 +788,6 @@ private:
 
 // ------------------------------------------------------------------ the window (UI thread)
 
-// The edge its own chat's lines start from: newest at the bottom ("up") or the top, on the left
-// or the right (its own look, or the shared one it follows)
-void chat_edges(bool &bottom, bool &right)
-{
-	bottom = true;
-	right = false;
-	if (!g_src)
-		return;
-	st::Data s(obs_source_get_settings(g_src));
-	ov::ChatLook L = obs_data_get_bool(s.get(), "follow") ? ov::shared_look() : ov::ChatLook::defaults();
-	if (!obs_data_get_bool(s.get(), "follow"))
-		L.read(s.get());
-	bottom = L.order != "down";
-	right = L.align == "right";
-}
-
-
 class Win : public QWidget {
 public:
 	Win()
@@ -824,7 +800,7 @@ public:
 		setAttribute(Qt::WA_DeleteOnClose, false);
 		setWindowTitle(SOURCE_NAME);
 		setMouseTracking(true);
-		setMinimumSize(160, 100);
+		setMinimumSize(MIN, MIN);
 		card = new Card(this);
 		bar = new QFrame(this);
 		bar->setObjectName("soBar");
@@ -902,7 +878,9 @@ public:
 
 	bool is_moderating() const { return moderating; }
 
-	// the size the source draws at: the window in physical pixels
+	static constexpr int MIN = 60; // its smallest side (logical px)
+
+	// the size the source is drawn into: the window in physical pixels
 	QSize px() const
 	{
 		qreal r = devicePixelRatioF();
@@ -914,23 +892,49 @@ public:
 		QSize p = px();
 		g_fit_w = (uint32_t)std::max(0, p.width());
 		g_fit_h = (uint32_t)std::max(0, p.height());
-		push_size(p.width(), p.height());
-		pushed = std::chrono::steady_clock::now();
 	}
 
-	// "source": a new pick gets the window's height for its shape, at the same width
-	void shape_to(obs_source_t *s)
+	// the shown source's own size (its px); empty until it has one
+	static QSize src_px()
 	{
-		uint32_t sw = s ? obs_source_get_width(s) : 0, sh = s ? obs_source_get_height(s) : 0;
-		if (!sw || !sh)
+		obs_source_t *s = shown();
+		return s ? QSize((int)obs_source_get_width(s), (int)obs_source_get_height(s)) : QSize();
+	}
+
+	// where the source sits in the window: logical px per source px, and its top-left (fitted, centred)
+	bool mapping(qreal &sc, QPointF &off) const
+	{
+		QSize s = src_px();
+		if (s.isEmpty())
+			return false;
+		sc = std::min((qreal)width() / s.width(), (qreal)height() / s.height());
+		off = QPointF((width() - s.width() * sc) / 2, (height() - s.height() * sc) / 2);
+		return true;
+	}
+
+	// The window takes the shown source's shape, at the same width (or less, to fit the screen):
+	// a new pick, or a new size in the source's Properties.
+	void fit_shape()
+	{
+		QSize s = src_px();
+		if (s.isEmpty())
 			return;
-		QScreen *sc = screen() ? screen() : QGuiApplication::primaryScreen();
-		int max_h = sc ? sc->availableGeometry().height() - 40 : 1040;
-		int h = std::clamp((int)std::lround((double)width() * sh / sw), minimumHeight(), std::max(minimumHeight(), max_h));
+		const double a = (double)s.width() / s.height();
+		int w = width(), h = (int)std::lround(w / a);
+		if (std::abs(h - height()) <= 2)
+			return;
+		QScreen *scr = screen() ? screen() : QGuiApplication::primaryScreen();
+		int max_h = scr ? scr->availableGeometry().height() - 40 : 1040;
+		if (h > max_h) {
+			h = max_h;
+			w = (int)std::lround(h * a);
+		}
 		card->close_card();
-		resize(width(), h);
+		resize(std::max(MIN, w), std::max(MIN, h));
 		if (g_cfg.geo.isValid())
-			g_cfg.geo.setSize(size());
+			g_cfg.geo.setSize(size()); // (its size only: where it is may be where Windows moved it)
+		else
+			g_cfg.geo = geometry();
 		push();
 	}
 
@@ -979,6 +983,7 @@ protected:
 
 	void resizeEvent(QResizeEvent *) override
 	{
+		push();
 		place_bar();
 		if (card->isVisible())
 			card->close_card();
@@ -1016,27 +1021,16 @@ protected:
 			p.setPen(QColor(240, 232, 220));
 			QRect tr = rect().adjusted(12, 10, -12, -10);
 			p.drawText(tr, Qt::AlignTop | Qt::AlignHCenter | Qt::TextWordWrap,
-				   "Screen overlay\nDrag to move, drag the corner to resize.\nRight-click when it's in place.");
+				   "Screen overlay\nDrag to move, drag the corner to scale.\nRight-click when it's in place.");
 		}
 		if (!frame.isNull()) {
-			QImage f = frame;
-			const qreal r = devicePixelRatioF();
-			f.setDevicePixelRatio(r);
-			// A new size shows here at once, but the frame drawn at that size comes a few frames
-			// later. Until then the last one sits on the edge its lines start from, so they stay
-			// put and don't poke out past the new top (or bottom).
-			QPointF at(0, 0);
-			const qreal fw = f.width() / r, fh = f.height() / r;
-			if (std::abs(fw - width()) > 0.5 || std::abs(fh - height()) > 0.5) {
-				if (g_cfg.show == "chat") {
-					bool bottom = true, right = false;
-					chat_edges(bottom, right);
-					at = QPointF(right ? width() - fw : 0, bottom ? height() - fh : 0);
-				} else if (g_cfg.show == "source") { // (drawn fitted, centred)
-					at = QPointF((width() - fw) / 2, (height() - fh) / 2);
-				}
-			}
-			p.drawImage(at, f);
+			// Fitted, centred. A new size shows here at once, but the frame drawn at that size comes
+			// a few frames later: until then the last one is scaled to it.
+			const qreal fw = frame.width(), fh = frame.height();
+			const qreal k = std::min(width() / fw, height() / fh);
+			QRectF to((width() - fw * k) / 2, (height() - fh * k) / 2, fw * k, fh * k);
+			p.setRenderHint(QPainter::SmoothPixmapTransform);
+			p.drawImage(to, frame);
 		}
 	}
 
@@ -1072,9 +1066,16 @@ protected:
 			return;
 		}
 		QPoint d = e->globalPosition().toPoint() - press;
-		if (resizing)
-			resize(std::max(minimumWidth(), start.width() + d.x()), std::max(minimumHeight(), start.height() + d.y()));
-		else
+		if (resizing) {
+			// scaled: it keeps the source's shape, and follows whichever way the corner went further
+			QSize s = src_px();
+			double a = s.isEmpty() ? (double)start.width() / std::max(1, start.height()) : (double)s.width() / s.height();
+			double k = std::max((double)(start.width() + d.x()) / std::max(1, start.width()),
+					    (double)(start.height() + d.y()) / std::max(1, start.height()));
+			double w = std::max(1.0, start.width() * k), h = w / a;
+			const double up = std::max({1.0, MIN / w, MIN / h});
+			resize((int)std::lround(w * up), (int)std::lround(h * up));
+		} else
 			move(start.topLeft() + d);
 	}
 
@@ -1127,9 +1128,12 @@ private:
 	{
 		if (!g_src || bar->geometry().contains(pt.toPoint()))
 			return std::nullopt;
-		qreal r = devicePixelRatioF();
+		qreal sc = 1;
+		QPointF off;
+		if (!mapping(sc, off))
+			return std::nullopt;
 		// (QJson, not std::to_string: that writes "12,5" under a locale with a decimal comma)
-		std::string a = QJsonDocument(QJsonObject{{"x", pt.x() * r}, {"y", pt.y() * r}})
+		std::string a = QJsonDocument(QJsonObject{{"x", (pt.x() - off.x()) / sc}, {"y", (pt.y() - off.y()) / sc}})
 					.toJson(QJsonDocument::Compact)
 					.toStdString();
 		QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(ov::pet_link::call(g_src, "hit", a))).object();
@@ -1157,32 +1161,19 @@ private:
 			card->close_card(); // (the same line again: closes it, as in the dock)
 			return;
 		}
-		qreal r = devicePixelRatioF();
-		QRectF box(o->value("x").toDouble() / r, o->value("y").toDouble() / r, o->value("w").toDouble() / r,
-			   o->value("h").toDouble() / r);
+		qreal sc = 1;
+		QPointF off;
+		mapping(sc, off);
+		QRectF box(off.x() + o->value("x").toDouble() * sc, off.y() + o->value("y").toDouble() * sc,
+			   o->value("w").toDouble() * sc, o->value("h").toDouble() * sc);
 		card->open(t, box);
 	}
 
-	// the source's size changed in its Properties: the window follows
+	// the source's shape changed (its Properties, or a source shown as it is): the window follows
 	void follow_source()
 	{
-		obs_source_t *o = owned();
-		if (!o || dragging)
-			return;
-		// (OBS hands a video source its new settings on the next frame: until then it still has the
-		// size from before the last push, which isn't a size to follow)
-		if (std::chrono::steady_clock::now() - pushed < std::chrono::seconds(1))
-			return;
-		qreal r = devicePixelRatioF();
-		int sw = (int)obs_source_get_width(o), sh = (int)obs_source_get_height(o);
-		int ww = (int)std::lround(width() * r), wh = (int)std::lround(height() * r);
-		if (sw > 0 && sh > 0 && (std::abs(sw - ww) > 2 || std::abs(sh - wh) > 2)) {
-			resize((int)std::lround(sw / r), (int)std::lround(sh / r));
-			if (g_cfg.geo.isValid())
-				g_cfg.geo.setSize(size()); // (its size only: where it is may be where Windows moved it)
-			else
-				g_cfg.geo = geometry();
-		}
+		if (!dragging)
+			fit_shape();
 	}
 
 	// Its place is where it was put (dragged there, or "Back to the middle"). Unplugging a screen,
@@ -1242,7 +1233,6 @@ private:
 	QFrame *bar = nullptr;
 	QTimer *idle = nullptr;
 	QPoint idle_at;            // where the cursor was when `idle` last fired
-	std::chrono::steady_clock::time_point pushed{}; // the last size handed to the source
 	bool locked = true, dragging = false, resizing = false, moderating = false;
 	QPoint press;
 	QRect start;
@@ -1362,8 +1352,8 @@ void reshow(bool shape)
 		return;
 	}
 	if (g_win) {
-		if (shape && g_ext)
-			g_win->shape_to(g_ext);
+		if (shape)
+			g_win->fit_shape();
 		g_win->push();
 	}
 	if (obs_source_t *s = shown())
@@ -1409,6 +1399,58 @@ std::string sources_json()
 	return QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString();
 }
 
+// a hotkey's keys, for the settings page: ["Ctrl+F8", ...]
+std::string hotkey_json(obs_hotkey_id id)
+{
+	QJsonArray out;
+	obs_data_array_t *a = id != OBS_INVALID_HOTKEY_ID ? obs_hotkey_save(id) : nullptr;
+	for (size_t i = 0, n = a ? obs_data_array_count(a) : 0; i < n; i++) {
+		obs_data_t *b = obs_data_array_item(a, i);
+		QStringList parts;
+		if (obs_data_get_bool(b, "control"))
+			parts << "Ctrl";
+		if (obs_data_get_bool(b, "alt"))
+			parts << "Alt";
+		if (obs_data_get_bool(b, "shift"))
+			parts << "Shift";
+		if (obs_data_get_bool(b, "command"))
+			parts << "Win";
+		dstr k = {};
+		obs_key_to_str(obs_key_from_name(obs_data_get_string(b, "key")), &k);
+		parts << QString::fromUtf8(k.array ? k.array : "?");
+		dstr_free(&k);
+		out.append(parts.join("+"));
+		obs_data_release(b);
+	}
+	obs_data_array_release(a);
+	return QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString();
+}
+
+// the settings page sets a hotkey: {key: "OBS_KEY_F8", control, alt, shift, command} (its only
+// keys from now on) or {clear: true}
+void set_hotkey(obs_hotkey_id id, obs_data_t *v)
+{
+	if (id == OBS_INVALID_HOTKEY_ID || !v)
+		return;
+	obs_data_array_t *a = obs_data_array_create();
+	if (!obs_data_get_bool(v, "clear")) {
+		const char *key = obs_data_get_string(v, "key");
+		if (obs_key_from_name(key) == OBS_KEY_NONE) {
+			g_notice = "That key can't be a hotkey.";
+			obs_data_array_release(a);
+			return;
+		}
+		obs_data_t *b = obs_data_create();
+		obs_data_set_string(b, "key", key);
+		for (const char *m : {"control", "alt", "shift", "command"})
+			obs_data_set_bool(b, m, obs_data_get_bool(v, m));
+		obs_data_array_push_back(a, b);
+		obs_data_release(b);
+	}
+	obs_hotkey_load(id, a);
+	obs_data_array_release(a);
+}
+
 std::string state_ui()
 {
 	auto b = [](bool v) { return v ? std::string("true") : std::string("false"); };
@@ -1419,7 +1461,8 @@ std::string state_ui()
 	       ",\"ready\":" + b(g_loaded) + ",\"show\":" + st::jstr(g_cfg.show) + ",\"url\":" + st::jstr(g_cfg.url) +
 	       ",\"urlOk\":" + b(!clean_url(g_cfg.url).empty()) + ",\"browser\":" + b(has_browser()) +
 	       ",\"source\":" + st::jstr(g_cfg.source) + ",\"sourceFound\":" + b(g_ext != nullptr) +
-	       ",\"sources\":" + sources_json() + (g_notice.empty() ? "" : ",\"notice\":" + st::jstr(g_notice)) + "}";
+	       ",\"sources\":" + sources_json() + ",\"hotkeys\":{\"move\":" + hotkey_json(g_hk_move) +
+	       ",\"moderate\":" + hotkey_json(g_hk_mod) + "}" + (g_notice.empty() ? "" : ",\"notice\":" + st::jstr(g_notice)) + "}";
 }
 
 // runs fn on the UI thread and waits for it (the settings page's thread), 3 s at most
@@ -1598,6 +1641,14 @@ std::string patch(const std::string &json)
 		}
 		if (has("follow"))
 			src_set("follow", obs_data_get_bool(p, "follow"));
+		if (has("hotkeys")) {
+			st::Data hk(obs_data_get_obj(p, "hotkeys"));
+			if (hk) {
+				st::Data mv(obs_data_get_obj(hk.get(), "move")), md(obs_data_get_obj(hk.get(), "moderate"));
+				set_hotkey(g_hk_move, mv.get());
+				set_hotkey(g_hk_mod, md.get());
+			}
+		}
 		if (has("test"))
 			src_set("test", obs_data_get_bool(p, "test"));
 		// what it shows

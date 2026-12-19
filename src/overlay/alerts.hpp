@@ -11,6 +11,10 @@ namespace ov {
 std::string tts_voices_json(); // the Windows voices' names, as a JSON array
 // The alert `kind` (a made-up one, with this look's and kind's settings) as a PNG the size of a
 // `w` x `h` source. "" if it couldn't be drawn.
+// How many Sintools Alerts sources have each look: {"paper": n, "onyx": n}.
+std::string alert_looks_json();
+// Every Sintools Alerts source takes this look (the settings page's Paper / Onyx).
+void alerts_set_look(bool onyx);
 std::string alert_preview_png(bool onyx, const std::string &kind, int w, int h);
 // What an upload is: "wav" for a readable .wav (image false), "png", "jpg", "gif" or "webp" for a
 // readable picture (image true). "" if it isn't.

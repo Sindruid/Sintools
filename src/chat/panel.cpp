@@ -656,7 +656,7 @@ void Panel::Impl::build()
 		t(body, b, "Volume");
 		r = row(b);
 		m.vol = new QSlider(Qt::Horizontal, body);
-		m.vol->setRange(0, 100);
+		m.vol->setRange(0, 200);
 		m.vol->setSingleStep(5);
 		m.vol->setPageStep(10);
 		m.vol->setFocusPolicy(Qt::NoFocus);

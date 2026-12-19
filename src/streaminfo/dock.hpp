@@ -52,6 +52,7 @@ private:
 	QString warn_text[PF_COUNT];      // what the shown warning says (also at the top of its menu)
 	QStringList muted_notes;          // "youtube:yt_category", ...: never warned about (streaminfo.json)
 	QPushButton *apply_btn = nullptr;
+	QToolButton *notif = nullptr; // opens Twitch's Edit Stream Info, for the go-live notification
 	ElideLabel *status = nullptr;
 	QToolButton *gear = nullptr;
 	QCompleter *completer = nullptr;
