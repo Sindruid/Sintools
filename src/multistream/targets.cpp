@@ -69,6 +69,45 @@ static bool codec_ok(const Target &t, const char *codec)
 	return codec && (!needs_h264(t.server) || strcmp(codec, "h264") == 0);
 }
 
+// Amazon IVS (Kick's ingest) ends a stream that has B-frames: it connects, then the server closes
+// it after 10-15 s, every time.
+static bool no_bframes(const Target &t)
+{
+	return contains(t.server, "kick") || contains(t.server, "live-video.net");
+}
+
+// Whether an encoder makes B-frames. AMF and NVENC call the setting "bf", QSV "bframes"; x264
+// makes them unless its options say bframes=0. (An encoder's settings hold its defaults too.)
+static bool has_bframes(obs_encoder_t *e)
+{
+	if (!e)
+		return false;
+	OBSDataAutoRelease s = obs_encoder_get_settings(e);
+	if (strcmp(obs_encoder_get_id(e), "obs_x264") == 0) {
+		std::string opts = obs_data_get_string(s, "x264opts");
+		return opts.find("bframes=0") == std::string::npos;
+	}
+	return obs_data_get_int(s, "bf") > 0 || obs_data_get_int(s, "bframes") > 0;
+}
+
+// Whether a destination can take an encoder's packets as they are.
+static bool encoder_ok(const Target &t, obs_encoder_t *e)
+{
+	return codec_ok(t, obs_encoder_get_codec(e)) && !(no_bframes(t) && has_bframes(e));
+}
+
+// The fallback encoders make no B-frames, so every platform takes them.
+static void drop_bframes(const char *id, obs_data_t *s)
+{
+	if (strcmp(id, "obs_x264") == 0) {
+		std::string opts = obs_data_get_string(s, "x264opts");
+		obs_data_set_string(s, "x264opts", (opts.empty() ? "bframes=0" : opts + " bframes=0").c_str());
+	} else {
+		obs_data_set_int(s, "bf", 0);
+		obs_data_set_int(s, "bframes", 0);
+	}
+}
+
 // Failures that can pass by themselves (the network, the ingest server). A refused key, a bad URL
 // or a codec the server won't take fail the same way every time, so they aren't retried.
 static bool transient(int code)
@@ -384,8 +423,8 @@ void Manager::main_started()
 			continue; // (one sending its own tracks keeps them)
 		if (obs_output_get_video_encoder(t.output) == mv && obs_output_get_audio_encoder(t.output, 0) == ma)
 			continue;
-		if (!codec_ok(t, obs_encoder_get_codec(mv)))
-			continue; // it has its own because the platform needs a codec OBS's isn't
+		if (!encoder_ok(t, mv))
+			continue; // it has its own because the platform needs a codec OBS's isn't, or no B-frames
 		obs_log(LOG_INFO, "'%s': moving onto OBS's stream encoders", t.name.c_str());
 		drop_now(t, true); // the old connection is gone before the new one starts
 		t.state = State::Off;
@@ -431,7 +470,7 @@ bool Manager::setup_encoders(Target &t, std::string &err)
 		t.enc_note = "OBS's Enhanced Broadcasting tracks can only be shared while its stream is live";
 	} else if (mv && ma && obs_encoder_video(mv) && obs_encoder_audio(ma)) {
 		const char *c = obs_encoder_get_codec(mv);
-		if (codec_ok(t, c)) {
+		if (encoder_ok(t, mv)) {
 			t.shared = true;
 			t.codec = c;
 			t.enc_note.clear();
@@ -439,7 +478,10 @@ bool Manager::setup_encoders(Target &t, std::string &err)
 			obs_output_set_audio_encoder(t.output, ma, 0);
 			return true;
 		}
-		t.enc_note = std::string("this platform takes H.264 only, and OBS's stream is ") + (c ? c : "?");
+		if (codec_ok(t, c))
+			t.enc_note = "this platform drops streams with B-frames, and OBS's stream has them";
+		else
+			t.enc_note = std::string("this platform takes H.264 only, and OBS's stream is ") + (c ? c : "?");
 	} else {
 		t.enc_note = "OBS's stream hasn't been live yet, so there's nothing to share";
 	}
@@ -522,6 +564,7 @@ bool Manager::own_encoders(Target &t, const char *force_id, std::string &err)
 			obs_data_set_int(vs, "keyint_sec", 2);
 		if (strcmp(vid, "obs_x264") == 0 && !obs_data_has_user_value(vs, "preset"))
 			obs_data_set_string(vs, "preset", "veryfast");
+		drop_bframes(vid, vs);
 
 		t.own_video = obs_video_encoder_create(vid, "multistream video", vs, nullptr);
 		if (!t.own_video) {
