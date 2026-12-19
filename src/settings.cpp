@@ -11,6 +11,7 @@
 #include "overlay/sources.hpp"
 #include "engine.hpp"
 #include "look.hpp"
+#include "mirror.hpp"
 #include "account.hpp"
 #include "streaminfo/service.hpp"
 #include "updater.hpp"
@@ -1202,6 +1203,9 @@ HttpResp settings_api(const HttpReq &r)
 		return json_resp("{\"ok\":true,\"tips\":" + tips::page_json() + "}");
 	if (p == "/settings/api/chatlook/sources" && r.method == "GET")
 		return json_resp(ov::chat_sources_json());
+	// Your stream's pets and chat on your screen too (obs-shared/sintools-chat/mirror): GET its state; POST a patch
+	if (p == "/settings/api/screenmirror")
+		return json_resp("{\"ok\":true,\"mirror\":" + (r.method == "POST" ? ov::mirror::patch(r.body) : ov::mirror::state_json()) + "}");
 	// Screen overlay (screen/screen.cpp): GET its state; POST a patch, or ?do=look|center
 	if (p == "/settings/api/screenoverlay") {
 		if (r.method == "POST" && !r.q("do").empty()) {

@@ -1390,14 +1390,16 @@ struct ChatSrc {
 			pub.push_back({l.meta.id, l.meta.uid, l.meta.login, l.meta.name, x, l.y_to, (float)l.bw, (float)l.bh,
 				       l.meta.struck, l.yank_req != 0, l.meta.platform, l.meta.room, l.meta.text});
 		}
-		// the top of the messages, in px up from the bottom (a pet sits on it)
+		// the top of the messages, in px up from the bottom (a pet sits on it). A full chat's top
+		// lines run up past its box (they scroll out there): those don't count, and it's never more
+		// than the box, or the pet would stand in the air above it.
 		long long t = 0;
-		if (!lines.empty()) {
-			float lo = 1e9f;
-			for (GLine &l : lines)
+		float lo = 1e9f;
+		for (GLine &l : lines)
+			if (l.y_to + l.bh > 0)
 				lo = std::min(lo, l.y_to);
-			t = down ? H - edge : (long long)std::lround(H - (lo - pad));
-		}
+		if (lo < 1e9f)
+			t = down ? H - edge : std::min<long long>(H, (long long)std::lround(H - (std::max(lo, 0.0f) - pad)));
 		std::lock_guard<std::mutex> g(sh->mu);
 		sh->pub = std::move(pub);
 		sh->top = t;

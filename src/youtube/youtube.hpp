@@ -1,8 +1,9 @@
 // YouTube's live chat, for Sintools Chat, Chat+, the Activity dock and Goals.
 //
-// YouTube's chat only exists while a broadcast is live, and only comes through the YouTube Data API
-// with the streamer's own sign-in. Every call counts against one daily allowance that every
-// Sintools and OBSPETS shares, so only one plugin reads a channel's chat:
+// YouTube's chat only exists while a broadcast is live. It's read from the public chat page
+// (obs-shared/sintools-chat/yt-web.hpp), which uses none of the YouTube Data API's daily allowance that
+// every Sintools and OBSPETS shares: the sign-in only says which channel is yours, and Chat+ sends and
+// moderates through the Data API with it. Only one plugin reads a channel's chat:
 //
 //  - The reader. With Sintools signed in to YouTube, this reads the chat (a port of OBSPETS' reader:
 //    obspet/plugin/src/hub.cpp) and broadcasts each line to every chat in OBS ("youtube",
@@ -10,9 +11,9 @@
 //    signed in to the same channel: then OBSPETS reads it and this listens to OBSPETS' broadcasts.
 //  - Listeners. Chat+, Activity and Goals listen to the broadcasts, whichever plugin reads.
 //
-// It looks for a broadcast once when it starts, then only while OBS streams (often at first, then
-// less and less), keeps one chat stream open instead of polling, and closes it a while after OBS
-// stops streaming.
+// It looks for a live stream once when it starts, then only while OBS streams (often at first, then
+// less and less), asks the chat for what's new every couple of seconds, and stops a while after OBS
+// stops streaming. New subscribers still come from the Data API (1 unit a minute while live).
 #pragma once
 
 #include <QJsonObject>

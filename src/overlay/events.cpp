@@ -1,5 +1,5 @@
-// Sintools' alerts: Twitch's events over EventSub and Kick's follows (see events.hpp). Chat itself
-// comes from the shared chat feed (obs-shared/sintools-chat/feed.cpp).
+// Sintools' Twitch EventSub socket, shared by the alerts, the Activity dock and Chat+, and Kick's
+// follows (see events.hpp). Chat itself comes from the shared chat feed (obs-shared/sintools-chat/feed.cpp).
 #include "events.hpp"
 #include "chat/api.hpp"
 #include "async.hpp"
@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <map>
 
 namespace ov {
 
@@ -36,23 +37,407 @@ template<class T> void prune(std::vector<std::weak_ptr<T>> &v)
 	v.erase(std::remove_if(v.begin(), v.end(), [](const std::weak_ptr<T> &w) { return w.expired(); }), v.end());
 }
 
-// ------------------------------------------------------------------ Twitch events (EventSub)
+// ------------------------------------------------------------------ Twitch's EventSub socket (es_want)
+
+const char *ES_URL = "wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=600";
+
+QString es_key(const EsSub &s)
+{
+	return s.type + "/" + s.version + "/" +
+	       QString::fromUtf8(QJsonDocument(s.condition).toJson(QJsonDocument::Compact)); // (keys sorted)
+}
+
+struct EsWant {
+	EsSub sub;
+	EsState state = EsState::Waiting;
+	QString error, id; // id: Twitch's, once on (for the DELETE)
+	bool asking = false;
+};
+
+struct Bus {
+	struct L {
+		std::weak_ptr<EsLink> link;
+		std::map<QString, EsSub> subs; // by key
+	};
+	std::vector<L> links;
+	std::map<QString, EsWant> subs; // by key: every one wanted, and those let go until tidied away
+	std::unique_ptr<cp::Api> api;
+	std::shared_ptr<cp::WebSocket> ws;
+	QString login, sid;
+	int gen = 0; // each start and stop: callbacks of an older run do nothing
+	bool running = false;
+	bool took = false;    // Twitch took something on this socket (if it drops: open again soon)
+	int wait = 5000;      // before opening again
+	int tries = 0;        // rounds Twitch refused some for now, since none was
+	bool round_waiting = false;
+	QStringList seen_ids; // the last messages (Twitch may send one twice)
+	QTimer *dead = nullptr; // no keepalive for too long: open again
+	QTimer *tidy = nullptr; // let-go subscriptions deleted, and the socket closed when none is left
+} g_es;
+
+std::vector<std::shared_ptr<EsLink>> es_links_of(const QString &key)
+{
+	std::vector<std::shared_ptr<EsLink>> out;
+	for (auto &l : g_es.links)
+		if (l.subs.count(key))
+			if (auto p = l.link.lock())
+				out.push_back(std::move(p));
+	return out;
+}
+
+void es_set(const QString &key, EsState st, const QString &error = {})
+{
+	auto it = g_es.subs.find(key);
+	if (it == g_es.subs.end())
+		return;
+	EsWant &w = it->second;
+	if (w.state == st && w.error == error)
+		return;
+	w.state = st;
+	w.error = error;
+	EsSub sub = w.sub;
+	for (auto &l : es_links_of(key))
+		if (l->on_state)
+			l->on_state(sub, st, error);
+}
+
+// The socket went (or a new one starts): nothing is on it
+void es_all_waiting()
+{
+	QStringList keys;
+	for (auto &[k, w] : g_es.subs) {
+		w.id.clear();
+		w.asking = false;
+		keys.push_back(k);
+	}
+	for (const QString &k : keys)
+		es_set(k, EsState::Waiting);
+}
+
+QSet<QString> es_wanted()
+{
+	g_es.links.erase(std::remove_if(g_es.links.begin(), g_es.links.end(),
+					[](const Bus::L &l) { return l.link.expired(); }),
+			 g_es.links.end());
+	QSet<QString> out;
+	for (auto &l : g_es.links)
+		for (auto &[k, s] : l.subs)
+			out.insert(k);
+	return out;
+}
+
+void es_open(const QString &url, bool fresh);
+void es_check();
+
+void es_stop()
+{
+	g_es.gen++;
+	g_es.running = false;
+	g_es.round_waiting = false;
+	if (g_es.ws)
+		g_es.ws->close();
+	g_es.ws = nullptr;
+	g_es.api = nullptr;
+	g_es.sid.clear();
+	if (g_es.dead)
+		g_es.dead->stop();
+	es_all_waiting();
+}
+
+void es_post(const QStringList &keys);
+
+// One round of subscriptions Twitch refused for now (429: it still counts a socket that dropped a
+// moment ago, and allows 3 per sign-in, OBSPETS' included): again on the same socket in 15 s, then
+// twice as long each round (up to 5 min). If it took none, Twitch closes the socket after a few
+// seconds and a new one subscribes everything anew.
+void es_round()
+{
+	QStringList later;
+	for (auto &[k, w] : g_es.subs)
+		if (w.state == EsState::ForNow && !w.asking)
+			later.push_back(w.sub.type);
+	if (later.isEmpty()) {
+		g_es.tries = 0;
+		return;
+	}
+	if (g_es.round_waiting)
+		return;
+	g_es.round_waiting = true;
+	int wait = std::min(15000 << std::min(g_es.tries++, 5), 300000);
+	later.removeDuplicates();
+	st::info("Twitch events: no %s for now (Twitch refused it for the moment); trying again in %d s",
+		 later.join(", ").toUtf8().constData(), wait / 1000);
+	int gen = g_es.gen;
+	QString sid = g_es.sid;
+	QTimer::singleShot(wait, host(), [gen, sid] {
+		if (gen != g_es.gen || sid != g_es.sid)
+			return;
+		g_es.round_waiting = false;
+		QSet<QString> wanted = es_wanted();
+		QStringList again;
+		for (auto &[k, w] : g_es.subs)
+			if (w.state == EsState::ForNow && !w.asking && wanted.contains(k))
+				again.push_back(k);
+		es_post(again);
+	});
+}
+
+void es_post(const QStringList &keys)
+{
+	if (keys.isEmpty() || !g_es.api || g_es.sid.isEmpty())
+		return;
+	int gen = g_es.gen;
+	QString sid = g_es.sid;
+	auto left = std::make_shared<int>((int)keys.size());
+	for (const QString &key : keys) {
+		EsWant &w = g_es.subs[key];
+		w.asking = true;
+		QJsonObject body{{"type", w.sub.type},
+				 {"version", w.sub.version},
+				 {"condition", w.sub.condition},
+				 {"transport", QJsonObject{{"method", "websocket"}, {"session_id", sid}}}};
+		g_es.api->call("POST", "eventsub/subscriptions", body, [gen, sid, key, left](cp::Answer a) {
+			if (gen != g_es.gen || sid != g_es.sid)
+				return;
+			auto it = g_es.subs.find(key);
+			if (it != g_es.subs.end()) {
+				EsWant &w = it->second;
+				w.asking = false;
+				if (a.subscribed()) {
+					w.id = a.json.value("data").toArray().at(0).toObject().value("id").toString();
+					g_es.took = true;
+					g_es.wait = 5000;
+					es_set(key, EsState::On);
+				} else if (a.for_now()) {
+					es_set(key, EsState::ForNow, a.error);
+				} else {
+					st::info("Twitch events: no %s: %s", w.sub.type.toUtf8().constData(),
+						 a.error.toUtf8().constData());
+					es_set(key, EsState::Off, a.error);
+				}
+			}
+			if (--*left == 0)
+				es_round();
+		});
+	}
+}
+
+// Those wanted and not asked for yet on this socket
+void es_post_new()
+{
+	QSet<QString> wanted = es_wanted();
+	QStringList todo;
+	for (auto &[k, w] : g_es.subs)
+		if (wanted.contains(k) && w.state == EsState::Waiting && !w.asking)
+			todo.push_back(k);
+	es_post(todo);
+}
+
+void es_dispatch(const QJsonObject &sub, const QJsonObject &ev)
+{
+	QString id = sub.value("id").toString(), type = sub.value("type").toString();
+	QString version = sub.value("version").toString();
+	QJsonObject cond = sub.value("condition").toObject();
+	auto matches = [&](const EsWant &w) {
+		if (!id.isEmpty() && w.id == id)
+			return true;
+		if (w.sub.type != type || w.sub.version != version)
+			return false;
+		for (auto it = w.sub.condition.begin(); it != w.sub.condition.end(); ++it)
+			if (cond.value(it.key()).toVariant().toString() != it.value().toVariant().toString())
+				return false;
+		return true;
+	};
+	std::vector<std::shared_ptr<EsLink>> to;
+	for (auto &[k, w] : g_es.subs) {
+		if (!matches(w))
+			continue;
+		for (auto &l : es_links_of(k))
+			if (std::find(to.begin(), to.end(), l) == to.end())
+				to.push_back(l);
+	}
+	for (auto &l : to)
+		if (l->on_event)
+			l->on_event(type, ev);
+}
+
+void es_open(const QString &url, bool fresh)
+{
+	int gen = g_es.gen;
+	if (fresh)
+		g_es.took = false; // (one that never opens: the next a while later)
+	auto self = std::make_shared<std::weak_ptr<cp::WebSocket>>();
+	cp::WebSocket::Handlers h;
+	h.on_text = [gen, fresh, self](const std::string &data) {
+		if (gen != g_es.gen)
+			return;
+		QJsonObject msg = jobj(data), meta = msg.value("metadata").toObject();
+		QJsonObject payload = msg.value("payload").toObject();
+		QString type = meta.value("message_type").toString();
+		g_es.dead->start(620 * 1000);
+		QString mid = meta.value("message_id").toString();
+		if (!mid.isEmpty()) {
+			if (g_es.seen_ids.contains(mid))
+				return;
+			g_es.seen_ids.push_back(mid);
+			if (g_es.seen_ids.size() > 200)
+				g_es.seen_ids.removeFirst();
+		}
+		if (type == "session_welcome") {
+			QString was = g_es.sid;
+			g_es.sid = payload.value("session").toObject().value("id").toString();
+			if (!fresh && g_es.sid != was) {
+				// (a reconnect keeps the subscriptions; answers and tries-again for the old id are dropped)
+				g_es.round_waiting = false;
+				QStringList keys;
+				for (auto &[k, w] : g_es.subs)
+					if (w.asking) {
+						w.asking = false;
+						keys.push_back(k);
+					}
+				for (const QString &k : keys)
+					es_set(k, EsState::Waiting);
+				es_post_new();
+				es_round();
+			}
+			if (fresh) {
+				g_es.took = false;
+				g_es.tries = 0;
+				g_es.round_waiting = false;
+				es_all_waiting();
+				es_post_new();
+			}
+		} else if (type == "session_reconnect") {
+			// the new socket first (it keeps the subscriptions); this one closes a moment later
+			auto old = self->lock();
+			g_es.ws = nullptr;
+			es_open(payload.value("session").toObject().value("reconnect_url").toString(), false);
+			QTimer::singleShot(2000, host(), [old] {
+				if (old)
+					old->close();
+			});
+		} else if (type == "notification") {
+			es_dispatch(payload.value("subscription").toObject(), payload.value("event").toObject());
+		} else if (type == "revocation") {
+			QJsonObject sub = payload.value("subscription").toObject();
+			QString id = sub.value("id").toString(), status = sub.value("status").toString();
+			st::info("Twitch events: Twitch stopped %s (%s)", sub.value("type").toString().toUtf8().constData(),
+				 status.toUtf8().constData());
+			for (auto &[k, w] : g_es.subs)
+				if (!id.isEmpty() && w.id == id) {
+					w.id.clear();
+					es_set(k, EsState::Off, "Twitch stopped it (" + status + ")");
+					break;
+				}
+		}
+	};
+	h.on_close = [gen, self] {
+		auto me = self->lock();
+		if (gen != g_es.gen || !me || g_es.ws != me)
+			return; // (stopped, or replaced by a reconnect)
+		g_es.ws = nullptr;
+		g_es.sid.clear();
+		g_es.dead->stop();
+		g_es.round_waiting = false;
+		es_all_waiting();
+		// Twitch took nothing on it (all refused for now, or the network down): each time a while
+		// later (up to 5 min). Otherwise again in 5 s.
+		int wait = 5000;
+		if (!g_es.took)
+			wait = g_es.wait = std::min(g_es.wait * 2, 300000);
+		QTimer::singleShot(wait, host(), [gen] {
+			if (gen == g_es.gen && g_es.running && !g_es.ws)
+				es_open(ES_URL, true);
+		});
+	};
+	g_es.ws = cp::WebSocket::open(url.toStdString(), std::move(h));
+	*self = g_es.ws;
+}
+
+void es_start()
+{
+	es_stop();
+	g_es.running = true;
+	g_es.wait = 2500; // (doubled before the first wait)
+	g_es.took = false;
+	g_es.api = std::make_unique<cp::Api>(cp::TW, true);
+	es_open(ES_URL, true);
+}
+
+// Let-go subscriptions deleted, and the socket closed once none is wanted
+void es_tidy()
+{
+	QSet<QString> wanted = es_wanted();
+	bool again = false;
+	for (auto it = g_es.subs.begin(); it != g_es.subs.end();) {
+		if (wanted.contains(it->first)) {
+			++it;
+			continue;
+		}
+		if (it->second.asking) { // (its answer first)
+			again = true;
+			++it;
+			continue;
+		}
+		if (!it->second.id.isEmpty() && g_es.api && !g_es.sid.isEmpty())
+			g_es.api->call("DELETE", "eventsub/subscriptions?id=" + it->second.id, [](cp::Answer) {});
+		it = g_es.subs.erase(it);
+	}
+	if (wanted.isEmpty() && g_es.running)
+		es_stop();
+	if (again && g_es.tidy)
+		g_es.tidy->start(10000);
+}
+
+// The socket runs while something is wanted, Sintools is loaded and Twitch is signed in.
+void es_check()
+{
+	QSet<QString> wanted = es_wanted();
+	for (auto &l : g_es.links)
+		for (auto &[k, s] : l.subs)
+			if (!g_es.subs.count(k))
+				g_es.subs[k].sub = s;
+	if (!g_loaded || g_closed)
+		return;
+	if (!g_es.dead) {
+		g_es.dead = new QTimer(host());
+		g_es.dead->setSingleShot(true);
+		QObject::connect(g_es.dead, &QTimer::timeout, [] {
+			if (g_es.running && g_es.ws)
+				g_es.ws->close(); // (its on_close opens again)
+		});
+		g_es.tidy = new QTimer(host());
+		g_es.tidy->setSingleShot(true);
+		QObject::connect(g_es.tidy, &QTimer::timeout, [] { es_tidy(); });
+	}
+	si::Service &s = si::Service::get();
+	QString login = s.signed_in(si::TWITCH) ? s.login(si::TWITCH).toLower() : QString();
+	if (g_es.running && (login.isEmpty() || login != g_es.login))
+		es_stop();
+	g_es.login = login;
+	if ((int)wanted.size() < (int)g_es.subs.size() || (wanted.isEmpty() && g_es.running))
+		if (!g_es.tidy->isActive())
+			g_es.tidy->start(10000);
+	if (wanted.isEmpty() || login.isEmpty())
+		return;
+	if (!g_es.running)
+		es_start();
+	else
+		es_post_new();
+}
+
+// ------------------------------------------------------------------ the alerts' and the Activity dock's
 
 struct Events {
 	std::vector<std::weak_ptr<EventLink>> links;
-	std::unique_ptr<cp::Api> api;
-	std::shared_ptr<cp::WebSocket> ws;
+	std::unique_ptr<cp::Api> api; // (who: the channel and its scopes)
+	std::shared_ptr<EsLink> es;
 	QString login; // whose events (the signed-in channel)
-	QString sid, uid;
-	QStringList scopes;
 	QSet<QString> seen; // followers this run
-	int wait = 5000;
+	QSet<QString> told; // types said to be off (once a run)
 	int gen = 0; // each start and stop: callbacks of an older run do nothing
-	bool running = false, told_off = false;
-	QTimer *dead = nullptr; // no keepalive for too long: open again
+	bool running = false;
 } g_ev;
-
-const char *ES_URL = "wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=600";
 
 struct EvSub {
 	const char *type, *version, *scope;
@@ -72,72 +457,22 @@ const EvSub EV_SUBS[] = {
 	{"channel.ad_break.begin", "1", "channel:read:ads", false},
 };
 
-void ev_open(const QString &url, bool fresh);
-
 void ev_stop()
 {
 	g_ev.gen++;
 	g_ev.running = false;
-	if (g_ev.ws)
-		g_ev.ws->close();
-	g_ev.ws = nullptr;
+	if (g_ev.es)
+		es_want(g_ev.es, {});
+	g_ev.es = nullptr;
 	g_ev.api = nullptr;
-	g_ev.sid.clear();
-	if (g_ev.dead)
-		g_ev.dead->stop();
 }
 
-void ev_retry()
+void ev_off(const QString &what)
 {
-	int gen = g_ev.gen, wait = g_ev.wait;
-	g_ev.wait = std::min(g_ev.wait * 2, 300000);
-	QTimer::singleShot(wait, host(), [gen] {
-		if (gen == g_ev.gen && g_ev.running)
-			ev_open(ES_URL, true);
-	});
-}
-
-void ev_subscribe()
-{
-	int gen = g_ev.gen;
-	auto left = std::make_shared<int>(0);
-	auto off = std::make_shared<QStringList>();
-	auto done = [gen, left, off] {
-		if (--*left || gen != g_ev.gen)
-			return;
-		if (!off->isEmpty() && !g_ev.told_off) {
-			g_ev.told_off = true;
-			st::warn("overlays: alerts without %s. To get them: %s", off->join(", ").toUtf8().constData(),
-				 cp::SIGN_IN_AGAIN[cp::TW]);
-		}
-	};
-	*left = 1; // (held until every call is out)
-	for (const EvSub &s : EV_SUBS) {
-		if (!g_ev.scopes.isEmpty() && !g_ev.scopes.contains(s.scope)) {
-			off->push_back(QString(s.type) + " (" + s.scope + ")");
-			continue;
-		}
-		QJsonObject cond{{"broadcaster_user_id", g_ev.uid}};
-		if (s.mod_id)
-			cond["moderator_user_id"] = g_ev.uid;
-		QJsonObject body{{"type", s.type},
-				 {"version", s.version},
-				 {"condition", cond},
-				 {"transport", QJsonObject{{"method", "websocket"}, {"session_id", g_ev.sid}}}};
-		QString type = s.type;
-		++*left;
-		g_ev.api->call("POST", "eventsub/subscriptions", body, [gen, type, off, done](cp::Answer a) {
-			if (gen != g_ev.gen)
-				return;
-			if (a.ok())
-				g_ev.wait = 5000;
-			else
-				off->push_back(type + ": " + cp::scope_hint(a.error, cp::TW));
-			done();
-		});
-	}
-	st::info("overlays: alert events on for %s", g_ev.login.toUtf8().constData());
-	done();
+	if (g_ev.told.contains(what))
+		return;
+	g_ev.told.insert(what);
+	st::warn("overlays: alerts without %s", what.toUtf8().constData());
 }
 
 void ev_dispatch(const QString &type, const QJsonObject &ev)
@@ -157,60 +492,10 @@ void ev_dispatch(const QString &type, const QJsonObject &ev)
 			l->on_event(type, ev);
 }
 
-void ev_open(const QString &url, bool fresh)
-{
-	int gen = g_ev.gen;
-	auto self = std::make_shared<std::weak_ptr<cp::WebSocket>>();
-	cp::WebSocket::Handlers h;
-	h.on_text = [gen, fresh, self](const std::string &data) {
-		if (gen != g_ev.gen)
-			return;
-		QJsonObject msg = jobj(data), meta = msg.value("metadata").toObject();
-		QJsonObject payload = msg.value("payload").toObject();
-		QString type = meta.value("message_type").toString();
-		g_ev.dead->start(620 * 1000);
-		if (type == "session_welcome") {
-			g_ev.sid = payload.value("session").toObject().value("id").toString();
-			if (fresh)
-				ev_subscribe();
-		} else if (type == "session_reconnect") {
-			auto old = self->lock();
-			g_ev.ws = nullptr;
-			ev_open(payload.value("session").toObject().value("reconnect_url").toString(), false);
-			QTimer::singleShot(2000, host(), [old] {
-				if (old)
-					old->close();
-			});
-		} else if (type == "notification") {
-			ev_dispatch(meta.value("subscription_type").toString(), payload.value("event").toObject());
-		}
-	};
-	h.on_close = [gen, self] {
-		auto me = self->lock();
-		if (gen != g_ev.gen || !me || g_ev.ws != me)
-			return; // (stopped, or replaced by a reconnect)
-		g_ev.ws = nullptr;
-		g_ev.sid.clear();
-		g_ev.dead->stop();
-		ev_retry();
-	};
-	g_ev.ws = cp::WebSocket::open(url.toStdString(), std::move(h));
-	*self = g_ev.ws;
-}
-
 void ev_start()
 {
 	ev_stop();
 	g_ev.running = true;
-	g_ev.wait = 5000;
-	if (!g_ev.dead) {
-		g_ev.dead = new QTimer(host());
-		g_ev.dead->setSingleShot(true);
-		QObject::connect(g_ev.dead, &QTimer::timeout, [] {
-			if (g_ev.running && g_ev.ws)
-				g_ev.ws->close(); // (its on_close opens again)
-		});
-	}
 	g_ev.api = std::make_unique<cp::Api>(cp::TW, true);
 	int gen = g_ev.gen;
 	g_ev.api->who([gen](const cp::Me *me) {
@@ -221,13 +506,29 @@ void ev_start()
 			ev_stop();
 			return;
 		}
-		g_ev.uid = me->id;
-		g_ev.scopes = me->scopes;
-		ev_open(ES_URL, true);
+		std::vector<EsSub> subs;
+		for (const EvSub &s : EV_SUBS) {
+			if (!me->scopes.isEmpty() && !me->scopes.contains(s.scope)) {
+				ev_off(QString(s.type) + " (" + s.scope + "). To get them: " + cp::SIGN_IN_AGAIN[cp::TW]);
+				continue;
+			}
+			QJsonObject cond{{"broadcaster_user_id", me->id}};
+			if (s.mod_id)
+				cond["moderator_user_id"] = me->id;
+			subs.push_back({s.type, s.version, cond});
+		}
+		g_ev.es = std::make_shared<EsLink>();
+		g_ev.es->on_event = [](const QString &type, const QJsonObject &ev) { ev_dispatch(type, ev); };
+		g_ev.es->on_state = [](const EsSub &sub, EsState st, const QString &error) {
+			if (st == EsState::Off)
+				ev_off(sub.type + ": " + cp::scope_hint(error, cp::TW));
+		};
+		st::info("overlays: alert events on for %s", g_ev.login.toUtf8().constData());
+		es_want(g_ev.es, subs);
 	});
 }
 
-// The socket runs while some alert overlay wants it and Twitch is signed in.
+// The alerts' link runs while some alert overlay wants it and Twitch is signed in.
 void ev_check()
 {
 	prune(g_ev.links);
@@ -367,6 +668,7 @@ void kf_check()
 void sweep()
 {
 	ev_check();
+	es_check();
 	kf_check();
 	if (g_ev.links.empty() && g_kf.links.empty() && g_sweep)
 		g_sweep->stop();
@@ -384,6 +686,41 @@ void sweep_soon()
 }
 
 } // namespace
+
+void es_want(const std::shared_ptr<EsLink> &link, const std::vector<EsSub> &subs)
+{
+	if (!link || g_closed)
+		return;
+	auto it = std::find_if(g_es.links.begin(), g_es.links.end(),
+			       [&](const Bus::L &l) { return l.link.lock() == link; });
+	if (it == g_es.links.end() && !subs.empty())
+		it = g_es.links.insert(g_es.links.end(), Bus::L{link, {}});
+	QStringList keys;
+	if (it != g_es.links.end()) {
+		it->subs.clear();
+		for (const EsSub &s : subs) {
+			QString k = es_key(s);
+			it->subs[k] = s;
+			keys.push_back(k);
+		}
+		if (subs.empty())
+			g_es.links.erase(it);
+	}
+	es_check();
+	// what's known already (each later change comes by itself)
+	std::weak_ptr<EsLink> wl = link;
+	if (!keys.isEmpty())
+		QTimer::singleShot(0, host(), [wl, keys] {
+			auto l = wl.lock();
+			if (!l || !l->on_state || g_closed)
+				return;
+			for (const QString &k : keys) {
+				auto w = g_es.subs.find(k);
+				if (w != g_es.subs.end() && w->second.state != EsState::Waiting)
+					l->on_state(w->second.sub, w->second.state, w->second.error);
+			}
+		});
+}
 
 void want_events(const std::shared_ptr<EventLink> &link)
 {
@@ -419,6 +756,7 @@ void events_loaded()
 		return;
 	g_loaded = true;
 	ev_check();
+	es_check();
 	kf_check();
 }
 
@@ -429,7 +767,15 @@ void events_account_changed()
 			return;
 		if (g_ev.running)
 			ev_stop();
+		// Another channel: es_check starts again. The same one signed in again: again too if Twitch
+		// had stopped something (it revokes them when a sign-in goes).
+		bool revoked = false;
+		for (auto &[k, w] : g_es.subs)
+			revoked = revoked || w.state == EsState::Off;
+		if (g_es.running && revoked)
+			es_stop();
 		ev_check();
+		es_check();
 		if (g_kf.running) {
 			g_kf.gen++;
 			g_kf.running = false;
@@ -445,14 +791,19 @@ void events_exit()
 	g_closed = true;
 	ev_stop();
 	g_ev.links.clear();
+	es_stop(); // (a close frame: Twitch frees the socket at once)
+	g_es.links.clear();
+	g_es.subs.clear();
+	delete g_es.dead;
+	g_es.dead = nullptr;
+	delete g_es.tidy;
+	g_es.tidy = nullptr;
 	g_kf.gen++;
 	g_kf.running = false;
 	g_kf.api = nullptr;
 	g_kf.links.clear();
 	delete g_sweep; // (before the feed's host() goes, and these timers with it)
 	g_sweep = nullptr;
-	delete g_ev.dead;
-	g_ev.dead = nullptr;
 }
 
 } // namespace ov

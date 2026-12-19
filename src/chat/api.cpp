@@ -3,6 +3,7 @@
 #include "streaminfo/service.hpp"
 #include "util.hpp"
 #include "youtube/youtube.hpp"
+#include "yt-web.hpp" // (api_message_id)
 
 #include <QHash>
 #include <QJsonArray>
@@ -237,7 +238,7 @@ static void call_(std::shared_ptr<Api::Impl> d, const QString &method, const QSt
 		auto me = d2->me_now();
 		post_ui([d2, r, me, done] {
 			d2->me_ui = me;
-			done(Answer{r.json, r.error});
+			done(Answer{r.json, r.error, r.status});
 		});
 	});
 }
@@ -341,7 +342,7 @@ static void yt_chat(std::shared_ptr<Api::Impl> d, const std::string &method, std
 		auto me = d->me_now();
 		post_ui([d, r, me, done] {
 			d->me_ui = me;
-			done(Answer{r.json, r.error});
+			done(Answer{r.json, r.error, r.status});
 		});
 	});
 }
@@ -458,11 +459,37 @@ void Api::remove(const QString &room, const QString &msg_id, std::function<void(
 	if (pf == YT) {
 		if (msg_id.isEmpty())
 			return done("no message");
-		call_(d, "DELETE", "liveChat/messages?id=" + enc(msg_id), [msg_id, done](Answer a) {
-			if (a.ok())
-				yt::removed(msg_id);
-			done(a.error);
-		});
+		auto del = [d2 = d, msg_id, done](const QString &api_id) {
+			call_(d2, "DELETE", "liveChat/messages?id=" + enc(api_id), [msg_id, done](Answer a) {
+				if (a.ok())
+					yt::removed(msg_id);
+				done(a.error);
+			});
+		};
+		if (msg_id.startsWith("LCC.")) { // (a Data API id)
+			del(msg_id);
+			return;
+		}
+		// The chat is read from YouTube's chat page, whose message ids aren't the Data API's: find it in
+		// the chat's recent messages (5 units) first
+		yt_chat(
+			d, "GET",
+			[](const std::string &chat) {
+				return "/liveChat/messages?liveChatId=" + QUrl::toPercentEncoding(QString::fromStdString(chat)).toStdString() +
+				       "&part=id&maxResults=2000";
+			},
+			nullptr,
+			[msg_id, del, done](Answer a) {
+				if (!a.ok())
+					return done(a.error);
+				std::vector<std::string> ids;
+				for (auto v : a.json.value("items").toArray())
+					ids.push_back(v.toObject().value("id").toString().toStdString());
+				std::string id = ytweb::api_message_id(ids, msg_id.toStdString());
+				if (id.empty())
+					return done("YouTube didn't list that message (deleted already?)");
+				del(QString::fromStdString(id));
+			});
 		return;
 	}
 	who_(d, [d2 = d, pf, room, msg_id, done](const Me *me) {

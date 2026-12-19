@@ -40,6 +40,7 @@ not, see <https://www.gnu.org/licenses/>
 #include "multistream/dock.hpp"
 #include "multistream/targets.hpp"
 #include "net.hpp"
+#include "mirror.hpp"
 #include "overlay/overlay.hpp"
 #include "screen/screen.hpp"
 #include "server.hpp"
@@ -101,6 +102,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		ov::loaded(); // (after Chat+: its threads carry the overlays' chat)
 		yt::start(); // (YouTube's chat; now, so it can see whether OBSPETS reads it instead)
 		scr::loaded(); // (after the chat engine: the screen overlay draws a Sintools Chat)
+		ov::mirror::loaded(); // (your stream's pets and chat on your screen too)
 		if (ads_dock)
 			ads_dock->obs_ready(); // (after Chat+: its workers make the calls)
 		if (activity_dock)
@@ -132,6 +134,9 @@ static void on_event(enum obs_frontend_event ev, void *)
 			multi_dock->update_main();
 		st::updater_output_changed(ev == OBS_FRONTEND_EVENT_STREAMING_STARTING);
 		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
+		scr::scene_cleanup(); // (a source it shows: let go before OBS checks every source is gone)
+		break;
 	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:
 		if (multi_dock)
 			multi_dock->update_main();
@@ -162,6 +167,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		goals::exit(); // (before the overlays' sockets stop)
 		yt::stop(); // (before the sign-in's worker: it may be waiting on it for a token)
 		scr::exit(); // (before the chat engine stops: it frees its Sintools Chat)
+		ov::mirror::exit();
 		ov::exit();
 		st::chat_exit();
 		st::updater_stop();
@@ -263,6 +269,9 @@ bool obs_module_load(void)
 	// Screen overlay: chat over your game, left out of captures (screen/)
 	scr::load();
 
+	// On your screen: the stream's own pets and chat over your game (obs-shared/sintools-chat/mirror)
+	ov::mirror::load("sintools");
+
 	// Ads (Twitch's ad schedule, Run Ad; Kick's ad breaks)
 	auto *ad = new ads::Dock();
 	if (!sintools::add_dock("ads", "Ads", ad)) {
@@ -320,6 +329,7 @@ void obs_module_unload(void)
 	yt::stop();
 	si::Service::get().shutdown();
 	scr::unload();
+	ov::mirror::unload();
 	dm::unload();
 	goals::unload();
 	ov::unload();

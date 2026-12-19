@@ -4,8 +4,15 @@
 //  - A frameless, see-through window, always on top. Clicks go through it to the game, and it
 //    never takes the game's focus. "Move and resize" (a hotkey, or the settings page) makes it
 //    grabbable until you lock it again.
-//  - It draws a private Sintools Chat (obs-shared/sintools-chat/), the same engine as the source on
-//    stream: the shared look, or one of its own (its OBS Properties, from "Edit its look").
+//  - What it shows ("show"), picked on the settings page:
+//     - "chat" (the default): a private Sintools Chat (obs-shared/sintools-chat/), the same engine as
+//       the source on stream: the shared look, or one of its own (its OBS Properties, "Edit its look").
+//     - "url": a private Browser source of a link you paste (or a file on this PC), sized to the
+//       window. Its sound is Monitor only: OBS's
+//       monitoring device, not OBS's stream mix.
+//     - "source": one of your OBS sources or scenes, by name, drawn as it is (as a projector does),
+//       fitted into the window. Renamed, it follows; deleted, it waits for one of that name.
+//    Moderating and made-up chat are chat's only.
 //  - "Hide it from your stream" (on by default) asks Windows to leave the window out of every
 //    capture: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE), Windows 10 2004 or newer. You see
 //    it; OBS (Display Capture too), Discord's screen share and screenshots don't.
@@ -32,6 +39,9 @@ void load();   // module load (UI thread): settings, hotkeys
 void loaded(); // OBS has finished loading, after the chat engine: the window, if it was on
 void exit();   // OBS is closing (UI thread): saves, closes the window, frees the source
 void unload(); // module unload: the hotkeys
+// OBS is clearing its scene collection (switching collections, or closing; UI thread): lets go of the
+// source it shows ("source"), which the next collection may have again by that name
+void scene_cleanup();
 
 // The easy ways in (UI thread): OBS's Tools menu (Sintools: Screen overlay) and Chat+'s gear menu.
 // Turned on for the first time (never placed), it comes up ready to drag into place, showing made-up
@@ -43,7 +53,8 @@ void set_menu_action(void *action); // the Tools menu's QAction: its tick follow
 
 // For the settings page (its server thread; these hop to the UI thread and wait for it)
 std::string state_json();
-// a patch: {"on", "hideCapture", "locked", "moderating", "opacity", "follow", "test"} (any of them)
+// a patch: {"on", "hideCapture", "locked", "moderating", "opacity", "follow", "test", "show", "url",
+// "source"} (any of them)
 std::string patch(const std::string &json);
 // "look": the private source's Properties; "center": back to the middle of the main screen
 bool action(const std::string &what);

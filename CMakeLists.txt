@@ -127,6 +127,8 @@ target_sources(
     ${SHARED_CHAT}/util.hpp
     ${SHARED_CHAT}/net.cpp
     ${SHARED_CHAT}/net.hpp
+    ${SHARED_CHAT}/yt-web.cpp
+    ${SHARED_CHAT}/yt-web.hpp
     ${SHARED_CHAT}/async.cpp
     ${SHARED_CHAT}/async.hpp
     ${SHARED_CHAT}/ws.cpp
@@ -152,6 +154,8 @@ target_sources(
     ${SHARED_CHAT}/engine.cpp
     ${SHARED_CHAT}/engine.hpp
     ${SHARED_CHAT}/pet-link.hpp
+    ${SHARED_CHAT}/mirror.cpp
+    ${SHARED_CHAT}/mirror.hpp
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})

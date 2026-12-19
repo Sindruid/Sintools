@@ -26,7 +26,7 @@ Sintools replaces the older `streaminfo`, `multistream` and `ears` plugins. The 
 - **Typing:** Tab completes names and emotes. These run in the dock: `/ban`, `/timeout user [10m] [reason]`, `/unban`, `/untimeout`, `/warn`, `/user`, `/clear`, `/slow`, `/followers`, `/subscribers`, `/emoteonly`, `/uniquechat` (each with an `…off`), `/marker` and `/help`. Kick and YouTube have APIs only for bans and timeouts, and YouTube lifts only bans made from this OBS.
 - **Viewer card** (click a line): Delete, timeouts, Reply, Warn, Ban, Unban, their last messages and Pop out. Hold Shift over a line for Delete, 10m and Reply.
 - **YouTube**, your own channel while you're live: Super Chats, Super Stickers, members, milestones, gifted memberships and Jewels, each in its own color, and new subscribers in the activity feed. Sending and moderating need Sintools' own YouTube sign-in. Messages are 200 characters at most, and a reply starts with `@name`.
-- **One YouTube reader per channel** (`src/youtube/`): if OBSPETS is signed in to the same channel, it reads and Sintools takes its lines; otherwise Sintools reads. Every listener (Chat+, Activity, Goals, Sintools Chat) gets them on the `sintools_chat_broadcast` signal.
+- **One YouTube reader per channel** (`src/youtube/`): if OBSPETS is signed in to the same channel, it reads and Sintools takes its lines; otherwise Sintools reads. The reader finds the signed-in channel's live stream on its public `/live` page and reads chat the way YouTube's own chat page does (`obs-shared/sintools-chat/yt-web.cpp`), so reading uses none of the Data API's daily quota. Only new subscribers (1 unit a minute while live), sending and moderating use the Data API. A delete first finds the message's Data API id (5 units), because the chat page's ids are different. Every listener (Chat+, Activity, Goals, Sintools Chat) gets them on the `sintools_chat_broadcast` signal.
 - **Options:** a 24-hour clock, alternating rows, deleted messages removed instead of struck through, chat holding still under the pointer, highlight words, and viewers and uptime while live.
 
 ### Ears
@@ -145,7 +145,25 @@ Your chat in a see-through window over your game (`src/screen/`). It's always on
 
 - Turn it on from **Tools → Sintools: Screen overlay**, Chat+'s gear or the settings page. Drag it into place, then right-click it and **Lock it here**. Hotkeys: show or hide, move or resize, moderate.
 - **Moderate** lets it take clicks. Click a message for Delete, 1m, 10m, 1h, 24h, Warn (a reason from a list, since it never takes the keyboard), Ban, Unban and Pop out. It stops on **Done**, the hotkey, or a minute without the mouse. YouTube lines can't be moderated.
-- It's a private Sintools Chat, with the shared look or its own, rendered at most 30 times a second and handed to the window only when it changed.
+- **What it shows** (settings page): **Chat** (default), **A link** or **An OBS source**.
+  - **Chat** is a private Sintools Chat, with the shared look or its own.
+  - **A link** is a private Browser source of a web address or an `.html` file on this PC, sized to the window. Its sound is Monitor only: it goes to OBS's monitoring device, not into the stream mix (unless something captures that device).
+  - **An OBS source** is any source or scene, drawn as OBS draws it (like a projector) and fitted into the window. It follows a rename. If the source is deleted, it waits for one with the same name.
+  - Moderating and made-up chat are only for Chat.
+- Whatever it shows is rendered at its **Frame rate** (60, 30, 20, 15 or 10 a second; 30 unless you pick another, and never more than OBS's own) and handed to the window only when it changed. A resize shows the last picture on the chat's starting edge until one at the new size comes, so lines don't jump past the new top.
+
+## Pets and chat on your screen
+
+Your stream's own OBSPETS pets and Sintools Chats, drawn over your game where they are on stream (`obs-shared/sintools-chat/mirror.cpp`). Turn them on under **Chat overlays → Screen chat → On your screen too**: **Pets** and **Chat** each have a switch, and so does the screen. OBSPETS' settings page has the same switches, under a pet's **Chat & Scene**.
+
+- It mirrors, it doesn't copy: it draws the very sources the program scene shows (nested scenes and groups too), each through its item's transform and crop. So the pets on your screen do what the stream's do, at the same moment. A second set of pets would hear every alert too, and play their sounds again.
+- The canvas is fitted to the screen, centred. The window is see-through, click-through, never focused and on top, and always left out of captures, so Display Capture can't show them twice. If Windows won't leave it out (before Windows 10 2004), it doesn't show.
+- **Pets frame rate** and **Chat frame rate** are set apart: pets 60 a second unless you pick less, chat 30 (choices 60, 30, 20, 15 and 10; OBS's own rate is the most either gets). With both in the scene, each kind is drawn into a layer of its own at its rate, and the window's picture is put together from them in the scene's order.
+- Only the part that's drawn on (the pets are a band along the bottom of a canvas-sized source) goes to the window, only when it changed. In the perf rig (OBS at 60 fps, a 1080p screen, 2 chat messages a second), pets at 60 and chat at 30 cost about 3% of one core more than off; both at 30 about 1%; both at 15 almost nothing. Off, it draws nothing.
+- It never covers the top 2 px of the screen: a window over the whole monitor is a fullscreen app to Windows, which then keeps an auto-hidden taskbar down and holds notifications back.
+- Hotkey: **Sintools: show or hide your pets and chat on your screen**.
+- Sintools runs it. OBSPETS has the same code (it's in the shared chat engine) and runs it only when Sintools isn't installed. The settings are shared, in `plugin_config\sintools-chat\screen-mirror.json`.
+- `SINTOOLS_MIRROR_DUMP=<folder>` (testing only) saves what the window shows to `mirror.png` once a second, since the window is left out of screenshots, and how often pets and chat were drawn and the window took a frame to `mirror.txt`.
 
 ## Screen chat
 
@@ -180,6 +198,7 @@ The settings page asks sindruid.com for a newer version. Installed with the inst
 | `activity.json`, `activity-events.json`, `activity-sound.wav` | Activity's settings, kept events and sound |
 | `goals.json`, `goal-state.json`, `goals/` | The goals, their progress and their sounds |
 | `screen-overlay.json` | The Screen overlay's place, switches, hotkeys and chat settings |
+| `..\sintools-chat\screen-mirror.json` | Pets and chat on your screen: the switches, the screen and the hotkey (shared with OBSPETS) |
 | `server.json` | The local page server's ports and keys (DPAPI), and Screen chat's switches |
 
 Up to 0.3.0 the plugin was Sindruid Tools. Its settings move here from `plugin_config\sindruid-tools` the first time Sintools loads.

@@ -1,5 +1,9 @@
 // WebSockets over WinHTTP (see ws.hpp). Blocking calls on the socket's own threads; closing the
 // handles from any thread ends a receive or send that's waiting.
+//
+// close() says goodbye first: the sender sends a close frame and the reader waits for the server's
+// (at most 2 s), so the server knows the socket is gone. Without it Twitch went on counting a closed
+// EventSub socket for minutes, and refused new ones (it allows 3 per sign-in).
 #include "ws.hpp"
 #include "async.hpp"
 #include "util.hpp"
@@ -8,6 +12,7 @@
 #include <winhttp.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <list>
@@ -24,6 +29,9 @@ struct WebSocket::Impl : std::enable_shared_from_this<WebSocket::Impl> {
 	std::deque<std::string> outbox;
 	std::condition_variable out_cv;
 	std::atomic<bool> closed{false}, opened{false};
+	std::atomic<bool> bye{false}; // closed by close(): the sender sends a close frame
+	bool gone = false;            // the handles are closed (under m)
+	std::condition_variable gone_cv;
 
 	void close_handles() // (under m)
 	{
@@ -40,7 +48,34 @@ struct WebSocket::Impl : std::enable_shared_from_this<WebSocket::Impl> {
 		closed = true;
 		std::lock_guard<std::mutex> g(m);
 		close_handles();
+		gone = true;
 		out_cv.notify_all();
+		gone_cv.notify_all();
+	}
+	// Closed from here: a close frame, then the handles once the server answers (or after 2 s).
+	// Not while Chat+ is stopping: its threads are being waited for.
+	void leave()
+	{
+		if (closed)
+			return;
+		bye = true; // (before closed: a sender that wakes up sees both)
+		if (closed.exchange(true))
+			return;
+		if (!opened || stopping()) {
+			shut();
+			return;
+		}
+		{
+			std::lock_guard<std::mutex> g(m);
+			out_cv.notify_all();
+		}
+		auto self = shared_from_this();
+		track_thread([self] {
+			std::unique_lock<std::mutex> g(self->m);
+			self->gone_cv.wait_for(g, std::chrono::seconds(2), [&] { return self->gone; });
+			g.unlock();
+			self->shut();
+		});
 	}
 
 	void run();
@@ -196,8 +231,14 @@ void WebSocket::Impl::sender()
 	std::unique_lock<std::mutex> g(m);
 	for (;;) {
 		out_cv.wait(g, [this] { return closed || !outbox.empty(); });
-		if (closed)
+		if (closed) {
+			HINTERNET sock = ws;
+			if (bye && sock) {
+				g.unlock(); // (the reader gets the server's close frame, and ends)
+				WinHttpWebSocketShutdown(sock, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+			}
 			return;
+		}
 		std::string text = std::move(outbox.front());
 		outbox.pop_front();
 		HINTERNET sock = ws;
@@ -245,9 +286,7 @@ void WebSocket::send(const std::string &text)
 
 void WebSocket::close()
 {
-	if (d->closed)
-		return;
-	d->shut();
+	d->leave();
 }
 
 bool WebSocket::is_open() const
@@ -259,7 +298,7 @@ WebSocket::~WebSocket()
 {
 	// the owner let go: the socket goes too (its threads end on their own)
 	if (d)
-		d->shut();
+		d->leave();
 }
 
 void ws_close_all()
@@ -267,7 +306,7 @@ void ws_close_all()
 	std::lock_guard<std::mutex> g(all_mu);
 	for (auto &w : all)
 		if (auto d = w.lock())
-			d->shut();
+			d->leave(); // (async_join waits for their goodbyes, at most 2 s)
 	all.clear();
 }
 

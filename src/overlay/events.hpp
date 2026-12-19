@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace ov {
 
@@ -22,6 +23,31 @@ struct EventLink {
 	std::function<void(const QString &type, const QJsonObject &event)> on_event; // UI thread
 };
 void want_events(const std::shared_ptr<EventLink> &link);
+
+// Twitch's EventSub socket, one for all of Sintools: the links above, the Activity dock and Chat+
+// (each Chat+ dock its own link). Twitch allows 3 sockets per sign-in and OBSPETS takes one; with
+// one here, a spare is left for when Twitch still counts one that just dropped.
+//
+// A link says which subscriptions it wants (type, version, condition); each is subscribed once
+// however many want it, a notification goes to every link that wants it (matched by its condition,
+// so a Chat+ dock on another channel gets that channel's), and one nobody wants any more is
+// deleted 10 s later (so a Chat+ dock that starts again with new settings keeps them). The socket
+// runs while something is wanted and Twitch is signed in. UI thread.
+struct EsSub {
+	QString type, version;
+	QJsonObject condition;
+};
+enum class EsState {
+	Waiting, // not yet: the socket is opening, or a request is out
+	On,
+	ForNow,  // Twitch refused it for the moment (429: most often a socket it still counts): tried again
+	Off,     // refused (a scope, not a mod there) or revoked; `error` says why
+};
+struct EsLink {
+	std::function<void(const QString &type, const QJsonObject &event)> on_event;
+	std::function<void(const EsSub &sub, EsState state, const QString &error)> on_state; // each change
+};
+void es_want(const std::shared_ptr<EsLink> &link, const std::vector<EsSub> &subs); // all of its; {}: none
 
 // Kick follows of the signed-in Kick channel: Kick's chat socket never says who followed, so they
 // come from sindruid.com, which takes Kick's follow webhooks (asked every 10 s with the Kick login).

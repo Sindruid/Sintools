@@ -26,7 +26,13 @@ struct Me {
 struct Answer {
 	QJsonObject json; // the answer ({} for 204)
 	QString error;    // "" = it worked
+	long status = 0;  // HTTP status (0: no answer, or not signed in)
 	bool ok() const { return error.isEmpty(); }
+	// Refused for now, not for the sign-in: too many requests or sockets (Twitch's 429, as when it still
+	// counts a socket that dropped a moment ago), or the platform down. Worth trying again by itself.
+	// An EventSub subscription Twitch has (409: it already had it, as when an earlier try's answer got lost)
+	bool subscribed() const { return ok() || status == 409; }
+	bool for_now() const { return !ok() && (status == 429 || status >= 500 || error.startsWith("Can't reach")); }
 };
 
 class Api {

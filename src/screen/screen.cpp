@@ -3,6 +3,7 @@
 #include "mod.hpp"
 
 #include "engine.hpp"
+#include "look.hpp"
 #include "feed.hpp"
 #include "pet-link.hpp"
 #include "util.hpp"
@@ -20,6 +21,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
@@ -28,10 +30,12 @@
 #include <QPointer>
 #include <QAction>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QScreen>
 #include <QStyle>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -57,7 +61,9 @@ namespace {
 
 const char *FILE_NAME = "screen-overlay.json";
 const char *SOURCE_NAME = "Sintools Screen overlay";
-const uint64_t FRAME_NS = 33'000'000; // at most ~30 frames a second
+const char *WEB_NAME = "Sintools Screen overlay (web page)";
+const int FPS_CHOICES[] = {60, 30, 20, 15, 10}; // its frame rate (OBS's own is the most it gets)
+const int FPS = 30;
 
 // ------------------------------------------------------------------ settings (UI thread)
 
@@ -67,16 +73,34 @@ struct Cfg {
 	bool locked = true; // clicks go through
 	int opacity = 100;  // %
 	QRect geo;          // logical px; empty: the default place
+	// what it shows: "chat" (its own Sintools Chat), "url" (its own browser source, of `url`) or
+	// "source" (one of your OBS sources or scenes, by name, as it is: the overlay doesn't change it)
+	std::string show = "chat";
+	std::string url, source;
+	int fps = FPS;
 };
 Cfg g_cfg;
+std::atomic<int> g_fps{FPS}; // g_cfg.fps, for the graphics thread
+
+// one of FPS_CHOICES; else `def`
+int fps_or(long long v, int def)
+{
+	for (int c : FPS_CHOICES)
+		if (v == c)
+			return c;
+	return def;
+}
 st::Data g_src_settings; // the private source's settings (follow, test, its own look...)
 obs_data_array_t *g_hk_toggle_data = nullptr, *g_hk_move_data = nullptr, *g_hk_mod_data = nullptr;
 obs_hotkey_id g_hk_toggle = OBS_INVALID_HOTKEY_ID, g_hk_move = OBS_INVALID_HOTKEY_ID, g_hk_mod = OBS_INVALID_HOTKEY_ID;
 bool g_loaded = false;
-obs_source_t *g_src = nullptr;
+obs_source_t *g_src = nullptr; // its own chat ("chat")
+obs_source_t *g_web = nullptr; // its own browser source ("url")
+obs_source_t *g_ext = nullptr; // your source ("source"): a reference, shown (obs_source_inc_showing)
 QPointer<QAction> g_menu_action; // Tools → Sintools: Screen overlay
 bool g_place_test = false;       // made-up chat turned on to place it the first time: off once locked
 std::string g_capture = "off"; // hidden | shown | failed | off
+std::string g_notice;            // for the settings page, once: a patch it couldn't take
 
 // ------------------------------------------------------------------ the graphics side
 
@@ -93,6 +117,9 @@ struct Gfx {
 };
 Gfx G;
 bool g_cb_on = false; // (UI thread)
+// "source": your source keeps its own size, so it's drawn fitted into the window's (physical) px
+std::atomic<bool> g_fit{false};
+std::atomic<uint32_t> g_fit_w{0}, g_fit_h{0};
 
 std::mutex g_fmu;
 QImage g_front; // (g_fmu) the newest frame, premultiplied BGRA
@@ -139,13 +166,30 @@ void render_cb(void *, uint32_t, uint32_t)
 	if (G.pending && frame == G.staged_frame)
 		return; // (staged this frame, by an earlier mix: reading it now would stall for the GPU)
 	read_back(); // (an earlier frame's copy: the GPU has finished it by now)
-	uint64_t now = os_gettime_ns();
-	if (now - G.last_ns < FRAME_NS)
+	// at its frame rate, to within half of one of OBS's frames (they come a frame time apart, give or
+	// take: 30 at OBS's 60 is every other one)
+	obs_video_info ovi;
+	const uint64_t half = obs_get_video_info(&ovi) && ovi.fps_num ? 500'000'000ULL * ovi.fps_den / ovi.fps_num : 8'000'000;
+	const uint64_t now = os_gettime_ns();
+	if (now - G.last_ns + half < 1'000'000'000ULL / (uint64_t)std::max(1, g_fps.load()))
 		return;
 	G.last_ns = now;
-	uint32_t w = obs_source_get_width(s), h = obs_source_get_height(s);
-	if (!w || !h)
+	const uint32_t sw = obs_source_get_width(s), sh = obs_source_get_height(s);
+	if (!sw || !sh)
 		return;
+	uint32_t w = sw, h = sh;
+	float vw = (float)sw, vh = (float)sh, ox = 0.0f, oy = 0.0f; // the view, in the source's px
+	if (g_fit) {
+		w = g_fit_w;
+		h = g_fit_h;
+		if (!w || !h || w > 16384 || h > 16384)
+			return;
+		const float sc = std::min((float)w / sw, (float)h / sh); // fitted, centred
+		vw = w / sc;
+		vh = h / sc;
+		ox = (vw - sw) / 2.0f;
+		oy = (vh - sh) / 2.0f;
+	}
 	if (!G.tr)
 		G.tr = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
 	if (!G.tr)
@@ -156,7 +200,7 @@ void render_cb(void *, uint32_t, uint32_t)
 	vec4 clear;
 	vec4_zero(&clear);
 	gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
-	gs_ortho(0.0f, (float)w, 0.0f, (float)h, -100.0f, 100.0f);
+	gs_ortho(-ox, vw - ox, -oy, vh - oy, -100.0f, 100.0f);
 	gs_blend_state_push();
 	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA); // premultiplied, onto clear: stays premultiplied
 	obs_source_video_render(s);
@@ -210,6 +254,10 @@ void save()
 	obs_data_set_bool(d.get(), "locked", g_cfg.locked);
 	obs_data_set_int(d.get(), "opacity", g_cfg.opacity);
 	obs_data_set_bool(d.get(), "place_test", g_place_test);
+	obs_data_set_string(d.get(), "show", g_cfg.show.c_str());
+	obs_data_set_string(d.get(), "url", g_cfg.url.c_str());
+	obs_data_set_string(d.get(), "show_source", g_cfg.source.c_str());
+	obs_data_set_int(d.get(), "fps", g_cfg.fps);
 	if (g_cfg.geo.isValid()) {
 		obs_data_set_int(d.get(), "x", g_cfg.geo.x());
 		obs_data_set_int(d.get(), "y", g_cfg.geo.y());
@@ -254,6 +302,13 @@ void read_settings()
 	g_cfg.locked = obs_data_get_bool(d.get(), "locked");
 	g_cfg.opacity = (int)std::clamp<long long>(obs_data_get_int(d.get(), "opacity"), 20, 100);
 	g_place_test = obs_data_get_bool(d.get(), "place_test");
+	std::string show = obs_data_get_string(d.get(), "show");
+	g_cfg.show = show == "url" || show == "source" ? show : "chat";
+	g_cfg.url = obs_data_get_string(d.get(), "url");
+	g_cfg.source = obs_data_get_string(d.get(), "show_source");
+	obs_data_set_default_int(d.get(), "fps", FPS);
+	g_cfg.fps = fps_or(obs_data_get_int(d.get(), "fps"), FPS);
+	g_fps = g_cfg.fps;
 	if (obs_data_has_user_value(d.get(), "w"))
 		g_cfg.geo = QRect((int)obs_data_get_int(d.get(), "x"), (int)obs_data_get_int(d.get(), "y"),
 				  (int)obs_data_get_int(d.get(), "w"), (int)obs_data_get_int(d.get(), "h"));
@@ -313,19 +368,65 @@ void src_set(const char *key, bool v)
 	}
 }
 
+// its own source (chat or web page): sized to the window, and the window follows its size
+obs_source_t *owned()
+{
+	return g_src ? g_src : g_web;
+}
+
+// what the window draws
+obs_source_t *shown()
+{
+	return g_cfg.show == "source" ? g_ext : owned();
+}
+
 void push_size(int w_px, int h_px)
 {
-	if (!g_src || w_px < 50 || h_px < 50)
+	obs_source_t *o = owned();
+	if (!o || w_px < 50 || h_px < 50)
 		return;
-	if ((int)obs_source_get_width(g_src) == w_px && (int)obs_source_get_height(g_src) == h_px)
+	if ((int)obs_source_get_width(o) == w_px && (int)obs_source_get_height(o) == h_px)
 		return;
 	st::Data d(obs_data_create());
 	obs_data_set_int(d.get(), "width", w_px);
 	obs_data_set_int(d.get(), "height", h_px);
-	obs_source_update(g_src, d.get());
+	obs_source_update(o, d.get());
 }
 
-void make_source()
+bool has_browser()
+{
+	return obs_source_get_display_name("browser_source") != nullptr;
+}
+
+// A link as typed: a web address (https:// added when it has none) or a file on this PC.
+// Empty: not one it can show.
+std::string clean_url(const std::string &in, bool *local = nullptr)
+{
+	QString u = QString::fromStdString(in).trimmed();
+	if (local)
+		*local = false;
+	if (u.isEmpty())
+		return {};
+	if (QRegularExpression("^[A-Za-z]:[\\\\/]").match(u).hasMatch() || u.startsWith("\\\\")) { // C:\... or \\server\...
+		if (local)
+			*local = true;
+		return u.toStdString();
+	}
+	if (u.startsWith("file:", Qt::CaseInsensitive)) {
+		QUrl f(u);
+		if (local)
+			*local = true;
+		return f.isLocalFile() ? f.toLocalFile().toStdString() : std::string();
+	}
+	if (!u.contains("://"))
+		u = "https://" + u;
+	QUrl q(u, QUrl::StrictMode);
+	if (!q.isValid() || q.host().isEmpty() || (q.scheme() != "https" && q.scheme() != "http"))
+		return {};
+	return q.toString().toStdString();
+}
+
+void make_chat()
 {
 	if (g_src)
 		return;
@@ -333,19 +434,97 @@ void make_source()
 	if (g_src_settings)
 		obs_data_apply(s.get(), g_src_settings.get());
 	g_src = obs_source_create_private(ov::CHAT_ID, SOURCE_NAME, s.get());
-	if (!g_src)
+	if (!g_src) {
 		st::warn("screen overlay: couldn't make its chat (is the Sintools Chat source registered?)");
+		return;
+	}
+	obs_source_inc_showing(g_src);
+}
+
+// Its own browser source. Its sound is Monitor only: OBS's monitoring device, not its stream mix.
+void make_web(int w_px, int h_px)
+{
+	if (g_web || g_cfg.url.empty())
+		return;
+	if (!has_browser()) {
+		st::warn("screen overlay: OBS has no Browser source, so it can't show a web page");
+		return;
+	}
+	bool local = false;
+	std::string u = clean_url(g_cfg.url, &local);
+	if (u.empty())
+		return;
+	st::Data s(obs_data_create());
+	obs_data_set_bool(s.get(), "is_local_file", local);
+	obs_data_set_string(s.get(), local ? "local_file" : "url", u.c_str());
+	obs_data_set_int(s.get(), "width", std::max(50, w_px));
+	obs_data_set_int(s.get(), "height", std::max(50, h_px));
+	obs_data_set_bool(s.get(), "reroute_audio", true); // (its sound through OBS, so it can stay off stream)
+	g_web = obs_source_create_private("browser_source", WEB_NAME, s.get());
+	if (!g_web) {
+		st::warn("screen overlay: couldn't make its browser source");
+		return;
+	}
+	obs_source_set_monitoring_type(g_web, OBS_MONITORING_TYPE_MONITOR_ONLY);
+	obs_source_inc_showing(g_web);
+}
+
+// Your source, by name. Shown (as a projector shows it), never changed or made active.
+void find_ext()
+{
+	if (g_ext || g_cfg.source.empty())
+		return;
+	obs_source_t *s = obs_get_source_by_name(g_cfg.source.c_str());
+	if (!s)
+		return;
+	if (!(obs_source_get_output_flags(s) & OBS_SOURCE_VIDEO) || obs_source_removed(s)) {
+		obs_source_release(s);
+		return;
+	}
+	g_ext = s;
+	obs_source_inc_showing(g_ext);
+}
+
+void drop_ext()
+{
+	if (!g_ext)
+		return;
+	obs_source_dec_showing(g_ext);
+	obs_source_release(g_ext);
+	g_ext = nullptr;
+}
+
+// the window's size in physical px (for its own web page, before the window has pushed one)
+QSize window_px();
+
+void make_source()
+{
+	if (g_cfg.show == "url") {
+		QSize px = window_px();
+		make_web(px.width(), px.height());
+	} else if (g_cfg.show == "source") {
+		find_ext();
+	} else {
+		make_chat();
+	}
+	g_fit = g_cfg.show == "source";
 }
 
 void free_source()
 {
 	gfx_stop();
-	if (!g_src)
-		return;
-	g_src_settings.reset(obs_source_get_settings(g_src));
-	obs_source_dec_showing(g_src);
-	obs_source_release(g_src);
-	g_src = nullptr;
+	if (g_src) {
+		g_src_settings.reset(obs_source_get_settings(g_src));
+		obs_source_dec_showing(g_src);
+		obs_source_release(g_src);
+		g_src = nullptr;
+	}
+	if (g_web) {
+		obs_source_dec_showing(g_web);
+		obs_source_release(g_web);
+		g_web = nullptr;
+	}
+	drop_ext();
 }
 
 void set_on(bool on);
@@ -616,6 +795,23 @@ private:
 
 // ------------------------------------------------------------------ the window (UI thread)
 
+// The edge its own chat's lines start from: newest at the bottom ("up") or the top, on the left
+// or the right (its own look, or the shared one it follows)
+void chat_edges(bool &bottom, bool &right)
+{
+	bottom = true;
+	right = false;
+	if (!g_src)
+		return;
+	st::Data s(obs_source_get_settings(g_src));
+	ov::ChatLook L = obs_data_get_bool(s.get(), "follow") ? ov::shared_look() : ov::ChatLook::defaults();
+	if (!obs_data_get_bool(s.get(), "follow"))
+		L.read(s.get());
+	bottom = L.order != "down";
+	right = L.align == "right";
+}
+
+
 class Win : public QWidget {
 public:
 	Win()
@@ -667,6 +863,7 @@ public:
 			native();
 			follow_source();
 			keep_place();
+			watch_ext();
 		});
 		t->start();
 	}
@@ -706,11 +903,35 @@ public:
 	bool is_moderating() const { return moderating; }
 
 	// the size the source draws at: the window in physical pixels
-	void push()
+	QSize px() const
 	{
 		qreal r = devicePixelRatioF();
-		push_size((int)std::lround(width() * r), (int)std::lround(height() * r));
+		return QSize((int)std::lround(width() * r), (int)std::lround(height() * r));
+	}
+
+	void push()
+	{
+		QSize p = px();
+		g_fit_w = (uint32_t)std::max(0, p.width());
+		g_fit_h = (uint32_t)std::max(0, p.height());
+		push_size(p.width(), p.height());
 		pushed = std::chrono::steady_clock::now();
+	}
+
+	// "source": a new pick gets the window's height for its shape, at the same width
+	void shape_to(obs_source_t *s)
+	{
+		uint32_t sw = s ? obs_source_get_width(s) : 0, sh = s ? obs_source_get_height(s) : 0;
+		if (!sw || !sh)
+			return;
+		QScreen *sc = screen() ? screen() : QGuiApplication::primaryScreen();
+		int max_h = sc ? sc->availableGeometry().height() - 40 : 1040;
+		int h = std::clamp((int)std::lround((double)width() * sh / sw), minimumHeight(), std::max(minimumHeight(), max_h));
+		card->close_card();
+		resize(width(), h);
+		if (g_cfg.geo.isValid())
+			g_cfg.geo.setSize(size());
+		push();
 	}
 
 	// Windows' side of it: click-through, never focused, on top, left out of captures
@@ -799,8 +1020,23 @@ protected:
 		}
 		if (!frame.isNull()) {
 			QImage f = frame;
-			f.setDevicePixelRatio(devicePixelRatioF());
-			p.drawImage(QPointF(0, 0), f);
+			const qreal r = devicePixelRatioF();
+			f.setDevicePixelRatio(r);
+			// A new size shows here at once, but the frame drawn at that size comes a few frames
+			// later. Until then the last one sits on the edge its lines start from, so they stay
+			// put and don't poke out past the new top (or bottom).
+			QPointF at(0, 0);
+			const qreal fw = f.width() / r, fh = f.height() / r;
+			if (std::abs(fw - width()) > 0.5 || std::abs(fh - height()) > 0.5) {
+				if (g_cfg.show == "chat") {
+					bool bottom = true, right = false;
+					chat_edges(bottom, right);
+					at = QPointF(right ? width() - fw : 0, bottom ? height() - fh : 0);
+				} else if (g_cfg.show == "source") { // (drawn fitted, centred)
+					at = QPointF((width() - fw) / 2, (height() - fh) / 2);
+				}
+			}
+			p.drawImage(at, f);
 		}
 	}
 
@@ -863,10 +1099,16 @@ protected:
 		QAction *hide = m.addAction("Hide it from your stream", [](bool on) { scr::set_hide(on); });
 		hide->setCheckable(true);
 		hide->setChecked(g_cfg.hide);
-		QAction *test = m.addAction("Made-up chat (to place it)", [](bool on) { src_set("test", on); });
-		test->setCheckable(true);
-		test->setChecked(src_bool("test", false));
-		m.addAction("Edit its look…", [] { scr::action("look"); });
+		if (g_cfg.show == "chat") {
+			QAction *test = m.addAction("Made-up chat (to place it)", [](bool on) { src_set("test", on); });
+			test->setCheckable(true);
+			test->setChecked(src_bool("test", false));
+		}
+		QAction *look = m.addAction(g_cfg.show == "url" ? "The page's settings…"
+					    : g_cfg.show == "source" ? "The source's settings…"
+								     : "Edit its look…",
+					    [] { scr::action("look"); });
+		look->setEnabled(shown() != nullptr);
 		m.addSeparator();
 		m.addAction("Close the screen overlay", [] { scr::set_on(false); });
 		m.exec(e->globalPos());
@@ -924,14 +1166,15 @@ private:
 	// the source's size changed in its Properties: the window follows
 	void follow_source()
 	{
-		if (!g_src || dragging)
+		obs_source_t *o = owned();
+		if (!o || dragging)
 			return;
 		// (OBS hands a video source its new settings on the next frame: until then it still has the
 		// size from before the last push, which isn't a size to follow)
 		if (std::chrono::steady_clock::now() - pushed < std::chrono::seconds(1))
 			return;
 		qreal r = devicePixelRatioF();
-		int sw = (int)obs_source_get_width(g_src), sh = (int)obs_source_get_height(g_src);
+		int sw = (int)obs_source_get_width(o), sh = (int)obs_source_get_height(o);
 		int ww = (int)std::lround(width() * r), wh = (int)std::lround(height() * r);
 		if (sw > 0 && sh > 0 && (std::abs(sw - ww) > 2 || std::abs(sh - wh) > 2)) {
 			resize((int)std::lround(sw / r), (int)std::lround(sh / r));
@@ -961,6 +1204,39 @@ private:
 		push();
 	}
 
+	// "source": your source deleted (dropped, so OBS can free it), renamed (followed), or back (a
+	// source of that name made again, another scene collection with one)
+	void watch_ext()
+	{
+		if (g_cfg.show != "source")
+			return;
+		if (g_ext && obs_source_removed(g_ext)) {
+			gfx_stop();
+			drop_ext();
+			frame = QImage();
+			update();
+		}
+		if (g_ext) {
+			const char *n = obs_source_get_name(g_ext);
+			if (n && *n && g_cfg.source != n) {
+				g_cfg.source = n;
+				save();
+			}
+			return;
+		}
+		find_ext();
+		if (g_ext)
+			gfx_start(g_ext);
+	}
+
+public:
+	void clear_frame()
+	{
+		frame = QImage();
+		update();
+	}
+
+private:
 	QImage frame;
 	Card *card = nullptr;
 	QFrame *bar = nullptr;
@@ -971,6 +1247,16 @@ private:
 	QPoint press;
 	QRect start;
 };
+
+QSize window_px()
+{
+	if (g_win)
+		return g_win->px();
+	QRect g = place();
+	QScreen *s = QGuiApplication::screenAt(g.center());
+	qreal r = s ? s->devicePixelRatio() : 1.0;
+	return QSize((int)std::lround(g.width() * r), (int)std::lround(g.height() * r));
+}
 
 void take_frame_ui(void *)
 {
@@ -987,16 +1273,17 @@ void set_on(bool on)
 	if (g_loaded) {
 		if (on) {
 			make_source();
-			if (g_src) {
+			// (a web page or source not there yet still gets its window, to place: it shows once it is)
+			if (g_cfg.show != "chat" || g_src) {
 				if (!g_win) {
 					g_win = new Win();
 					g_win->setGeometry(place());
-					obs_source_inc_showing(g_src);
 				}
 				g_win->setWindowOpacity(g_cfg.opacity / 100.0);
 				g_win->set_locked(g_cfg.locked);
 				g_win->show();
-				gfx_start(g_src);
+				if (obs_source_t *s = shown())
+					gfx_start(s);
 			} else {
 				g_cfg.on = false; // (no chat to draw: the settings page shouldn't say it's on)
 			}
@@ -1040,6 +1327,8 @@ void set_locked(bool locked)
 // Moderating: clicks on the overlay land on it (not the game) until it's stopped. Not saved.
 void set_moderating(bool on)
 {
+	if (on && g_cfg.show != "chat")
+		return; // (only chat has messages to click)
 	if (on && !g_cfg.on)
 		set_on(true);
 	if (!g_win)
@@ -1057,6 +1346,30 @@ void set_hide(bool hide)
 	save();
 }
 
+// What it shows changed (show, url or source): the window, if it's on, shows the new one
+void reshow(bool shape)
+{
+	if (!g_cfg.on || !g_loaded)
+		return;
+	free_source();
+	if (g_win) {
+		g_win->set_moderating(false);
+		g_win->clear_frame();
+	}
+	make_source();
+	if (g_cfg.show == "chat" && !g_src) {
+		set_on(false); // (no chat to draw)
+		return;
+	}
+	if (g_win) {
+		if (shape && g_ext)
+			g_win->shape_to(g_ext);
+		g_win->push();
+	}
+	if (obs_source_t *s = shown())
+		gfx_start(s);
+}
+
 void set_opacity(int pct)
 {
 	g_cfg.opacity = std::clamp(pct, 20, 100);
@@ -1065,14 +1378,48 @@ void set_opacity(int pct)
 	save();
 }
 
+// the sources and scenes it can show: scenes first, then sources, each by name
+std::string sources_json()
+{
+	struct L {
+		QJsonArray scenes, inputs;
+	} l;
+	auto add = [](void *p, obs_source_t *s) {
+		auto *l = static_cast<L *>(p);
+		const char *n = obs_source_get_name(s);
+		if (!n || !*n || !(obs_source_get_output_flags(s) & OBS_SOURCE_VIDEO))
+			return true;
+		bool scene = obs_source_is_scene(s);
+		(scene ? l->scenes : l->inputs).append(QJsonObject{{"name", QString::fromUtf8(n)}, {"scene", scene}});
+		return true;
+	};
+	obs_enum_scenes(add, &l);
+	obs_enum_sources(add, &l);
+	auto by_name = [](const QJsonArray &a) {
+		QList<QJsonValue> v(a.begin(), a.end());
+		std::sort(v.begin(), v.end(), [](const QJsonValue &x, const QJsonValue &y) {
+			return QString::localeAwareCompare(x["name"].toString(), y["name"].toString()) < 0;
+		});
+		return v;
+	};
+	QJsonArray out;
+	for (auto *a : {&l.scenes, &l.inputs})
+		for (const QJsonValue &v : by_name(*a))
+			out.append(v);
+	return QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString();
+}
+
 std::string state_ui()
 {
 	auto b = [](bool v) { return v ? std::string("true") : std::string("false"); };
 	return "{\"on\":" + b(g_cfg.on) + ",\"hideCapture\":" + b(g_cfg.hide) + ",\"locked\":" + b(g_cfg.locked) +
 	       ",\"moderating\":" + b(g_win && g_win->is_moderating()) +
-	       ",\"opacity\":" + std::to_string(g_cfg.opacity) + ",\"follow\":" + b(src_bool("follow", true)) +
+	       ",\"opacity\":" + std::to_string(g_cfg.opacity) + ",\"fps\":" + std::to_string(g_cfg.fps) + ",\"follow\":" + b(src_bool("follow", true)) +
 	       ",\"test\":" + b(src_bool("test", false)) + ",\"capture\":" + st::jstr(g_cfg.on ? g_capture : "off") +
-	       ",\"ready\":" + b(g_loaded) + "}";
+	       ",\"ready\":" + b(g_loaded) + ",\"show\":" + st::jstr(g_cfg.show) + ",\"url\":" + st::jstr(g_cfg.url) +
+	       ",\"urlOk\":" + b(!clean_url(g_cfg.url).empty()) + ",\"browser\":" + b(has_browser()) +
+	       ",\"source\":" + st::jstr(g_cfg.source) + ",\"sourceFound\":" + b(g_ext != nullptr) +
+	       ",\"sources\":" + sources_json() + (g_notice.empty() ? "" : ",\"notice\":" + st::jstr(g_notice)) + "}";
 }
 
 // runs fn on the UI thread and waits for it (the settings page's thread), 3 s at most
@@ -1131,7 +1478,7 @@ void show(bool on)
 {
 	if (on && !g_cfg.on && !g_cfg.geo.isValid()) { // never placed: ready to drag, with chat to see
 		g_cfg.locked = false;
-		if (!src_bool("test", false)) {
+		if (g_cfg.show == "chat" && !src_bool("test", false)) {
 			src_set("test", true);
 			g_place_test = true;
 		}
@@ -1202,6 +1549,16 @@ void exit()
 	g_loaded = false;
 }
 
+void scene_cleanup()
+{
+	if (!g_ext)
+		return;
+	gfx_stop();
+	drop_ext();
+	if (g_win)
+		g_win->clear_frame();
+}
+
 void unload()
 {
 	if (g_hk_toggle != OBS_INVALID_HOTKEY_ID)
@@ -1234,17 +1591,57 @@ std::string patch(const std::string &json)
 			set_locked(obs_data_get_bool(p, "locked"));
 		if (has("opacity"))
 			set_opacity((int)obs_data_get_int(p, "opacity"));
+		if (has("fps")) {
+			g_cfg.fps = fps_or(obs_data_get_int(p, "fps"), g_cfg.fps);
+			g_fps = g_cfg.fps;
+			save();
+		}
 		if (has("follow"))
 			src_set("follow", obs_data_get_bool(p, "follow"));
 		if (has("test"))
 			src_set("test", obs_data_get_bool(p, "test"));
+		// what it shows
+		bool changed = false, shape = false;
+		if (has("url")) {
+			std::string u = obs_data_get_string(p, "url");
+			std::string c = clean_url(u);
+			if (!c.empty() || u.empty()) {
+				if (c != g_cfg.url)
+					changed = changed || g_cfg.show == "url";
+				g_cfg.url = c;
+			} else {
+				g_notice = "That isn't a link it can show. Paste a web address (https://...) or a file on this PC.";
+			}
+		}
+		if (has("source")) {
+			std::string n = obs_data_get_string(p, "source");
+			if (n != g_cfg.source) {
+				changed = changed || g_cfg.show == "source";
+				shape = true;
+			}
+			g_cfg.source = n;
+		}
+		if (has("show")) {
+			std::string w = obs_data_get_string(p, "show");
+			if ((w == "chat" || w == "url" || w == "source") && w != g_cfg.show) {
+				g_cfg.show = w;
+				changed = true;
+				shape = shape || w == "source";
+			}
+		}
+		if (changed)
+			reshow(shape);
+		if (has("show") && g_cfg.show == "url" && !has_browser())
+			g_notice = "OBS has no Browser source here, so it can't show a web page.";
 		if (has("moderating"))
 			set_moderating(obs_data_get_bool(p, "moderating"));
 		if (has("on") && obs_data_get_bool(p, "on") != g_cfg.on)
 			show(obs_data_get_bool(p, "on"));
 		else
 			save();
-		return state_ui();
+		std::string out = state_ui();
+		g_notice.clear();
+		return out;
 	});
 	return r ? *r : "{\"error\":\"OBS is busy. Try again.\"}";
 }
@@ -1253,9 +1650,10 @@ bool action(const std::string &what)
 {
 	auto run = [what]() -> std::string {
 		if (what == "look") {
-			if (!g_src)
+			obs_source_t *s = shown();
+			if (!s)
 				return "no";
-			obs_frontend_open_source_properties(g_src);
+			obs_frontend_open_source_properties(s);
 			return "ok";
 		}
 		if (what == "center") {

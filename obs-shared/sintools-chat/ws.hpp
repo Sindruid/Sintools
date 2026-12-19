@@ -4,7 +4,8 @@
 //
 //   auto ws = WebSocket::open(url, {on_open, on_text, on_close});
 //   ws->send("...");   // any thread; queued until it's open
-//   ws->close();       // any thread; on_close still comes (unless Chat+ is closing)
+//   ws->close();       // any thread: a close frame, then the handles; on_close still comes (unless
+//                      // Chat+ is closing)
 // on_close comes once, after the socket opened or failed to. No reconnecting here: the callers
 // decide (each platform has its own backoff).
 #pragma once

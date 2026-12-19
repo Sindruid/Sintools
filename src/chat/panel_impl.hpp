@@ -30,6 +30,11 @@
 class QScrollArea;
 class QVBoxLayout;
 
+namespace ov { // (overlay/events.hpp)
+struct EsLink;
+enum class EsState;
+} // namespace ov
+
 namespace cp {
 
 // the box to type in: Tab, Up, Escape and Enter go to on_key first
@@ -175,17 +180,15 @@ struct Session : std::enable_shared_from_this<Session> {
 	bool chat_live = false;
 	qint64 last_chat = 0, last_chime = 0;
 
-	// EventSub
+	// EventSub (on the socket Sintools shares: overlay/events.hpp)
 	bool es_on = false;
-	std::shared_ptr<WebSocket> es;
-	QString es_sid;
-	QSet<QString> es_subbed;
+	std::shared_ptr<ov::EsLink> es;
+	QString es_room; // (another room: its own subscriptions, from nothing)
+	QSet<QString> es_in, es_out, es_off; // Chat+'s own subscriptions: on, not yet, refused
 	bool act_warned = false;
-	int es_ok = 0;            // subscriptions Twitch took on this socket
 	bool es_told = false;     // "Some of Chat+ is off" said (once a run)
-	int es_wait = 5000;       // before opening again, after a socket Twitch took nothing on
-	int es_keep = 600;
-	QTimer *es_dead = nullptr;
+	bool es_for_now = false;  // "still connecting" said: say so once all is on
+	QTimer *es_slow = nullptr; // 5 min with some not on yet: say so
 	QSet<QString> followed;
 	QString hype_id;
 	int hype_level = 0;
@@ -283,9 +286,9 @@ struct Session : std::enable_shared_from_this<Session> {
 	void paint_modes();
 	void set_modes(const QJsonObject &body, std::function<void(QString)> done);
 	void eventsub();
-	void es_open(const QString &url, bool fresh);
-	void es_welcome(const QJsonObject &session, bool fresh);
-	void sub_activity();
+	void es_subscribe();
+	void es_state(const QString &type, ov::EsState st, const QString &error);
+	void es_watch();
 	void on_event(const QString &type, const QJsonObject &ev);
 	LineP activity_line(const QString &type, const QJsonObject &ev);
 	QString moderation(const QJsonObject &ev);

@@ -8,6 +8,7 @@
 #include "streaminfo/service.hpp"
 #include "util.hpp"
 #include "youtube/youtube.hpp"
+#include "overlay/events.hpp"
 
 #include <QApplication>
 #include <QDateTime>
@@ -25,6 +26,7 @@
 namespace cp {
 
 namespace {
+QString what_of(const QSet<QString> &types); // (EventSub, below)
 
 qint64 now_ms()
 {
@@ -234,11 +236,14 @@ Session::Session(Panel::Impl *u) : ui(u), S(u->S)
 	v->set_zoom(S.value("textSize").toDouble(13) / 13.0);
 	v->set_activity(activity);
 
-	es_dead = new QTimer(&host);
-	es_dead->setSingleShot(true);
-	QObject::connect(es_dead, &QTimer::timeout, &host, [this] {
-		if (es)
-			es->close();
+	es_slow = new QTimer(&host);
+	es_slow->setSingleShot(true);
+	QObject::connect(es_slow, &QTimer::timeout, &host, [this] {
+		if (es_out.isEmpty() || es_for_now)
+			return;
+		es_for_now = true;
+		add(sys("Chat+ is still connecting to Twitch, so " + what_of(es_out) +
+			" are off for now. It keeps trying by itself."));
 	});
 	ban_t = new QTimer(&host);
 	ban_t->setSingleShot(true);
@@ -255,7 +260,7 @@ Session::~Session()
 	tw.reset();
 	kc.reset();
 	if (es)
-		es->close();
+		ov::es_want(es, {}); // (the socket stays: another dock, the alerts, or this one starting again)
 }
 
 void Session::after(int ms, std::function<void()> fn)
@@ -1416,176 +1421,166 @@ void Session::set_modes(const QJsonObject &body, std::function<void(QString)> do
 
 // ------------------------------------------------------------------ EventSub
 
-// AutoMod, mod actions (with who), redemptions, unban requests and the activity feed: one socket
+namespace {
+// Chat+'s own: AutoMod, mod actions (with who), redemptions and unban requests
+struct CoreSub {
+	const char *type, *version, *what;
+	bool mc;
+};
+const CoreSub CORE_SUBS[] = {{"automod.message.hold", "2", "AutoMod", true},
+			     {"automod.message.update", "2", "AutoMod", true},
+			     {"channel.moderate", "2", "mod actions", true},
+			     {"channel.channel_points_custom_reward_redemption.add", "1", "redemptions", false},
+			     {"channel.unban_request.create", "1", "unban requests", true}};
+
+const CoreSub *core_sub(const QString &type)
+{
+	for (const CoreSub &s : CORE_SUBS)
+		if (type == s.type)
+			return &s;
+	return nullptr;
+}
+
+// "AutoMod, mod actions and redemptions"
+QString what_of(const QSet<QString> &types)
+{
+	QStringList out;
+	for (const CoreSub &s : CORE_SUBS)
+		if (types.contains(s.type) && !out.contains(s.what))
+			out.push_back(s.what);
+	if (out.size() < 2)
+		return out.join("");
+	QString last = out.takeLast();
+	return out.join(", ") + " and " + last;
+}
+} // namespace
+
+// On the Twitch events socket Sintools shares (overlay/events.hpp), once the sign-in is known
 void Session::eventsub()
 {
-	if (es_on || testing || !mod->has_login())
+	if (testing || !mod->has_login())
 		return;
+	if (es_on) {
+		es_subscribe();
+		return;
+	}
 	es_on = true;
 	mod->who(guard([this](const Me *me) {
 		if (me)
-			es_open("wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=600", true);
+			es_subscribe();
 	}));
 }
 
-void Session::es_open(const QString &url, bool fresh)
+// Chat+'s subscriptions: its own, and the activity feed's while the feed is on. Nothing is said while
+// they come on, or when Twitch refuses them for a moment and they come on by themselves; only when
+// they're still not on after 5 minutes, and then when they are.
+void Session::es_subscribe()
 {
-	auto self = std::make_shared<std::weak_ptr<WebSocket>>(); // (weak: the socket keeps its handlers)
-	WebSocket::Handlers h;
-	h.on_text = guard([this, fresh, self](const std::string &data) {
-		QJsonObject msg = jobj(data);
-		QString type = msg.value("metadata").toObject().value("message_type").toString();
-		es_dead->start((es_keep + 10) * 1000);
-		if (type == "session_welcome") {
-			es_welcome(msg.value("payload").toObject().value("session").toObject(), fresh);
-		} else if (type == "session_reconnect") {
-			// the new socket first; this one closes a moment later, without reconnecting by itself
-			auto old = self->lock();
-			es = nullptr;
-			es_open(msg.value("payload").toObject().value("session").toObject().value("reconnect_url").toString(), false);
-			after(2000, [old] {
-				if (old)
-					old->close();
-			});
-		} else if (type == "notification") {
-			on_event(msg.value("metadata").toObject().value("subscription_type").toString(),
-				 msg.value("payload").toObject().value("event").toObject());
-		}
-	});
-	h.on_close = guard([this, self] {
-		auto me = self->lock();
-		if (!me || es != me)
-			return; // (replaced by a reconnect)
-		es_dead->stop();
+	const Me *me = mod->me();
+	if (!es_on || !me || testing || room_id.isEmpty())
+		return;
+	if (!es) {
+		es = std::make_shared<ov::EsLink>();
+		es->on_event = [this](const QString &type, const QJsonObject &ev) { on_event(type, ev); };
+		es->on_state = [this](const ov::EsSub &sub, ov::EsState st, const QString &error) {
+			es_state(sub.type, st, error);
+		};
+	}
+	if (es_room != room_id) {
+		es_room = room_id;
+		es_in.clear();
+		es_out.clear();
+		es_off.clear();
 		mod_feed = false;
-		es_sid.clear();
-		es = nullptr;
-		// Nothing taken on it (not a mod here; Twitch or the network down) and Twitch closed it unused,
-		// or it never opened: again, each time a while later (up to 5 min). Otherwise again in 5 s.
-		int wait = 5000;
-		if (es_ok == 0)
-			wait = es_wait = std::min(es_wait * 2, 300000);
-		else
-			es_wait = 5000;
-		after(wait, [this] { es_open("wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=600", true); });
-	});
-	es_ok = 0;
-	es = WebSocket::open(url.toStdString(), std::move(h));
-	*self = es;
-}
-
-void Session::es_welcome(const QJsonObject &session, bool fresh)
-{
-	if (session.value("keepalive_timeout_seconds").toInt() > 0)
-		es_keep = session.value("keepalive_timeout_seconds").toInt();
-	es_dead->start((es_keep + 10) * 1000);
-	es_sid = session.value("id").toString();
-	if (!fresh) {
-		es_ok = 1; // a reconnect keeps the session's subscriptions
-		return;
 	}
-	es_subbed.clear();
-	sub_activity();
-	const Me *me = mod->me();
-	if (!me)
-		return;
 	QJsonObject mc{{"broadcaster_user_id", room_id}, {"moderator_user_id", me->id}};
-	struct Sub {
-		const char *type, *version;
-		bool mc;
-	};
-	static const Sub SUBS[] = {{"automod.message.hold", "2", true},
-				   {"automod.message.update", "2", true},
-				   {"channel.moderate", "2", true},
-				   {"channel.channel_points_custom_reward_redemption.add", "1", false},
-				   {"channel.unban_request.create", "1", true}};
-	auto missing = std::make_shared<QStringList>();
-	auto j = std::make_shared<Join>(Join{5, nullptr});
-	j->done = guard([this, missing] {
-		mod_feed = !missing->contains("channel.moderate");
-		if (!missing->isEmpty() && !es_told) {
-			es_told = true;
-			add(sys("Some of Chat+ is off (" + missing->join(", ") + "): " + SIGN_IN_AGAIN[TW]));
-		}
-	});
-	QString sid = es_sid;
-	for (const Sub &s : SUBS) {
-		QJsonObject body{{"type", s.type},
-				 {"version", s.version},
-				 {"condition", s.mc ? mc : QJsonObject{{"broadcaster_user_id", room_id}}},
-				 {"transport", QJsonObject{{"method", "websocket"}, {"session_id", sid}}}};
-		QString type = s.type;
-		mod->call("POST", "eventsub/subscriptions", body, guard([this, missing, j, type, sid](Answer a) {
-				  if (!a.ok()) {
-					  missing->push_back(type);
-					  st::info("Chat+: no %s: %s", type.toUtf8().constData(), a.error.toUtf8().constData());
-				  } else if (sid == es_sid) {
-					  es_ok++;
-				  }
-				  j->one();
-			  }));
+	std::vector<ov::EsSub> subs;
+	for (const CoreSub &s : CORE_SUBS) {
+		subs.push_back({s.type, s.version, s.mc ? mc : QJsonObject{{"broadcaster_user_id", room_id}}});
+		if (!es_in.contains(s.type) && !es_off.contains(s.type))
+			es_out.insert(s.type);
 	}
-}
-
-// The activity feed's events, on the same socket, subscribed only while the feed is on
-void Session::sub_activity()
-{
-	const Me *me = mod->me();
-	if (!activity || es_sid.isEmpty() || !me || testing)
-		return;
-	struct ActSub {
-		const char *kind, *type, *version, *scope;
-		bool mod_id;
-	};
-	static const ActSub SUBS[] = {
-		{"follow", "channel.follow", "2", "moderator:read:followers", true},
-		{"hype", "channel.hype_train.begin", "2", "channel:read:hype_train", false},
-		{"hype", "channel.hype_train.progress", "2", "channel:read:hype_train", false},
-		{"hype", "channel.hype_train.end", "2", "channel:read:hype_train", false},
-		{"power", "channel.bits.use", "1", "bits:read", false},
-		{"unlock", "channel.channel_points_automatic_reward_redemption.add", "2", "channel:read:redemptions", false},
-		{"charity", "channel.charity_campaign.donate", "1", "channel:read:charity", false},
-		{"shoutout", "channel.shoutout.receive", "1", "moderator:read:shoutouts", true},
-	};
-	auto off = std::make_shared<QStringList>();
-	std::vector<const ActSub *> todo;
-	for (auto &s : SUBS)
-		if (act_kinds.contains(s.kind) && !es_subbed.contains(s.type))
-			todo.push_back(&s);
-	if (todo.empty())
-		return;
-	auto j = std::make_shared<Join>(Join{(int)todo.size(), nullptr});
-	j->done = guard([this, off] {
-		if (!off->isEmpty() && !act_warned) {
+	if (activity) {
+		struct ActSub {
+			const char *kind, *type, *version, *scope;
+			bool mod_id;
+		};
+		static const ActSub ACT_SUBS[] = {
+			{"follow", "channel.follow", "2", "moderator:read:followers", true},
+			{"hype", "channel.hype_train.begin", "2", "channel:read:hype_train", false},
+			{"hype", "channel.hype_train.progress", "2", "channel:read:hype_train", false},
+			{"hype", "channel.hype_train.end", "2", "channel:read:hype_train", false},
+			{"power", "channel.bits.use", "1", "bits:read", false},
+			{"unlock", "channel.channel_points_automatic_reward_redemption.add", "2", "channel:read:redemptions", false},
+			{"charity", "channel.charity_campaign.donate", "1", "channel:read:charity", false},
+			{"shoutout", "channel.shoutout.receive", "1", "moderator:read:shoutouts", true},
+		};
+		QStringList off;
+		for (const ActSub &s : ACT_SUBS) {
+			if (!act_kinds.contains(s.kind))
+				continue;
+			if (!me->scopes.isEmpty() && !me->scopes.contains(s.scope)) {
+				off.push_back(QString(s.type) + " (" + s.scope + ")");
+				continue;
+			}
+			QJsonObject cond{{"broadcaster_user_id", room_id}};
+			if (s.mod_id)
+				cond["moderator_user_id"] = me->id;
+			subs.push_back({s.type, s.version, cond});
+		}
+		if (!off.isEmpty() && !act_warned) {
 			act_warned = true;
-			st::info("Chat+: activity feed without %s. To get them: %s", off->join(", ").toUtf8().constData(),
+			st::info("Chat+: activity feed without %s. To get them: %s", off.join(", ").toUtf8().constData(),
 				 SIGN_IN_AGAIN[TW]);
 		}
-	});
-	QString sid = es_sid;
-	for (const ActSub *s : todo) {
-		es_subbed.insert(s->type);
-		if (!me->scopes.isEmpty() && !me->scopes.contains(s->scope)) {
-			off->push_back(QString(s->type) + " (" + s->scope + ")");
-			j->one();
-			continue;
+	}
+	ov::es_want(es, subs);
+	es_watch();
+}
+
+void Session::es_state(const QString &type, ov::EsState st, const QString &error)
+{
+	if (type == "channel.moderate")
+		mod_feed = st == ov::EsState::On;
+	if (!core_sub(type)) {
+		if (st == ov::EsState::Off && !act_warned) {
+			act_warned = true;
+			st::info("Chat+: activity feed without %s: %s", type.toUtf8().constData(), error.toUtf8().constData());
 		}
-		QJsonObject cond{{"broadcaster_user_id", room_id}};
-		if (s->mod_id)
-			cond["moderator_user_id"] = me->id;
-		QString type = s->type;
-		mod->call("POST", "eventsub/subscriptions",
-			  QJsonObject{{"type", s->type},
-				      {"version", s->version},
-				      {"condition", cond},
-				      {"transport", QJsonObject{{"method", "websocket"}, {"session_id", sid}}}},
-			  guard([this, off, j, type, sid](Answer a) {
-				  if (!a.ok())
-					  off->push_back(type + ": " + a.error);
-				  else if (sid == es_sid)
-					  es_ok++;
-				  j->one();
-			  }));
+		return;
+	}
+	es_in.remove(type);
+	es_off.remove(type);
+	es_out.remove(type);
+	if (st == ov::EsState::On)
+		es_in.insert(type);
+	else if (st == ov::EsState::Off)
+		es_off.insert(type);
+	else
+		es_out.insert(type);
+	if (st == ov::EsState::Off && !es_told) {
+		// (a moment later: the others' answers too, in one line)
+		es_told = true;
+		after(1500, [this] {
+			if (!es_off.isEmpty())
+				add(sys("Some of Chat+ is off (" + what_of(es_off) + "): " + SIGN_IN_AGAIN[TW]));
+		});
+	}
+	es_watch();
+}
+
+// Chat+'s own not on yet: said after 5 minutes, and once they're all on again, that too
+void Session::es_watch()
+{
+	if (!es_out.isEmpty()) {
+		if (!es_slow->isActive() && !es_for_now)
+			es_slow->start(5 * 60 * 1000);
+		return;
+	}
+	es_slow->stop();
+	if (es_for_now) {
+		es_for_now = false;
+		add(sys("Chat+ is connected to Twitch again."));
 	}
 }
 

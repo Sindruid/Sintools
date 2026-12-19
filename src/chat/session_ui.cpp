@@ -761,7 +761,7 @@ void Session::feed_click(bool on)
 	save_setting({{"activity", on}});
 	ui->view->set_activity(on);
 	paint_menu();
-	sub_activity();
+	es_subscribe();
 }
 
 void Session::sound_click(int group, int i)
@@ -826,7 +826,7 @@ void Session::apply_live(const QJsonObject &next, const QStringList &changed)
 	if (changed.contains("activity") && activity != B("activity", false)) {
 		activity = B("activity", false);
 		ui->view->set_activity(activity);
-		sub_activity();
+		es_subscribe();
 	}
 	ui->view->set_hide_deleted(S.value("deleted").toString() == "hide");
 	ui->view->set_zoom(S.value("textSize").toDouble(13) / 13.0);
