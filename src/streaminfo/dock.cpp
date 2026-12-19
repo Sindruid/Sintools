@@ -167,15 +167,30 @@ Dock::Dock()
 
 	auto *row = new QHBoxLayout();
 	row->setSpacing(8);
+	const int warn_px = std::max(12, fontMetrics().height() - 2);
+	const QIcon warn_icon = style()->standardIcon(QStyle::SP_MessageBoxWarning);
 	for (int pf = 0; pf < PF_COUNT; pf++) {
+		// the tick, and under it a warning sign that's only there when that platform has a note
+		auto *col = new QVBoxLayout();
+		col->setSpacing(0);
 		on[pf] = new QCheckBox(pf_name(pf), body);
-		row->addWidget(on[pf]);
+		col->addWidget(on[pf]);
+		warn[pf] = new QToolButton(body);
+		warn[pf]->setIcon(warn_icon);
+		warn[pf]->setIconSize(QSize(warn_px, warn_px));
+		warn[pf]->setAutoRaise(true);
+		warn[pf]->setCursor(Qt::PointingHandCursor);
+		warn[pf]->setStyleSheet("QToolButton { padding: 0px; margin: 0px; border: none; }");
+		warn[pf]->hide();
+		connect(warn[pf], &QToolButton::clicked, this, [this, pf] { set_warning(pf, QString()); });
+		col->addWidget(warn[pf], 0, Qt::AlignLeft);
+		row->addLayout(col);
 	}
 	row->addStretch(1);
 	apply_btn = new QPushButton("Apply", body);
 	apply_btn->setToolTip("Set this title, category and tags on the ticked platforms.\n"
 			      "An empty title or category is left as it is.");
-	row->addWidget(apply_btn);
+	row->addWidget(apply_btn, 0, Qt::AlignTop);
 	root->addLayout(row);
 	root->addStretch(1);
 
@@ -279,6 +294,12 @@ void Dock::set_status(const QString &text, Kind kind, const QString &tip)
 	status->set_full(text, tip);
 }
 
+void Dock::set_warning(int pf, const QString &text)
+{
+	warn[pf]->setToolTip(text.isEmpty() ? QString() : text + "\n\nClick to dismiss.");
+	warn[pf]->setVisible(!text.isEmpty());
+}
+
 std::vector<int> Dock::targets() const
 {
 	std::vector<int> out;
@@ -295,8 +316,10 @@ void Dock::update_controls()
 	for (int pf = 0; pf < PF_COUNT; pf++) {
 		bool in = s.signed_in(pf);
 		any |= in;
-		if (!in)
+		if (!in) {
 			have[pf] = false;
+			set_warning(pf, QString());
+		}
 		on[pf]->setEnabled(in);
 		on[pf]->setToolTip(in ? QString("Update %1 (signed in as %2)").arg(pf_name(pf), s.login(pf))
 				      : QString("Not signed in to %1: gear menu → Sign in with %1").arg(pf_name(pf)));
@@ -556,6 +579,8 @@ void Dock::apply()
 	}
 	debounce.stop();
 	completer->popup()->hide();
+	for (int pf = 0; pf < PF_COUNT; pf++)
+		set_warning(pf, QString());
 	applying = true;
 	update_controls();
 	set_status("Applying…", MUTED);
@@ -570,7 +595,7 @@ void Dock::applied(const Update &u, const std::vector<Outcome> &out)
 {
 	applying = false;
 	QStringList parts, tip;
-	int good = 0, bad = 0, notes = 0;
+	int good = 0, bad = 0;
 	for (const Outcome &o : out) {
 		QString n = pf_name(o.pf);
 		if (o.ok) {
@@ -580,13 +605,13 @@ void Dock::applied(const Update &u, const std::vector<Outcome> &out)
 				have[o.pf] = true;
 				remember(o.pf, o.now.category, o.now.category_id);
 			}
+			// updated: a ✓ either way; a note goes on the warning sign under its tick
+			parts << n + " ✓";
 			if (o.error.isEmpty()) {
-				parts << n + " ✓";
 				tip << n + ": updated";
 			} else {
-				notes++;
-				parts << n + " ✓ but " + o.error;
-				tip << n + ": updated, but it " + o.error + ", so the category stayed as it was";
+				tip << n + ": updated, but it " + o.error;
+				set_warning(o.pf, QString("%1 was updated, but it %2.").arg(n, o.error));
 			}
 		} else {
 			bad++;
@@ -613,7 +638,7 @@ void Dock::applied(const Update &u, const std::vector<Outcome> &out)
 	}
 	tip << QDateTime::currentDateTime().toString("HH:mm:ss");
 	set_status(out.empty() ? QString("Not signed in.") : parts.join(" · "),
-		   out.empty() || (bad && !good) ? BAD : (bad || notes) ? WARN : GOOD, tip.join("\n"));
+		   out.empty() || (bad && !good) ? BAD : bad ? WARN : GOOD, tip.join("\n"));
 	update_controls();
 }
 

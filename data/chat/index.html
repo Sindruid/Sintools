@@ -1800,17 +1800,17 @@ window.chatPlusSettings = next => {
 };
 
 function startTest() {
-  channel ||= "sindruid";
+  channel ||= "streamer";
   chatLive = true;
   twitchOn = true; kickOn = !!kickChannel; multi = kickOn;
   if (kickOn) kickInfo = { slug: kickChannel, name: kickChannel, channelId: 2, userId: 2, chatroomId: 2, roomId: "k2", subBadges: [], modes: {} };
   paintTarget();
   setRoom("1");
   onMessage({ cmd: "ROOMSTATE", tags: { "room-id": "1", slow: "30", "followers-only": "-1", "emote-only": "0", "subs-only": "0", r9k: "0" } });
-  const names = [["inkwell", "#1E90FF", "subscriber/0"], ["kurobune", "#FF4500", ""], ["paperlantern", "", ""], ["sindruid", "#B22222", "broadcaster/1"],
+  const names = [["inkwell", "#1E90FF", "subscriber/0"], ["kurobune", "#FF4500", ""], ["paperlantern", "", ""], [channel, "#B22222", "broadcaster/1"],
     ["mossgarden", "#8A2BE2", "moderator/1"], ["drywash", "#0000FF", "vip/1"], ["Nightbot", "#7C7CE1", "moderator/1"]];
-  const lines = ["that play was so clean", "Kappa Kappa", "gg", "been lurking all week and this is the comfiest stream around, how long have you been streaming? @sindruid",
-    "\x01ACTION waves from the back\x01", "first time catching the stream live, love the paper look", "LUL", "!discord → discord.gg/example", "@inkwell same, the paper look is so good"];
+  const lines = ["that play was so clean", "Kappa Kappa", "gg", "been lurking for a while and finally saying hi. how long have you been streaming? @" + channel,
+    "\x01ACTION waves from the back\x01", "first time catching the stream live, love the overlay", "LUL", "!discord → discord.gg/example", "@inkwell same, the overlay is so clean"];
   let i = 0;
   setInterval(() => {
     const k = i % names.length, [n, c, b] = names[k], text = lines[i % lines.length];
@@ -1823,7 +1823,7 @@ function startTest() {
     if (i === 12) onEvent("channel.moderate", { action: "timeout", moderator_user_name: "mossgarden", timeout: { user_name: "kurobune", expires_at: new Date(Date.now() + 600e3).toISOString() } });
     if (i === 12) onMessage({ cmd: "CLEARCHAT", nick: "", text: "kurobune", tags: { "target-user-id": "u1", "ban-duration": "600" } });
     if (i === 13) onEvent("channel.channel_points_custom_reward_redemption.add", { user_id: "u4", user_login: "mossgarden", user_name: "mossgarden", user_input: "", reward: { id: "r1", title: "Pet Yuki" } });
-    if (i === 14) onMessage({ cmd: "USERNOTICE", nick: "", text: "Stream starts in 5, grab a drink!", tags: { login: "sindruid", "display-name": "sindruid", "user-id": "1", id: "a1", "msg-id": "announcement", "msg-param-color": "ORANGE", "system-msg": "" } });
+    if (i === 14) onMessage({ cmd: "USERNOTICE", nick: "", text: "Stream starts in 5, grab a drink!", tags: { login: channel, "display-name": channel, "user-id": "1", id: "a1", "msg-id": "announcement", "msg-param-color": "ORANGE", "system-msg": "" } });
     if (i === 16) onEvent("channel.unban_request.create", { id: "ur1", user_id: "u9", user_login: "saltflat", user_name: "saltflat", text: "sorry about the caps, won't happen again" });
     if (kickOn) kickTest(i);
     if (i % 4 === 2) activityTest(i >> 2);

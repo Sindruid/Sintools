@@ -47,6 +47,7 @@ private:
 	QWidget *signin_row = nullptr;
 	QLabel *signin_label = nullptr;
 	QCheckBox *on[PF_COUNT] = {};
+	QToolButton *warn[PF_COUNT] = {}; // under each tick: updated, but with a note (hover; click dismisses)
 	QPushButton *apply_btn = nullptr;
 	ElideLabel *status = nullptr;
 	QToolButton *gear = nullptr;
@@ -76,6 +77,7 @@ private:
 	void restyle();
 	void set_status(const QString &text, Kind kind, const QString &tip = QString());
 	void update_controls();
+	void set_warning(int pf, const QString &text); // "" hides it
 	std::vector<int> targets() const; // the ticked platforms that are signed in
 
 	void reload(bool overwrite);

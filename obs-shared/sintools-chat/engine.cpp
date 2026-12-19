@@ -143,7 +143,7 @@ const Sample SAMPLES[] = {
 	{"quietfern", "#2E8B57", "", "hey @%me how's your day going?", "", 4},
 	{"Nightowl", "#1E90FF", "", "LUL LUL", "425618:0-2,4-6", 0},
 	{"pixelpanda", "#FF4500", "subscriber/12",
-	 "been lurking all week and this is the comfiest stream around, so glad I found it. how long have you been streaming?", "", 0},
+	 "been lurking for a while and finally saying hi. good vibes in here, how long have you been streaming?", "", 0},
 	{"%me", "#B22222", "broadcaster/1", "thanks for hanging out, gg", "", 0},
 };
 

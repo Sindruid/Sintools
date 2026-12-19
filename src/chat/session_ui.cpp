@@ -1370,7 +1370,7 @@ void Session::held_click(const LineP &l, bool allow)
 void Session::start_test()
 {
 	if (channel.isEmpty())
-		channel = "sindruid";
+		channel = "streamer";
 	chat_live = true;
 	twitch_on = true;
 	kick_on = !kick_channel.isEmpty();
@@ -1402,26 +1402,27 @@ void Session::start_test()
 void Session::test_tick()
 {
 	static const char *names[][3] = {{"inkwell", "#1E90FF", "subscriber/0"}, {"kurobune", "#FF4500", ""},
-					 {"paperlantern", "", ""},               {"sindruid", "#B22222", "broadcaster/1"},
+					 {"paperlantern", "", ""},               {"%me", "#B22222", "broadcaster/1"},
 					 {"mossgarden", "#8A2BE2", "moderator/1"}, {"drywash", "#0000FF", "vip/1"},
 					 {"Nightbot", "#7C7CE1", "moderator/1"}};
 	static const char *lines[] = {"that play was so clean",
 				      "Kappa Kappa",
 				      "gg",
-				      "been lurking all week and this is the comfiest stream around, how long have you been streaming? @sindruid",
+				      "been lurking for a while and finally saying hi. how long have you been streaming? @%me",
 				      "\x01" "ACTION waves from the back\x01",
-				      "first time catching the stream live, love the paper look",
+				      "first time catching the stream live, love the overlay",
 				      "LUL",
 				      "!discord → discord.gg/example",
-				      "@inkwell same, the paper look is so good"};
+				      "@inkwell same, the overlay is so clean"};
 	const int i = test_i;
 	const int k = i % 7;
-	QString text = QString::fromUtf8(lines[i % 9]);
+	QString text = QString::fromUtf8(lines[i % 9]).replace("%me", channel);
+	const QString name = QString::fromUtf8(names[k][0]).replace("%me", channel);
 	Msg m;
 	m.cmd = "PRIVMSG";
-	m.nick = QString(names[k][0]).toLower();
+	m.nick = name.toLower();
 	m.text = text;
-	m.set("display-name", names[k][0]);
+	m.set("display-name", name);
 	m.set("color", names[k][1]);
 	m.set("badges", names[k][2]);
 	m.set("badge-info", k == 0 ? "subscriber/14" : "");
@@ -1477,8 +1478,8 @@ void Session::test_tick()
 		Msg a;
 		a.cmd = "USERNOTICE";
 		a.text = "Stream starts in 5, grab a drink!";
-		a.set("login", "sindruid");
-		a.set("display-name", "sindruid");
+		a.set("login", channel);
+		a.set("display-name", channel);
 		a.set("user-id", "1");
 		a.set("id", "a1");
 		a.set("msg-id", "announcement");
