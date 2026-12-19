@@ -92,6 +92,9 @@ target_sources(
     src/screen/mod.hpp
     src/screen/screen.cpp
     src/screen/screen.hpp
+    src/share/proto.hpp
+    src/share/share.cpp
+    src/share/share.hpp
     src/ads/dock.cpp
     src/ads/dock.hpp
     src/activity/activity.cpp
@@ -159,3 +162,15 @@ target_sources(
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+
+# The Share window's own process (src/share/helper/): it owns the window Discord shares, so Discord
+# takes only its sound. Plain Win32, D3D11 and WASAPI; the C runtime built in, so it needs nothing
+# beside it. It sits next to sintools.dll (tools/package.py puts it in both of the plugin's folders).
+add_executable(sintools-share WIN32 src/share/helper/main.cpp src/share/proto.hpp)
+target_compile_features(sintools-share PRIVATE cxx_std_17)
+target_compile_definitions(sintools-share PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(sintools-share PRIVATE d3d11 dxgi ole32 user32 shell32)
+set_property(TARGET sintools-share PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set_target_properties(sintools-share PROPERTIES FOLDER plugins/${_name})
+install(TARGETS sintools-share RUNTIME DESTINATION "${_name}")
+add_dependencies(${CMAKE_PROJECT_NAME} sintools-share)

@@ -32,6 +32,10 @@ struct Target {
 	bool multitrack = false;
 	int mt_max_tracks = 0;
 	int mt_max_kbps = 0;
+	// Which of OBS's audio tracks it sends (1-6), or 0 for the same track as OBS's own stream. A
+	// track without the music keeps the music off this platform (Settings → Output → Audio, and
+	// each source's tracks in Advanced Audio Properties).
+	int audio_track = 0;
 
 	State state = State::Off;
 	std::string error; // why it last failed, shown in the dock
@@ -130,12 +134,16 @@ private:
 	void schedule_retry(Target &t);
 	bool setup_encoders(Target &t, std::string &err);
 	bool own_encoders(Target &t, const char *force_id, std::string &err);
+	bool track_audio(Target &t, std::string &err);
 	void post(std::function<void()> fn, int delay_ms = 0);
 
 	QObject *ctx = nullptr; // queued calls go to this; deleting it drops the ones still pending
 	// The one encoder pair destinations make when they can't share OBS's: every such destination
 	// shares it, so at most one extra encoder (one GPU session) runs. Weak: the outputs own it.
 	OBSWeakEncoderAutoRelease fb_video, fb_audio;
+	// The audio encoders of destinations that send another track than OBS's stream, one per track,
+	// shared by every destination on that track. Weak, like the fallback pair.
+	OBSWeakEncoderAutoRelease tr_audio[MAX_AUDIO_MIXES];
 	// Threads tearing outputs down off the UI thread (one stuck connecting can take seconds).
 	std::vector<std::thread> reapers;
 	// Threads asking a platform for its tracks (multitrack.cpp), by fetch number.

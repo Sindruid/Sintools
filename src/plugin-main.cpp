@@ -23,6 +23,8 @@ not, see <https://www.gnu.org/licenses/>
 //  - Activity (activity/): follows, subs, gifts, raids, cheers and the rest, in a list of their own;
 //  - the sources Sintools Chat and Sintools Alerts (overlay/): chat and alerts on stream;
 //  - Sintools Hex Backdrop and the Hex Wave transition (hex/): the Onyx hex menu handoff.
+//  - Share window (share/): what OBS shows, with the stream's sound, in a window of its own to share
+//    in Discord (its own small app, sintools-share.exe, so Discord hears only the share's sound).
 //  - Goals (goals/): goal bars that count Twitch, Kick and YouTube together (the Sintools Goal
 //    source), and the Goals dock to add to them by hand.
 // Chat+, Stream Info and Ads share one sign-in (streaminfo/service.cpp, Stream Tools on sindruid.com).
@@ -45,6 +47,7 @@ not, see <https://www.gnu.org/licenses/>
 #include "screen/screen.hpp"
 #include "server.hpp"
 #include "settings.hpp"
+#include "share/share.hpp"
 #include "streaminfo/dock.hpp"
 #include "streaminfo/service.hpp"
 #include "updater.hpp"
@@ -103,6 +106,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		ov::loaded(); // (after Chat+: its threads carry the overlays' chat)
 		yt::start(); // (YouTube's chat; now, so it can see whether OBSPETS reads it instead)
 		scr::loaded(); // (after the chat engine: the screen overlay draws a Sintools Chat)
+		share::loaded();
 		ov::mirror::loaded(); // (your stream's pets and chat on your screen too)
 		if (ads_dock)
 			ads_dock->obs_ready(); // (after Chat+: its workers make the calls)
@@ -168,6 +172,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		goals::exit(); // (before the overlays' sockets stop)
 		yt::stop(); // (before the sign-in's worker: it may be waiting on it for a token)
 		scr::exit(); // (before the chat engine stops: it frees its Sintools Chat)
+		share::exit();
 		ov::mirror::exit();
 		ov::exit();
 		st::chat_exit();
@@ -270,6 +275,9 @@ bool obs_module_load(void)
 	// Screen overlay: chat over your game, left out of captures (screen/)
 	scr::load();
 
+	// Share window: what OBS shows, with the stream's sound, for sharing one window in Discord (share/)
+	share::load();
+
 	// On your screen: the stream's own pets and chat over your game (obs-shared/sintools-chat/mirror)
 	ov::mirror::load("sintools");
 
@@ -306,6 +314,7 @@ bool obs_module_load(void)
 	obs_frontend_add_tools_menu_item(MENU, [](void *) { st::open_settings(); }, nullptr);
 	// The Screen overlay's switch, where people look for it (ticked while it's on)
 	scr::set_menu_action(obs_frontend_add_tools_menu_qaction("Sintools: Screen overlay"));
+	share::set_menu_action(obs_frontend_add_tools_menu_qaction("Sintools: Share window"));
 	// The page server runs from the start when Screen chat is on (its link must work without the
 	// settings page) or while developing the pages (SINTOOLS_PAGES).
 	st::server::start_if_wanted();
@@ -330,6 +339,7 @@ void obs_module_unload(void)
 	yt::stop();
 	si::Service::get().shutdown();
 	scr::unload();
+	share::unload();
 	ov::mirror::unload();
 	dm::unload();
 	goals::unload();

@@ -38,6 +38,7 @@
 				</div>
 				<button type="button" data-go="overlay"><span class="pg-name">Chat overlays</span><span class="pg-sub">Chat on stream, and Screen chat</span></button>
 				<button type="button" data-go="screenoverlay"><span class="pg-name">Screen overlay</span><span class="pg-sub">Anything over your game, just for you</span></button>
+				<button type="button" data-go="share"><span class="pg-name">Share window</span><span class="pg-sub">Your stream in Discord, with its sound</span></button>
 				<button type="button" data-go="alerts"><span class="pg-name">Alerts</span><span class="pg-sub">Follows, subs, raids and the rest</span></button>
 				<button type="button" data-go="activity"><span class="pg-name">Activity dock</span><span class="pg-sub">The events, away from chat</span></button>
 				<button type="button" data-go="goals"><span class="pg-name">Goals</span><span class="pg-sub">Goal bars for Twitch, Kick and YouTube together</span></button>
@@ -339,6 +340,24 @@
 			</div>
 			<p class="muted small pane-intro">Show your chat, a web page or any OBS source on top of your game, where only you can see it.</p>
 			<div id="soRows"></div>
+		</section>
+
+		<section class="card" id="share" data-page="share">
+			<div class="card-head">
+				<h2>Share window</h2>
+				<span class="muted small">Your stream as a window, for Discord</span>
+			</div>
+			<p class="muted small pane-intro">A window of what OBS shows, with your stream's sound. In Discord, share this window instead of your screen: Discord gets only its sound, never your desktop, OBS's monitoring or your chat sounds, and you don't hear it twice.</p>
+			<div id="shRows"></div>
+		</section>
+
+		<section class="card" id="share-sound" data-page="share">
+			<div class="card-head">
+				<h2>Its sound</h2>
+				<span class="muted small">OBS's audio tracks, added or taken away</span>
+			</div>
+			<p class="muted small pane-intro">Add your stream's track. Take away a track that has only your mic on it, because Discord already sends your voice. Nothing in OBS changes.</p>
+			<div id="shSound"></div>
 		</section>
 
 		<section class="card" id="alerts" data-page="alerts">
@@ -771,6 +790,7 @@
 <script src="settings.js"></script>
 <script src="screen-overlay.js"></script>
 <script src="screen-mirror.js"></script>
+<script src="share.js"></script>
 <script src="goals.js"></script>
 <script src="tips.js"></script>
 </body>

@@ -1462,7 +1462,7 @@
 
 	// ------------------------------------------------------------ the menu: one section at a time, and Find a setting
 
-	const PAGES = ['chat', 'overlay', 'screenoverlay', 'alerts', 'activity', 'goals', 'directmic'];
+	const PAGES = ['chat', 'overlay', 'screenoverlay', 'share', 'alerts', 'activity', 'goals', 'directmic'];
 	let page = 'chat';
 	try { const p = localStorage.getItem('page'); if (PAGES.includes(p)) page = p; } catch { /* no storage */ }
 

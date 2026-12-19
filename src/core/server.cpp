@@ -106,6 +106,7 @@ struct File {
 	{"settings", "settings.css", "text/css; charset=utf-8"},
 	{"settings", "screen-overlay.js", "text/javascript; charset=utf-8"},
 	{"settings", "screen-mirror.js", "text/javascript; charset=utf-8"},
+	{"settings", "share.js", "text/javascript; charset=utf-8"},
 	{"settings", "goals.js", "text/javascript; charset=utf-8"},
 	{"settings", "tips.js", "text/javascript; charset=utf-8"},
 	{"update", "update.js", "text/javascript; charset=utf-8"},

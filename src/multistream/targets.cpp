@@ -151,6 +151,34 @@ static bool shareable(obs_output_t *main_out)
 	return !grouped || obs_output_active(main_out);
 }
 
+// OBS's stream audio encoder (advanced or simple output mode), for its type, settings and track.
+static OBSEncoderAutoRelease stream_audio_ref()
+{
+	OBSEncoderAutoRelease a = obs_get_encoder_by_name("adv_stream_audio");
+	if (!a)
+		a = obs_get_encoder_by_name("simple_aac");
+	return a;
+}
+
+// The audio track (mixer index) OBS's own stream sends.
+static size_t stream_mixer()
+{
+	OBSEncoderAutoRelease a = stream_audio_ref();
+	return a ? obs_encoder_get_mixer_index(a) : 0;
+}
+
+// The audio track a destination sends.
+static size_t mixer_of(const Target &t)
+{
+	return t.audio_track >= 1 && t.audio_track <= MAX_AUDIO_MIXES ? (size_t)(t.audio_track - 1) : stream_mixer();
+}
+
+// Whether a destination sends another audio track than OBS's stream, so it can't take OBS's audio.
+static bool own_track(const Target &t)
+{
+	return mixer_of(t) != stream_mixer();
+}
+
 void Manager::post(std::function<void()> fn, int delay_ms)
 {
 	if (!ctx)
@@ -185,6 +213,7 @@ void Manager::load()
 		t->multitrack = obs_data_get_bool(o, "multitrack");
 		t->mt_max_tracks = (int)obs_data_get_int(o, "mt_max_tracks");
 		t->mt_max_kbps = (int)obs_data_get_int(o, "mt_max_kbps");
+		t->audio_track = std::clamp((int)obs_data_get_int(o, "audio_track"), 0, MAX_AUDIO_MIXES);
 		targets.push_back(std::move(t));
 	}
 	hk_start_data = obs_data_get_array(d, "hotkey_start");
@@ -204,6 +233,7 @@ void Manager::save()
 		obs_data_set_bool(o, "multitrack", t->multitrack);
 		obs_data_set_int(o, "mt_max_tracks", t->mt_max_tracks);
 		obs_data_set_int(o, "mt_max_kbps", t->mt_max_kbps);
+		obs_data_set_int(o, "audio_track", t->audio_track);
 		obs_data_array_push_back(arr, o);
 	}
 	obs_data_set_array(d, "targets", arr);
@@ -294,6 +324,8 @@ void Manager::shutdown()
 
 	fb_video = nullptr;
 	fb_audio = nullptr;
+	for (auto &w : tr_audio)
+		w = nullptr;
 	// Drops queued signal posts and scheduled retries that haven't run.
 	delete ctx;
 	ctx = nullptr;
@@ -421,7 +453,8 @@ void Manager::main_started()
 		// would have to wait for the connect thread, so it's left as it is.
 		if (!ready || !t.output || t.state != State::Live || t.mt_live)
 			continue; // (one sending its own tracks keeps them)
-		if (obs_output_get_video_encoder(t.output) == mv && obs_output_get_audio_encoder(t.output, 0) == ma)
+		if (obs_output_get_video_encoder(t.output) == mv &&
+		    (own_track(t) || obs_output_get_audio_encoder(t.output, 0) == ma))
 			continue;
 		if (!encoder_ok(t, mv))
 			continue; // it has its own because the platform needs a codec OBS's isn't, or no B-frames
@@ -475,6 +508,8 @@ bool Manager::setup_encoders(Target &t, std::string &err)
 			t.codec = c;
 			t.enc_note.clear();
 			obs_output_set_video_encoder(t.output, mv);
+			if (own_track(t))
+				return track_audio(t, err); // OBS's video, its own track's sound
 			obs_output_set_audio_encoder(t.output, ma, 0);
 			return true;
 		}
@@ -526,9 +561,7 @@ bool Manager::own_encoders(Target &t, const char *force_id, std::string &err)
 		OBSEncoderAutoRelease ref_v = obs_get_encoder_by_name("advanced_video_stream");
 		if (!ref_v)
 			ref_v = obs_get_encoder_by_name("simple_video_stream");
-		OBSEncoderAutoRelease ref_a = obs_get_encoder_by_name("adv_stream_audio");
-		if (!ref_a)
-			ref_a = obs_get_encoder_by_name("simple_aac");
+		OBSEncoderAutoRelease ref_a = stream_audio_ref();
 
 		const char *vid = force_id ? force_id : ref_v ? obs_encoder_get_id(ref_v) : nullptr;
 		if (!vid || !codec_ok(t, obs_get_encoder_codec(vid))) {
@@ -596,6 +629,36 @@ bool Manager::own_encoders(Target &t, const char *force_id, std::string &err)
 	const char *c = obs_encoder_get_codec(t.own_video);
 	t.codec = c ? c : "";
 	obs_output_set_video_encoder(t.output, t.own_video);
+	if (own_track(t))
+		return track_audio(t, err);
+	obs_output_set_audio_encoder(t.output, t.own_audio, 0);
+	return true;
+}
+
+// The sound of a destination that sends another track than OBS's stream: an audio encoder of OBS's
+// stream audio type and settings on that track. Audio is a light CPU encode, and every destination
+// on the same track shares one, so the video can still be OBS's own packets.
+bool Manager::track_audio(Target &t, std::string &err)
+{
+	size_t mixer = mixer_of(t);
+	OBSEncoderAutoRelease a = obs_weak_encoder_get_encoder(tr_audio[mixer]);
+	if (!a) {
+		OBSEncoderAutoRelease ref_a = stream_audio_ref();
+		const char *aid = ref_a ? obs_encoder_get_id(ref_a) : "ffmpeg_aac";
+		OBSDataAutoRelease as = settings_copy(ref_a);
+		if (obs_data_get_int(as, "bitrate") <= 0)
+			obs_data_set_int(as, "bitrate", 160);
+		std::string name = "multistream audio track " + std::to_string(mixer + 1);
+		a = obs_audio_encoder_create(aid, name.c_str(), as, mixer, nullptr);
+		if (!a) {
+			err = std::string("Couldn't create the ") + aid + " encoder for audio track " +
+			      std::to_string(mixer + 1) + ".";
+			return false;
+		}
+		obs_encoder_set_audio(a, obs_get_audio());
+		tr_audio[mixer] = obs_encoder_get_weak_encoder(a);
+	}
+	t.own_audio = std::move(a);
 	obs_output_set_audio_encoder(t.output, t.own_audio, 0);
 	return true;
 }
@@ -655,12 +718,10 @@ bool Manager::mt_encoders(Target &t, const mt::Config &c, std::string &err)
 		t.mt_video.push_back(std::move(e));
 	}
 
-	// Audio: OBS's stream audio encoder type and mixer, with the platform's settings.
-	OBSEncoderAutoRelease ref_a = obs_get_encoder_by_name("adv_stream_audio");
-	if (!ref_a)
-		ref_a = obs_get_encoder_by_name("simple_aac");
+	// Audio: OBS's stream audio encoder type, the destination's track, the platform's settings.
+	OBSEncoderAutoRelease ref_a = stream_audio_ref();
 	const char *aid = ref_a ? obs_encoder_get_id(ref_a) : "ffmpeg_aac";
-	size_t mixer = ref_a ? obs_encoder_get_mixer_index(ref_a) : 0;
+	size_t mixer = mixer_of(t);
 	for (size_t i = 0; i < c.audio.size(); i++) {
 		OBSDataAutoRelease s = obs_data_create_from_json(c.audio[i].settings.c_str());
 		if (!s)

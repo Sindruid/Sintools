@@ -1,6 +1,7 @@
 // The plugin's settings and the settings page's side (see settings.hpp).
 #include "settings.hpp"
 #include "screen/screen.hpp"
+#include "share/share.hpp"
 #include "chat/chat.hpp"
 #include "ears.hpp"
 #include "net.hpp"
@@ -1219,6 +1220,15 @@ HttpResp settings_api(const HttpReq &r)
 	// Your stream's pets and chat on your screen too (obs-shared/sintools-chat/mirror): GET its state; POST a patch
 	if (p == "/settings/api/screenmirror")
 		return json_resp("{\"ok\":true,\"mirror\":" + (r.method == "POST" ? ov::mirror::patch(r.body) : ov::mirror::state_json()) + "}");
+	// Share window (share/share.cpp): GET its state; POST a patch, or ?do=raise|canvas|1080|720
+	if (p == "/settings/api/share") {
+		if (r.method == "POST" && !r.q("do").empty()) {
+			if (!share::action(r.q("do")))
+				return json_resp("{\"error\":\"Open the Share window first.\"}", 409);
+			return json_resp("{\"ok\":true,\"share\":" + share::state_json() + "}");
+		}
+		return json_resp("{\"ok\":true,\"share\":" + (r.method == "POST" ? share::patch(r.body) : share::state_json()) + "}");
+	}
 	// Screen overlay (screen/screen.cpp): GET its state; POST a patch, or ?do=look|center
 	if (p == "/settings/api/screenoverlay") {
 		if (r.method == "POST" && !r.q("do").empty()) {

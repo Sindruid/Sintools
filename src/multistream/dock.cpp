@@ -4,6 +4,7 @@
 #include "targets.hpp"
 
 #include <obs-frontend-api.h>
+#include <util/config-file.h>
 #include <util/platform.h>
 
 #include <QCheckBox>
@@ -494,6 +495,8 @@ void Dock::update_row(Target &t)
 					  .arg(QString::fromStdString(t.codec))
 				: QString("\nEncoder: its own (%1): %2")
 					  .arg(QString::fromStdString(t.codec), QString::fromStdString(t.enc_note));
+	if (t.audio_track > 0)
+		tip += QString("\nAudio: track %1").arg(t.audio_track);
 	if (t.multitrack && !t.mt_live)
 		tip += t.mt_note.empty() ? QString("\nEnhanced Broadcasting: on")
 					 : QString("\nEnhanced Broadcasting: %1").arg(QString::fromStdString(t.mt_note));
@@ -734,6 +737,23 @@ void Dock::edit(uint64_t id)
 	mt_kbps->setSuffix(" kb/s");
 	mt_kbps->setSpecialValueText("Auto (Twitch decides)");
 	mt_kbps->setValue(t ? t->mt_max_kbps : 0);
+	// Audio track: a track without the music keeps the music off this platform.
+	auto *audio = new QComboBox(&dlg);
+	audio->addItem("Same as OBS's stream", 0);
+	config_t *pc = obs_frontend_get_profile_config();
+	for (int i = 1; i <= MAX_AUDIO_MIXES; i++) {
+		std::string key = "Track" + std::to_string(i) + "Name";
+		const char *tn = pc ? config_get_string(pc, "AdvOut", key.c_str()) : nullptr;
+		audio->addItem(tn && *tn ? QString("Track %1 (%2)").arg(i).arg(tn) : QString("Track %1").arg(i), i);
+	}
+	audio->setCurrentIndex(std::max(0, audio->findData(t ? t->audio_track : 0)));
+	auto *audio_hint = new QLabel(
+		"To keep music off this platform, pick a track the music isn't on. Each source's tracks are in "
+		"OBS's Advanced Audio Properties. The video is still OBS's own; only the sound is encoded again.",
+		&dlg);
+	audio_hint->setWordWrap(true);
+	audio_hint->setStyleSheet(QString("color: %1; font-size: 11px;").arg(muted()));
+
 	auto *mt_hint = new QLabel(
 		"Your GPU encodes every quality (1080p, 720p, 480p…) and Twitch sends them straight to viewers, "
 		"so everyone gets quality options. Twitch picks the tracks for your GPU; each one is a GPU "
@@ -748,6 +768,8 @@ void Dock::edit(uint64_t id)
 	form->addRow("Stream key", key_row);
 	form->addRow("", hint);
 	form->addRow("", with_main);
+	form->addRow("Audio track", audio);
+	form->addRow("", audio_hint);
 	form->addRow("", mt);
 	form->addRow("Video tracks, at most", mt_tracks);
 	form->addRow("Total bitrate, at most", mt_kbps);
@@ -828,6 +850,7 @@ void Dock::edit(uint64_t id)
 	dst->multitrack = mt->isChecked() && mt::config_url(dst->server) != nullptr;
 	dst->mt_max_tracks = mt_tracks->currentData().toInt();
 	dst->mt_max_kbps = mt_kbps->value();
+	dst->audio_track = audio->currentData().toInt();
 	if (dst->name.empty())
 		dst->name = dst->server;
 	m.edited(*dst);

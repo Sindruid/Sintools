@@ -17,7 +17,8 @@ The zip is for installing by hand (its README.txt says how):
 
     README.txt, LICENSE.txt, SOURCE.txt          (tools/zip/, LICENSE)
     sintools/sintools.dll  (+ .pdb)              the build
-    sintools/bin/64bit/...dll  (+ .pdb)          the same, for OBS 32
+    sintools/sintools-share.exe                  the Share window's own app (built beside the dll)
+    sintools/bin/64bit/...dll, ...exe (+ .pdb)   the same, for OBS 32
     sintools/data/...                            data/ (locale, sounds, the chat, settings and update pages)
 
 Stdlib only.
@@ -76,6 +77,20 @@ def find_dll(given):
     return os.path.abspath(path)
 
 
+HELPERS = ("sintools-share.exe",)  # built beside the dll, shipped beside it
+
+
+def find_helpers(dll):
+    """The helper apps beside the built dll (CI signs them there before packing)."""
+    out = []
+    for name in HELPERS:
+        p = os.path.join(os.path.dirname(dll), name)
+        if not os.path.isfile(p):
+            die(f"there's no {name} beside {dll}. Build it (it's a target of the same CMake project).")
+        out.append(p)
+    return out
+
+
 def check_dll(path):
     """A 64-bit (x64) Windows dll, or OBS won't load it."""
     with open(path, "rb") as f:
@@ -113,7 +128,7 @@ def find_iscc():
     return next((c for c in cands if c and os.path.isfile(c)), None)
 
 
-def stage(root, dll, pdb, texts):
+def stage(root, dll, pdb, texts, helpers=()):
     """The files as they're installed: root/sintools/ (dll, pdb, data), the text files beside it."""
     if os.path.isdir(root):
         shutil.rmtree(root)
@@ -127,6 +142,8 @@ def stage(root, dll, pdb, texts):
         shutil.copy2(dll, os.path.join(d, "sintools.dll"))
         if pdb:
             shutil.copy2(pdb, os.path.join(d, "sintools.pdb"))
+        for h in helpers:  # (sintools.dll starts them from its own folder)
+            shutil.copy2(h, os.path.join(d, os.path.basename(h)))
     count = 0
     for base, dirs, files in os.walk(DATA):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
@@ -186,6 +203,7 @@ def main():
     dll = find_dll(a.dll)
     check_dll(dll)
     warn_if_stale(dll)
+    helpers = find_helpers(dll)
     pdb = None
     if not a.no_pdb:
         pdb = a.pdb or os.path.splitext(dll)[0] + ".pdb"
@@ -214,7 +232,7 @@ def main():
         "LICENSE.txt": crlf(open(os.path.join(PLUGIN, "LICENSE"), encoding="utf-8").read()),
     }
     root = os.path.join(dist, "stage")
-    count = stage(root, dll, pdb, texts)
+    count = stage(root, dll, pdb, texts, helpers)
 
     out = os.path.join(dist, f"Sintools-{version}-windows-x64.zip")
     write_zip(out, root, list(texts))
@@ -233,6 +251,8 @@ def main():
         print(f"{exe}  ({os.path.getsize(exe) / 1024:.0f} KB" + (")" if a.sign else ", not signed)"))
 
     print(f"  dll: {dll}" + (f"\n  pdb: {pdb}" if pdb else "\n  pdb: (none)"))
+    for h in helpers:
+        print(f"  helper: {h}")
     print(f"  data: {count} files")
 
 
