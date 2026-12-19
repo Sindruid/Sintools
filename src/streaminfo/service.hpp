@@ -60,6 +60,10 @@ struct Outcome {
 	bool ok = false;
 	QString error; // why it failed, or a note on a partial success (a category it doesn't have)
 	Info now;      // what was set (ok)
+	struct Note {
+		QString kind, text; // kind: "title_cut", "yt_category" or "no_category" (the dock can mute a kind)
+	};
+	std::vector<Note> notes; // (ok) the notes `error` joins
 };
 
 // The sign-in (Stream Tools' device sign-in, as product "sintools"), shared by Stream Info, Chat+
@@ -75,8 +79,9 @@ public:
 	void load();     // reads the saved sign-in (module load, UI thread)
 	void shutdown(); // OBS is closing: ends every call, joins the threads. UI thread.
 
-	bool signed_in(int pf);
+	bool signed_in(int pf); // (its own sign-in, or one OBSPETS lends it)
 	bool any_signed_in();
+	bool borrowed(int pf);  // OBSPETS' sign-in, lent (see "one sign-in for both" below)
 	QString login(int pf);
 	QString user_id(int pf); // (YouTube's: the channel id)
 	// a sign-in waiting for the browser: its platform and the code the link page shows ("" when it
@@ -101,7 +106,19 @@ public:
 	void sign_in(int pf);
 	void cancel_sign_in();
 	void open_sign_in_page();
-	void sign_out(int pf);
+	void sign_out(int pf); // (a lent one: OBSPETS signs out of it, so both do)
+
+	// One sign-in for both plugins (obs-shared/sintools-chat/account.hpp). A sign-in made here while
+	// OBSPETS is installed is for both; Sintools keeps it and lends OBSPETS its tokens. Where only
+	// OBSPETS is signed in, Sintools borrows OBSPETS' (when it was made for Sintools too).
+	void shared_start();                            // OBS has loaded (UI thread): borrow, and keep up
+	std::string signins_json();                     // "signins": this plugin's own sign-ins
+	std::string lend_json(const std::string &args); // "token": blocks (never on OBS's UI thread)
+	void sign_out_lent(const std::string &platform); // "signin" {do: sign_out}: OBSPETS signed out of it
+	// OBSPETS' own sign-in on `pf` that Sintools can't use (made before this, for OBSPETS only): its
+	// name, for "Signed in as X in OBSPETS". "" = none.
+	QString their_login(int pf);
+	bool shares_with_other(); // OBSPETS is installed and shares (a sign-in here is for both)
 
 	// UI thread: the sign-in changed. `msg` says what happened ("" = nothing to say), `error` says
 	// it went wrong, `fresh` is a platform just signed in (or -1).
@@ -111,7 +128,10 @@ private:
 	struct Plat {
 		std::string access, refresh, user_id, login, client_id;
 		double expires_at = 0;
+		std::string products; // who the tokens are for: "sintools,obspet" ("" = Sintools only)
+		bool borrowed = false; // OBSPETS': no refresh token here, never saved
 		bool on() const { return !access.empty(); }
+		bool own() const { return on() && !borrowed; }
 	};
 	enum class Renew { Ok, Later, Gone };
 
@@ -145,6 +165,11 @@ private:
 	void save();
 	void drop(int pf, const QString &why);
 	void drop_all(const QString &why);
+	void sync_borrowed(); // (worker) borrows what OBSPETS can lend, lets go of what it can't
+	void handoff(const std::string &args); // (worker) OBSPETS signed in for both
+	QString their_[PF_COUNT]; // their_login's
+	bool shares_ = false;
+	std::atomic<bool> sync_due_{false};
 
 	HttpResult call(int pf, const std::string &method, const std::string &url, const std::string &body = "");
 	Renew renew(int pf, const std::string &stale);

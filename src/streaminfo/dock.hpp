@@ -47,7 +47,9 @@ private:
 	QWidget *signin_row = nullptr;
 	QLabel *signin_label = nullptr;
 	QCheckBox *on[PF_COUNT] = {};
-	QToolButton *warn[PF_COUNT] = {}; // under each tick: updated, but with a note (hover; click dismisses)
+	QToolButton *warn[PF_COUNT] = {}; // under each tick: updated, but with a note (hover; click: dismiss or mute)
+	QStringList warn_kinds[PF_COUNT]; // the note kinds the shown warning is about
+	QStringList muted_notes;          // "youtube:yt_category", ...: never warned about (streaminfo.json)
 	QPushButton *apply_btn = nullptr;
 	ElideLabel *status = nullptr;
 	QToolButton *gear = nullptr;
@@ -77,7 +79,7 @@ private:
 	void restyle();
 	void set_status(const QString &text, Kind kind, const QString &tip = QString());
 	void update_controls();
-	void set_warning(int pf, const QString &text); // "" hides it
+	void set_warning(int pf, const QString &text, const QStringList &kinds = {}); // "" hides it
 	std::vector<int> targets() const; // the ticked platforms that are signed in
 
 	void reload(bool overwrite);

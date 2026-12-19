@@ -2,6 +2,7 @@
 #include "net.hpp"
 #include "loopback.hpp"
 #include "secret.hpp"
+#include "account.hpp" // (obs-shared/sintools-chat/: one sign-in for both plugins)
 
 #include <obs-module.h>
 #include <plugin-support.h>
@@ -17,6 +18,7 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QSaveFile>
+#include <QTimer>
 #include <QUrl>
 
 #include <algorithm>
@@ -195,6 +197,7 @@ void Service::load()
 			P.login = qs(p.value("login").toString());
 			P.client_id = qs(p.value("client_id").toString());
 			P.expires_at = p.value("expires_at").toDouble();
+			P.products = qs(p.value("products").toString());
 		}
 	}
 
@@ -296,6 +299,12 @@ bool Service::signed_in(int pf)
 	return plat_[pf].on();
 }
 
+bool Service::borrowed(int pf)
+{
+	std::lock_guard<std::mutex> g(m_);
+	return plat_[pf].on() && plat_[pf].borrowed;
+}
+
 bool Service::any_signed_in()
 {
 	std::lock_guard<std::mutex> g(m_);
@@ -339,7 +348,7 @@ void Service::save()
 		o["api_token"] = QString::fromStdString(api_token_);
 		for (int pf = 0; pf < PF_COUNT; pf++) {
 			const Plat &P = plat_[pf];
-			if (!P.on())
+			if (!P.own()) // (a lent one comes from OBSPETS again next time)
 				continue;
 			any = true;
 			o[pf_id(pf)] = QJsonObject{
@@ -349,6 +358,7 @@ void Service::save()
 				{"login", QString::fromStdString(P.login)},
 				{"client_id", QString::fromStdString(P.client_id)},
 				{"expires_at", P.expires_at},
+				{"products", QString::fromStdString(P.products)},
 			};
 		}
 	}
@@ -375,13 +385,17 @@ void Service::save()
 // with that platform again adds it back to the same install.
 void Service::drop(int pf, const QString &why)
 {
+	bool own;
 	{
 		std::lock_guard<std::mutex> g(m_);
+		own = plat_[pf].own();
 		plat_[pf] = Plat();
 	}
 	obs_log(LOG_INFO, "%s: signed out (%s)", pf_id(pf), qs(why).c_str());
 	save();
 	changed(why, true);
+	if (own) // (OBSPETS lets go of it too)
+		ov::broadcast("signins_changed", "{\"from\":\"sintools\"}");
 }
 
 // The site no longer knows this OBS (signed out on the account page, or the account was deleted).
@@ -396,6 +410,7 @@ void Service::drop_all(const QString &why)
 	obs_log(LOG_INFO, "signed out (%s)", qs(why).c_str());
 	save();
 	changed(why, true);
+	ov::broadcast("signins_changed", "{\"from\":\"sintools\"}");
 }
 
 // Access tokens last a few hours. The backend holds the apps' secrets, so renewing goes through it.
@@ -403,12 +418,33 @@ void Service::drop_all(const QString &why)
 Service::Renew Service::renew(int pf, const std::string &stale)
 {
 	std::string tok, rt;
+	bool lent;
 	{
 		std::lock_guard<std::mutex> g(m_);
 		if (plat_[pf].access != stale)
 			return plat_[pf].on() ? Renew::Ok : Renew::Gone;
 		tok = api_token_;
 		rt = plat_[pf].refresh;
+		lent = plat_[pf].borrowed;
+	}
+	if (lent) { // OBSPETS' sign-in: it renews it
+		ov::Lent l;
+		ov::Borrow b = ov::borrow(pf_id(pf), stale, l);
+		if (b == ov::Borrow::Later)
+			return Renew::Later;
+		std::lock_guard<std::mutex> g(m_);
+		Plat &P = plat_[pf];
+		if (!P.borrowed || P.access != stale)
+			return P.on() ? Renew::Ok : Renew::Gone;
+		if (b != ov::Borrow::Ok) {
+			P = Plat();
+			changed(QString("Signed out of %1 in OBSPETS.").arg(pf_name(pf)), false);
+			return Renew::Gone;
+		}
+		P.access = l.access;
+		P.client_id = l.client_id;
+		P.expires_at = l.expires_at;
+		return Renew::Ok;
 	}
 	if (tok.empty() || rt.empty()) {
 		drop(pf, QString("%1's sign-in ran out. Sign in again.").arg(pf_name(pf)));
@@ -661,6 +697,10 @@ void Service::signin_run(int pf, uint64_t gen)
 		if (!tok.empty())
 			hs.push_back("Authorization: Bearer " + tok); // (adds the platform to this install)
 		QJsonObject body{{"product", PRODUCT}, {"platform", pf_id(pf)}, {"device_name", QString::fromStdString(device_name())}};
+		// OBSPETS in this OBS: the sign-in is for it too (its permissions, and its install)
+		ov::TheirSignins their = ov::their_signins();
+		if (their.shared)
+			body["also"] = QJsonArray{QJsonObject{{"product", "obspet"}, {"api_token", QString::fromStdString(their.api_token)}}};
 		if (lb_on) {
 			body["port"] = lb.port();
 			body["proof"] = QString::fromStdString(proof);
@@ -765,6 +805,10 @@ void Service::signin_run(int pf, uint64_t gen)
 			P.login = qs(t.value("login").toString());
 			P.client_id = qs(t.value("client_id").toString());
 			P.expires_at = wall() + t.value("expires_in").toDouble();
+			QStringList prods;
+			for (const auto &v : o.value("products").toArray())
+				prods << v.toString();
+			P.products = qs(prods.join(","));
 			who = t.value("display_name").toString();
 			if (who.isEmpty())
 				who = QString::fromStdString(P.login);
@@ -776,7 +820,23 @@ void Service::signin_run(int pf, uint64_t gen)
 		}
 		obs_log(LOG_INFO, "%s: signed in as %s", pf_id(got), qs(who).c_str());
 		save();
-		changed(QString("Signed in to %1 as %2.").arg(pf_name(got), who), false, got);
+		// For OBSPETS too: it lets go of its own sign-in there and borrows this one (and takes the
+		// install the site made for it, if it had none)
+		QJsonObject also = o.value("also").toObject().value("obspet").toObject();
+		QString note;
+		if (o.value("also").toObject().contains("obspet")) {
+			if (also.contains("error")) {
+				note = " " + also.value("message").toString();
+			} else {
+				QJsonObject h{{"from", "sintools"}, {"to", "obspet"}, {"platform", pf_id(got)}};
+				if (also.contains("api_token"))
+					h["api_token"] = also.value("api_token");
+				ov::broadcast("handoff", dump(h));
+				note = " OBSPETS uses it too.";
+			}
+		}
+		ov::broadcast("signins_changed", "{\"from\":\"sintools\"}");
+		changed(QString("Signed in to %1 as %2.%3").arg(pf_name(got), who, note), false, got);
 		return;
 	}
 }
@@ -785,6 +845,21 @@ void Service::sign_out(int pf)
 {
 	Plat old;
 	std::string tok;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		old = plat_[pf];
+	}
+	if (old.borrowed) {
+		// OBSPETS' sign-in: it signs out of it (both do), on the worker (it may take a moment)
+		{
+			std::lock_guard<std::mutex> g(m_);
+			plat_[pf] = Plat();
+		}
+		obs_log(LOG_INFO, "%s: signed out (in OBSPETS too)", pf_id(pf));
+		changed(QString("Signed out of %1.").arg(pf_name(pf)), false);
+		post([pf] { ov::ask_sign_out(pf_id(pf)); });
+		return;
+	}
 	{
 		std::lock_guard<std::mutex> g(m_);
 		old = plat_[pf];
@@ -800,6 +875,7 @@ void Service::sign_out(int pf)
 	save(); // now, not on the worker: OBS closing drops what's still queued
 	obs_log(LOG_INFO, "%s: signed out", pf_id(pf));
 	changed(QString("Signed out of %1.").arg(pf_name(pf)), false);
+	ov::broadcast("signins_changed", "{\"from\":\"sintools\"}"); // (OBSPETS, which borrowed it, too)
 	post([pf, old, tok] {
 		// Best effort: the tokens stop working at once, rather than when they run out.
 		if (pf == TWITCH && old.on())
@@ -817,6 +893,189 @@ void Service::sign_out(int pf)
 			http("POST", backend() + "/streamtools/api/device/signout",
 			     {"Authorization: Bearer " + tok, "Content-Type: application/json"}, "{}");
 	});
+}
+
+// ---------------------------------------------------------------------------------------------
+// One sign-in for both plugins (see service.hpp and obs-shared/sintools-chat/account.hpp)
+
+void Service::shared_start()
+{
+	ov::add_broadcast_listener([this](const std::string &call, const std::string &args) {
+		if (call != "signins_changed" && call != "handoff")
+			return;
+		QJsonObject a = jobj(args);
+		if (a.value("from").toString() == "sintools")
+			return; // (its own)
+		if (call == "handoff") {
+			if (a.value("to").toString() == "sintools")
+				post([this, args] { handoff(args); });
+			return;
+		}
+		post([this] { sync_borrowed(); });
+	});
+	post([this] { sync_borrowed(); });
+	ov::broadcast("signins_changed", "{\"from\":\"sintools\"}"); // (OBSPETS looks now, too)
+	// and now and then: OBSPETS may have been updated, or lent a token that runs out
+	auto *t = new QTimer(bridge_);
+	QObject::connect(t, &QTimer::timeout, bridge_, [this] { post([this] { sync_borrowed(); }); });
+	t->start(60 * 1000);
+}
+
+void Service::sync_borrowed()
+{
+	ov::TheirSignins their = ov::their_signins();
+	bool any_change = false;
+	for (int pf = 0; pf < PF_COUNT; pf++) {
+		bool own;
+		{
+			std::lock_guard<std::mutex> g(m_);
+			own = plat_[pf].own();
+		}
+		const auto &t = their.pf[pf];
+		bool usable = their.shared && t.on && ov::covers(t.products, "obspet", pf_id(pf), "sintools");
+		QString theirs = their.shared && t.on && !usable && !own ? QString::fromStdString(t.name.empty() ? t.login : t.name) : QString();
+		if (own) {
+			std::lock_guard<std::mutex> g(m_);
+			their_[pf].clear();
+			continue;
+		}
+		ov::Lent l;
+		ov::Borrow b = usable ? ov::borrow(pf_id(pf), "", l) : ov::Borrow::None;
+		if (b == ov::Borrow::Later)
+			continue;
+		std::lock_guard<std::mutex> g(m_);
+		Plat &P = plat_[pf];
+		if (P.own())
+			continue; // (signed in here meanwhile)
+		if (their_[pf] != theirs) {
+			their_[pf] = theirs;
+			any_change = true;
+		}
+		if (b != ov::Borrow::Ok) {
+			if (P.borrowed) {
+				P = Plat();
+				obs_log(LOG_INFO, "%s: OBSPETS no longer lends its sign-in", pf_id(pf));
+				any_change = true;
+			}
+			continue;
+		}
+		bool fresh = !P.borrowed || P.user_id != l.user_id;
+		P.access = l.access;
+		P.client_id = l.client_id;
+		P.user_id = l.user_id;
+		P.login = l.login;
+		P.expires_at = l.expires_at;
+		P.products = l.products;
+		P.borrowed = true;
+		if (fresh) {
+			obs_log(LOG_INFO, "%s: using OBSPETS' sign-in (%s)", pf_id(pf), l.login.c_str());
+			any_change = true;
+		}
+	}
+	{
+		std::lock_guard<std::mutex> g(m_);
+		any_change |= shares_ != their.shared;
+		shares_ = their.shared;
+	}
+	if (any_change)
+		changed("", false);
+}
+
+// OBSPETS signed in for both: Sintools lets go of its own sign-in on that platform (it borrows the
+// new one), and takes the install the site made for it.
+void Service::handoff(const std::string &args)
+{
+	QJsonObject a = jobj(args);
+	int pf = pf_of(a.value("platform").toString());
+	std::string api = qs(a.value("api_token").toString());
+	Plat old;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (!api.empty())
+			api_token_ = api;
+		if (pf >= 0 && plat_[pf].own()) {
+			old = plat_[pf];
+			plat_[pf] = Plat();
+		}
+	}
+	if (old.on())
+		obs_log(LOG_INFO, "%s: signed in again in OBSPETS, for both: using that one", pf_id(pf));
+	if (!api.empty() || old.on())
+		save();
+	// (the old tokens stop working now; never YouTube's: Google would end the new grant too)
+	if (pf == TWITCH && old.on())
+		http("POST", "https://id.twitch.tv/oauth2/revoke", {"Content-Type: application/x-www-form-urlencoded"},
+		     "client_id=" + enc(QString::fromStdString(old.client_id)) + "&token=" + enc(QString::fromStdString(old.access)));
+	sync_borrowed();
+	changed("", false);
+}
+
+std::string Service::signins_json()
+{
+	std::lock_guard<std::mutex> g(m_);
+	QJsonObject o{{"shared", 1}, {"api_token", QString::fromStdString(api_token_)}};
+	for (int pf = 0; pf < PF_COUNT; pf++) {
+		const Plat &P = plat_[pf];
+		if (!P.own())
+			continue;
+		o[pf_id(pf)] = QJsonObject{{"login", QString::fromStdString(P.login)},
+					   {"user_id", QString::fromStdString(P.user_id)},
+					   {"products", QString::fromStdString(P.products.empty() ? std::string(PRODUCT) : P.products)}};
+	}
+	return dump(o);
+}
+
+std::string Service::lend_json(const std::string &args)
+{
+	QJsonObject a = jobj(args);
+	int pf = pf_of(a.value("platform").toString());
+	if (pf < 0)
+		return "";
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (!plat_[pf].own())
+			return "{\"signed_out\":true}";
+	}
+	Token t;
+	TokenResult r = token(pf, qs(a.value("stale").toString()), t);
+	if (r == TokenResult::Later)
+		return "{\"later\":true}";
+	std::lock_guard<std::mutex> g(m_);
+	const Plat &P = plat_[pf];
+	if (r == TokenResult::SignedOut || !P.own())
+		return "{\"signed_out\":true}";
+	return dump(QJsonObject{{"access", QString::fromStdString(P.access)},
+				{"client_id", QString::fromStdString(P.client_id)},
+				{"user_id", QString::fromStdString(P.user_id)},
+				{"login", QString::fromStdString(P.login)},
+				{"name", QString::fromStdString(P.login)},
+				{"expires_at", P.expires_at},
+				{"products", QString::fromStdString(P.products.empty() ? std::string(PRODUCT) : P.products)}});
+}
+
+void Service::sign_out_lent(const std::string &platform)
+{
+	int pf = pf_of(QString::fromStdString(platform));
+	if (pf < 0)
+		return;
+	{
+		std::lock_guard<std::mutex> g(m_);
+		if (!plat_[pf].own())
+			return;
+	}
+	to_ui([this, pf] { sign_out(pf); });
+}
+
+QString Service::their_login(int pf)
+{
+	std::lock_guard<std::mutex> g(m_);
+	return plat_[pf].on() ? QString() : their_[pf]; // (signed in here meanwhile: the next look clears it)
+}
+
+bool Service::shares_with_other()
+{
+	std::lock_guard<std::mutex> g(m_);
+	return shares_;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -983,14 +1242,17 @@ Outcome Service::youtube_apply(const Update &u)
 		if (t.size() > title_max(YOUTUBE)) {
 			t = t.left(title_max(YOUTUBE)).trimmed();
 			notes << QString("kept the first %1 characters of the title").arg(title_max(YOUTUBE));
+			o.notes.push_back({"title_cut", notes.back()});
 		}
 		out["title"] = t;
 	}
 	if (!u.category.isEmpty()) {
 		QString cat = u.category_id[YOUTUBE].isEmpty() ? yt_cat_for(u.category) : u.category_id[YOUTUBE];
 		out["categoryId"] = cat;
-		if (yt_cat_name(cat).compare(u.category, Qt::CaseInsensitive) != 0)
+		if (yt_cat_name(cat).compare(u.category, Qt::CaseInsensitive) != 0) {
 			notes << QString("set %1 (YouTube Studio picks the game)").arg(yt_cat_name(cat));
+			o.notes.push_back({"yt_category", notes.back()});
+		}
 	}
 	if (out.value("categoryId").toString().isEmpty())
 		out["categoryId"] = "20";
@@ -1131,6 +1393,8 @@ Outcome Service::apply_now(int pf, const Update &u)
 	}
 	o.ok = true;
 	o.error = note;
+	if (!note.isEmpty())
+		o.notes.push_back({"no_category", note});
 	o.now = fetch_now(pf); // what it has now (platforms can tidy what they're sent)
 	return o;
 }

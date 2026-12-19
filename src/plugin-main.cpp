@@ -92,6 +92,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		// Only now: nothing here touches OBS's frontend state while it's still loading.
 		sintools::group_docks(); // Docks → Sintools
+		si::Service::get().shared_start(); // (OBSPETS has loaded too by now: borrow its sign-ins, lend ours)
 		m.frontend_ready = true;
 		if (info_dock)
 			info_dock->obs_ready();

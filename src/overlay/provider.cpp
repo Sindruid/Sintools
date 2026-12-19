@@ -79,6 +79,17 @@ std::string sintools_provider(const std::string &what, const std::string &args)
 		return badges_json(args);
 	if (what == "youtube_recent")
 		return yt::recent_json();
+	// one sign-in for both plugins (OBSPETS asks: never on OBS's UI thread)
+	if (what == "signins")
+		return si::Service::get().signins_json();
+	if (what == "token")
+		return si::Service::get().lend_json(args);
+	if (what == "signin") {
+		QJsonObject a = jobj(args);
+		if (a.value("do").toString() == "sign_out")
+			si::Service::get().sign_out_lent(a.value("platform").toString().toStdString());
+		return "{\"ok\":true}";
+	}
 	return "";
 }
 

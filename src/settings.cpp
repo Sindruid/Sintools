@@ -464,11 +464,14 @@ std::string accounts_json()
 	s.signing_in(&pending, &code);
 	std::string out = "{";
 	for (int pf = 0; pf < si::PF_COUNT; pf++) {
+		// shared: OBSPETS' sign-in, lent. theirs: OBSPETS is signed in but made it for itself only
 		out += std::string(pf ? "," : "") + jstr(si::pf_id(pf)) + ":{\"signed_in\":" +
 		       (s.signed_in(pf) ? "true" : "false") + ",\"login\":" + jstr(s.login(pf).toStdString()) +
+		       ",\"shared\":" + (s.borrowed(pf) ? "true" : "false") + ",\"theirs\":" + jstr(s.their_login(pf).toStdString()) +
 		       ",\"waiting\":" + (pending == pf ? "true" : "false") + "}";
 	}
-	out += ",\"code\":" + jstr(code.toStdString()) + "}";
+	// both: a sign-in here is for OBSPETS too
+	out += ",\"both\":" + std::string(s.shares_with_other() ? "true" : "false") + ",\"code\":" + jstr(code.toStdString()) + "}";
 	return out;
 }
 

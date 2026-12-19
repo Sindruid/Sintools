@@ -129,6 +129,8 @@
 			if (s.signed_in) {
 				sub.append('Signed in as ');
 				const b = document.createElement('b'); b.textContent = s.login || '?'; sub.append(b);
+				// (one sign-in for both plugins: signing out here signs OBSPETS out of it too)
+				if (s.shared) sub.append(', shared with OBSPETS');
 				ctl.append(btn('Sign out', 'ghost', () => account('sign_out', pf)));
 			} else if (s.waiting) {
 				sub.textContent = 'Finish in your browser';
@@ -137,8 +139,14 @@
 					const c = document.createElement('span'); c.className = 'code'; c.textContent = a.code; sub.append(c);
 				}
 				ctl.append(btn('Open it again', '', () => account('open')), btn('Cancel', 'ghost', () => account('cancel')));
+			} else if (s.theirs) {
+				// OBSPETS is signed in, from before sign-ins were shared: one more OK lets Sintools use it too
+				sub.append('Signed in as ');
+				const b = document.createElement('b'); b.textContent = s.theirs; sub.append(b);
+				sub.append(` in OBSPETS. Allow Sintools to use it too: ${NAME[pf]} asks once more`);
+				ctl.append(btn('Use in Sintools', 'primary', () => account('sign_in', pf)));
 			} else {
-				sub.textContent = SIGN_IN_FOR[pf];
+				sub.textContent = SIGN_IN_FOR[pf] + (a.both ? '. Signs in OBSPETS too' : '');
 				if (pf === 'youtube' && state.youtube?.reader === 'obspet' && state.youtube.login)
 					sub.textContent = `OBSPETS reads ${state.youtube.login}'s chat already. Sign in too to moderate, send and set Stream Info`;
 				ctl.append(btn('Sign in', 'primary', () => account('sign_in', pf)));

@@ -68,6 +68,56 @@ void broadcast(const char *call, const std::string &args);
 // What this copy does with one (any thread). Set once by the engine.
 void on_broadcast(std::function<void(const std::string &call, const std::string &args)> fn);
 
+// ---------------------------------------------------------------- one sign-in for both plugins
+//
+// Each platform's sign-in belongs to one plugin: the one it was made in. It renews the tokens (Kick
+// takes each refresh token once, so only one plugin may hold it) and lends the access token to the
+// other, which keeps no copy on disk. A sign-in made in one plugin while the other is installed asks
+// the platform for both plugins' permissions (the site's device/start `also`), so either can use it.
+//
+// A plugin answers only for the sign-ins it made (never one it borrowed):
+//   "signins" -> {"shared": 1, "api_token": "streamtools_...", "twitch": {"login", "user_id", "name",
+//                "products": "sintools,obspet"}, "kick": {...}, "youtube": {...}}
+//   "token" {platform, stale} -> {"access", "client_id", "user_id", "login", "name", "expires_at",
+//                "products", "channel_id", "chatroom_id"} | {"signed_out": true} | {"later": true}
+//                (renewed first when it's about to run out, or is `stale`: blocks, never call it on
+//                OBS's UI thread)
+//   "signin" {do: "sign_out", platform} -> {"ok": true}
+// and broadcasts "signins_changed" {from} when they change, and "handoff" {from, to, platform,
+// api_token?} after a sign-in made for both: `to` drops its own sign-in on that platform (it borrows
+// this one now) and takes the API token if it has none.
+
+// The platforms, in the order both plugins keep them
+const char *const SIGNIN_PLATFORMS[] = {"twitch", "kick", "youtube"};
+
+// Whether `who` may use a sign-in made for `products` ("sintools,obspet"; "" = the plugin it's in,
+// `owner`). YouTube's permissions are the same for both plugins, so any YouTube sign-in will do.
+bool covers(const std::string &products, const std::string &owner, const std::string &platform, const std::string &who);
+
+struct Lent {
+	std::string access, client_id, user_id, login, name, products, channel_id, chatroom_id;
+	double expires_at = 0; // wall clock (s since epoch), 0 = unknown
+};
+enum class Borrow { Ok, None, Later };
+// A token from the other plugin's own sign-in on `platform` (`stale`: the one that stopped working).
+// None: it has none (or it's an older plugin). Later: it couldn't renew it right now.
+Borrow borrow(const std::string &platform, const std::string &stale, Lent &out);
+
+struct TheirSignins {
+	bool shared = false; // a plugin that shares its sign-ins (an older one doesn't answer)
+	std::string api_token;
+	struct One {
+		bool on = false;
+		std::string login, user_id, name, products;
+	} pf[3]; // SIGNIN_PLATFORMS' order
+};
+TheirSignins their_signins(); // the other plugin's own sign-ins (any thread)
+// Asks the other plugin to sign out of `platform` (its own sign-in, which this one borrows)
+void ask_sign_out(const std::string &platform);
+
+// Another listener for broadcasts (the sign-in's), next to the engine's (any thread)
+void add_broadcast_listener(std::function<void(const std::string &call, const std::string &args)> fn);
+
 void account_unload(); // module unload: the global proc and signal handlers go
 
 } // namespace ov

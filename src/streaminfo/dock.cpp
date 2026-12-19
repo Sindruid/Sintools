@@ -182,7 +182,18 @@ Dock::Dock()
 		warn[pf]->setCursor(Qt::PointingHandCursor);
 		warn[pf]->setStyleSheet("QToolButton { padding: 0px; margin: 0px; border: none; }");
 		warn[pf]->hide();
-		connect(warn[pf], &QToolButton::clicked, this, [this, pf] { set_warning(pf, QString()); });
+		connect(warn[pf], &QToolButton::clicked, this, [this, pf] {
+			QMenu m(this);
+			m.addAction("Dismiss", this, [this, pf] { set_warning(pf, QString()); });
+			m.addAction("Don't warn me about this again", this, [this, pf] {
+				for (const QString &k : warn_kinds[pf])
+					if (!muted_notes.contains(QString("%1:%2").arg(pf_id(pf), k)))
+						muted_notes << QString("%1:%2").arg(pf_id(pf), k);
+				save_settings();
+				set_warning(pf, QString());
+			});
+			m.exec(warn[pf]->mapToGlobal(QPoint(0, warn[pf]->height())));
+		});
 		col->addWidget(warn[pf], 0, Qt::AlignLeft);
 		row->addLayout(col);
 	}
@@ -294,9 +305,10 @@ void Dock::set_status(const QString &text, Kind kind, const QString &tip)
 	status->set_full(text, tip);
 }
 
-void Dock::set_warning(int pf, const QString &text)
+void Dock::set_warning(int pf, const QString &text, const QStringList &kinds)
 {
-	warn[pf]->setToolTip(text.isEmpty() ? QString() : text + "\n\nClick to dismiss.");
+	warn_kinds[pf] = text.isEmpty() ? QStringList() : kinds;
+	warn[pf]->setToolTip(text.isEmpty() ? QString() : text + "\n\nClick to dismiss it, or to stop warning about it.");
 	warn[pf]->setVisible(!text.isEmpty());
 }
 
@@ -611,7 +623,17 @@ void Dock::applied(const Update &u, const std::vector<Outcome> &out)
 				tip << n + ": updated";
 			} else {
 				tip << n + ": updated, but it " + o.error;
-				set_warning(o.pf, QString("%1 was updated, but it %2.").arg(n, o.error));
+				// the warning sign shows the notes that aren't muted
+				QStringList texts, kinds;
+				for (const Outcome::Note &note : o.notes)
+					if (!muted_notes.contains(QString("%1:%2").arg(pf_id(o.pf), note.kind))) {
+						texts << note.text;
+						kinds << note.kind;
+					}
+				if (o.notes.empty()) // (a note without a kind: always shown)
+					texts << o.error;
+				if (!texts.isEmpty())
+					set_warning(o.pf, QString("%1 was updated, but it %2.").arg(n, texts.join("; ")), kinds);
 			}
 		} else {
 			bad++;
@@ -725,6 +747,11 @@ void Dock::fill_gear_menu(QMenu *menu)
 		save_settings();
 		update_controls();
 	});
+	if (!muted_notes.isEmpty())
+		menu->addAction(QString("Warn me again (%1 muted)").arg(muted_notes.size()), this, [this] {
+			muted_notes.clear();
+			save_settings();
+		});
 
 	menu->addSeparator();
 	menu->addAction("Sintools settings…", this, [] { st::open_settings(); });
@@ -744,6 +771,10 @@ void Dock::load_settings()
 	if (f.open(QIODevice::ReadOnly))
 		o = QJsonDocument::fromJson(f.readAll()).object();
 	show_tags = o.value("show_tags").toBool(true);
+	muted_notes.clear();
+	for (const auto &v : o.value("muted_notes").toArray())
+		if (!v.toString().isEmpty())
+			muted_notes << v.toString();
 	recent.clear();
 	for (const auto &v : o.value("recent").toArray()) {
 		QJsonObject r = v.toObject();
@@ -763,7 +794,10 @@ void Dock::save_settings()
 	QJsonArray rs;
 	for (const Recent &r : recent)
 		rs.append(QJsonObject{{"title", r.title}, {"category", r.category}});
-	QJsonObject o{{"platforms", pfs}, {"show_tags", show_tags}, {"recent", rs}};
+	QJsonObject o{{"platforms", pfs},
+		      {"show_tags", show_tags},
+		      {"recent", rs},
+		      {"muted_notes", QJsonArray::fromStringList(muted_notes)}};
 	QString path = config_file("streaminfo.json");
 	QDir().mkpath(QFileInfo(path).absolutePath());
 	QSaveFile f(path);

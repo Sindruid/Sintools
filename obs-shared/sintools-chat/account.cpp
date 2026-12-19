@@ -22,7 +22,9 @@ namespace {
 std::string g_plugin;
 Provider g_provider;
 std::function<void(const std::string &, const std::string &)> g_on_broadcast;
-const char *const WHATS[] = {"account", "badges", "youtube_recent"};
+std::mutex g_listen_mu;
+std::vector<std::function<void(const std::string &, const std::string &)>> g_listeners;
+const char *const WHATS[] = {"account", "badges", "youtube_recent", "signins", "token", "signin"};
 const char *const PLUGINS[] = {"sintools", "obspet"};
 bool g_connected = false;
 
@@ -34,6 +36,10 @@ void on_ask(void *data, calldata_t *cd)
 {
 	const char *what = static_cast<const char *>(data);
 	if (!g_provider)
+		return;
+	// (the sign-in's questions are for the other plugin: a plugin never lends to itself)
+	const char *from = calldata_string(cd, "from");
+	if (from && g_plugin == from && (!strcmp(what, "signins") || !strcmp(what, "token") || !strcmp(what, "signin")))
 		return;
 	const char *args = calldata_string(cd, "args");
 	std::string a;
@@ -56,6 +62,15 @@ void on_signal_broadcast(void *, calldata_t *cd)
 	}
 	if (call && g_on_broadcast)
 		g_on_broadcast(call, args ? args : "{}");
+	if (call) {
+		std::vector<std::function<void(const std::string &, const std::string &)>> ls;
+		{
+			std::lock_guard<std::mutex> g(g_listen_mu);
+			ls = g_listeners;
+		}
+		for (auto &fn : ls)
+			fn(call, args ? args : "{}");
+	}
 }
 
 std::string sig_ask(const std::string &what)
@@ -118,6 +133,7 @@ static void ask(const std::string &what, const std::string &args, const std::fun
 	calldata_t cd;
 	calldata_init(&cd);
 	calldata_set_string(&cd, "args", args.c_str());
+	calldata_set_string(&cd, "from", g_plugin.c_str());
 	signal_handler_signal(sh, sig_ask(what).c_str(), &cd);
 	take(&cd);
 	calldata_free(&cd);
@@ -234,6 +250,84 @@ void on_broadcast(std::function<void(const std::string &, const std::string &)> 
 	g_on_broadcast = std::move(fn);
 }
 
+bool covers(const std::string &products, const std::string &owner, const std::string &platform, const std::string &who)
+{
+	if (platform == "youtube" || who == owner)
+		return true;
+	for (const std::string &p : st::split(products, ','))
+		if (st::trim(p) == who)
+			return true;
+	return false;
+}
+
+Borrow borrow(const std::string &platform, const std::string &stale, Lent &out)
+{
+	if (!other_loaded())
+		return Borrow::None;
+	st::Data q = st::data_new();
+	obs_data_set_string(q.get(), "platform", platform.c_str());
+	obs_data_set_string(q.get(), "stale", stale.c_str());
+	std::string a = ask_one(other_name(), "token", obs_data_get_json(q.get()));
+	st::Data d = st::data_json(a);
+	if (!d)
+		return Borrow::None;
+	if (obs_data_get_bool(d.get(), "later"))
+		return Borrow::Later;
+	out = Lent();
+	out.access = st::str(d.get(), "access");
+	if (out.access.empty())
+		return Borrow::None;
+	out.client_id = st::str(d.get(), "client_id");
+	out.user_id = st::str(d.get(), "user_id");
+	out.login = st::str(d.get(), "login");
+	out.name = st::str(d.get(), "name");
+	out.products = st::str(d.get(), "products");
+	out.channel_id = st::str(d.get(), "channel_id");
+	out.chatroom_id = st::str(d.get(), "chatroom_id");
+	out.expires_at = obs_data_get_double(d.get(), "expires_at");
+	return Borrow::Ok;
+}
+
+TheirSignins their_signins()
+{
+	TheirSignins t;
+	if (!other_loaded())
+		return t;
+	st::Data d = st::data_json(ask_one(other_name(), "signins"));
+	if (!d)
+		return t;
+	t.shared = obs_data_get_int(d.get(), "shared") > 0;
+	t.api_token = st::str(d.get(), "api_token");
+	for (int i = 0; i < 3; i++) {
+		st::Data p(obs_data_get_obj(d.get(), SIGNIN_PLATFORMS[i]));
+		if (!p)
+			continue;
+		auto &o = t.pf[i];
+		o.login = st::str(p.get(), "login");
+		o.on = !o.login.empty() || !st::str(p.get(), "user_id").empty();
+		o.user_id = st::str(p.get(), "user_id");
+		o.name = st::str(p.get(), "name");
+		o.products = st::str(p.get(), "products");
+	}
+	return t;
+}
+
+void ask_sign_out(const std::string &platform)
+{
+	if (!other_loaded())
+		return;
+	st::Data q = st::data_new();
+	obs_data_set_string(q.get(), "do", "sign_out");
+	obs_data_set_string(q.get(), "platform", platform.c_str());
+	ask_one(other_name(), "signin", obs_data_get_json(q.get()));
+}
+
+void add_broadcast_listener(std::function<void(const std::string &, const std::string &)> fn)
+{
+	std::lock_guard<std::mutex> g(g_listen_mu);
+	g_listeners.push_back(std::move(fn));
+}
+
 void account_unload()
 {
 	signal_handler_t *sh = obs_get_signal_handler();
@@ -245,6 +339,8 @@ void account_unload()
 	g_connected = false;
 	g_provider = nullptr;
 	g_on_broadcast = nullptr;
+	std::lock_guard<std::mutex> g(g_listen_mu);
+	g_listeners.clear();
 }
 
 } // namespace ov
