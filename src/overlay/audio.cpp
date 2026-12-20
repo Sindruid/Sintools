@@ -221,8 +221,11 @@ std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, int r
 		return nullptr;
 	ComInit com;
 	Com<ISpVoice> v;
-	if (FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, (void **)&v)))
+	HRESULT made = CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, (void **)&v);
+	if (FAILED(made)) {
+		st::warn("alerts: Windows speech couldn't start (0x%08lx), so the voice is silent", (unsigned long)made);
 		return nullptr;
+	}
 	if (!voice.isEmpty())
 		each_voice([&](const QString &name, ISpObjectToken *tok) {
 			if (name != voice)
@@ -252,8 +255,10 @@ std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, int r
 	// SPF_IS_NOT_XML: a viewer's "<volume level=...>" is read, not obeyed
 	HRESULT hr = v->Speak(w.c_str(), SPF_IS_NOT_XML | SPF_PURGEBEFORESPEAK, nullptr);
 	v->SetOutput(nullptr, FALSE);
-	if (FAILED(hr))
+	if (FAILED(hr)) {
+		st::warn("alerts: the voice couldn't speak (0x%08lx)", (unsigned long)hr);
 		return nullptr;
+	}
 	STATSTG stat = {};
 	if (FAILED(mem->Stat(&stat, STATFLAG_NONAME)))
 		return nullptr;
@@ -262,8 +267,10 @@ std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, int r
 	mem->Seek(zero, STREAM_SEEK_SET, nullptr);
 	std::vector<int16_t> s(bytes / 2);
 	ULONG got = 0;
-	if (s.empty() || FAILED(mem->Read(s.data(), (ULONG)(s.size() * 2), &got)))
+	if (s.empty() || FAILED(mem->Read(s.data(), (ULONG)(s.size() * 2), &got))) {
+		st::warn("alerts: the voice made no sound");
 		return nullptr;
+	}
 	s.resize(got / 2);
 	auto pcm = std::make_shared<Pcm>();
 	pcm->rate = 48000;

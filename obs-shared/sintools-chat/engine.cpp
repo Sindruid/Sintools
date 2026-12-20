@@ -28,6 +28,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <future>
 #include <map>
@@ -65,8 +66,29 @@ struct Cfg {
 	QString channel, kick; // as typed ("" = the signed-in channel)
 	bool twitch_on = true, kick_on = true, youtube = true, test = false, follow = true;
 	int width = 440, height = 720;
-	ChatLook look;
+	int scale = 100; // % ("chat_scale"): the whole chat bigger or smaller, inside the same width and height
+	ChatLook look;   // (already scaled)
 };
+
+// "chat_scale" as a source has it: 0 (no value yet, raw settings) is 100
+int chat_scale_of(obs_data_t *s)
+{
+	long long v = s ? obs_data_get_int(s, "chat_scale") : 0;
+	return v <= 0 ? 100 : (int)std::clamp<long long>(v, 25, 400);
+}
+
+// the look drawn `scale`% as big: its text and the px around it (the margins at the source's edges stay)
+void scale_look(ChatLook &L, int scale)
+{
+	if (scale == 100)
+		return;
+	auto k = [scale](int v) { return (int)std::lround(v * scale / 100.0); };
+	L.size = std::max(4, k(L.size));
+	L.outline = k(L.outline);
+	L.radius = k(L.radius);
+	L.padding = k(L.padding);
+	L.gap = k(L.gap);
+}
 
 Cfg read_cfg(obs_data_t *s)
 {
@@ -83,6 +105,8 @@ Cfg read_cfg(obs_data_t *s)
 	c.look = c.follow ? shared_look() : ChatLook::defaults();
 	if (!c.follow)
 		c.look.read(s);
+	c.scale = chat_scale_of(s);
+	scale_look(c.look, c.scale);
 	return c;
 }
 
@@ -98,6 +122,7 @@ void defaults(obs_data_t *s, bool legacy)
 	obs_data_set_default_bool(s, "follow", !legacy);
 	obs_data_set_default_int(s, "width", legacy ? 450 : 440);
 	obs_data_set_default_int(s, "height", legacy ? 700 : 720);
+	obs_data_set_default_int(s, "chat_scale", 100);
 	if (legacy) { // OBSPETS Chat's old defaults: its look was its own
 		obs_data_set_default_string(s, "theme", "custom");
 		obs_data_set_default_int(s, "size", 24);
@@ -1545,6 +1570,8 @@ struct ChatSrc {
 		obs_property_set_long_description(yt, "Your own YouTube live chat, which Sintools or OBSPETS reads while you're live.");
 		obs_properties_add_int(p, "width", "Width", 100, 8192, 10);
 		obs_properties_add_int(p, "height", "Height", 50, 8192, 10);
+		obs_property_t *sc = obs_properties_add_int_slider(p, "chat_scale", "Scale (%)", 25, 400, 5);
+		obs_property_set_long_description(sc, "The whole chat bigger or smaller (text, emotes, badges, boxes), in the same width and height. 100% is as the look draws it.");
 		obs_properties_add_bool(p, "test", "Made-up chat (for placing it and trying looks)");
 
 		obs_property_t *fo = obs_properties_add_bool(p, "follow", "Use the shared look");
@@ -1945,7 +1972,10 @@ std::string chat_sources_json()
 			      {"follow", follow},
 			      {"active", obs_source_active(src)},
 			      {"showing", obs_source_showing(src)},
-			      {"status", QString::fromStdString(status.count(src) ? status[src] : std::string())}};
+			      {"status", QString::fromStdString(status.count(src) ? status[src] : std::string())},
+			      {"width", (qint64)obs_data_get_int(s.get(), "width")},
+			      {"height", (qint64)obs_data_get_int(s.get(), "height")},
+			      {"scale", chat_scale_of(s.get())}};
 		if (!follow)
 			o.insert("look", jobj(own_look(src).json()));
 		arr.append(o);
@@ -1966,6 +1996,27 @@ bool patch_source_look(const std::string &name, const std::string &patch)
 		L.read(p.get());
 		st::Data d = st::data_new();
 		L.write(d.get());
+		obs_source_update(src, d.get());
+	}
+	obs_source_release(src);
+	return ok;
+}
+
+bool patch_source_size(const std::string &name, const std::string &patch)
+{
+	obs_source_t *src = chat_by_name(name);
+	if (!src)
+		return false;
+	st::Data p = st::data_json(patch);
+	bool ok = (bool)p;
+	if (ok) {
+		st::Data d = st::data_new();
+		if (obs_data_has_user_value(p.get(), "width"))
+			obs_data_set_int(d.get(), "width", std::clamp<long long>(obs_data_get_int(p.get(), "width"), 100, 8192));
+		if (obs_data_has_user_value(p.get(), "height"))
+			obs_data_set_int(d.get(), "height", std::clamp<long long>(obs_data_get_int(p.get(), "height"), 50, 8192));
+		if (obs_data_has_user_value(p.get(), "scale"))
+			obs_data_set_int(d.get(), "chat_scale", std::clamp<long long>(obs_data_get_int(p.get(), "scale"), 25, 400));
 		obs_source_update(src, d.get());
 	}
 	obs_source_release(src);

@@ -91,9 +91,10 @@ std::string alert_kinds_json(); // ALERT_KINDS for the page
 // Merges `patch` (values checked). Saves, and every Sintools Alerts source reads it again.
 bool alerts_patch(const std::string &patch);
 bool alerts_reset(const std::string &part); // "all" (and the uploaded files go), "paper", "onyx"
-// Saves an uploaded file as `kind`'s sound or image (the one before goes). -> its name, "" if not.
+// Saves an uploaded file as `kind`'s sound or image (the one before goes, unless another alert has
+// it too). `label`: the file's own name, shown for a sound. -> the saved name, "" if not.
 std::string alerts_save_file(const std::string &kind, const std::string &slot, const std::string &ext,
-			     const std::string &bytes);
+			     const std::string &bytes, const std::string &label = "");
 // The kind's picture or sound from a link (https): the file itself, or the picture, video or sound a
 // page shares (its og: tags: GIPHY, Imgur, ...). At most 24 MB. Blocks (the page server's thread).
 // "" when it's saved, else what went wrong, for the page.

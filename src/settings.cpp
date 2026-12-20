@@ -217,6 +217,7 @@ std::vector<std::vector<Key>> &alert_event_keys()
 			{"text", TEXT, keep(jstr(k.text)), 0, 200, "line"},           // the line under the name
 			{"seal", TEXT, keep(jstr(k.seal)), 0, 24, "line"},            // Paper's seal (6 letters)
 			{"sound", TEXT, "\"\"", 0, 80, "file"},                       // "" the look's, "none", or uploaded
+			{"soundName", TEXT, "\"\"", 0, 80, "line"},                  // the uploaded sound's own file name (shown)
 			{"volume", INT, "100", 0, 200, nullptr},                      // % of the alerts' volume
 			{"hold", NUM, "0", 0, 60, nullptr},                           // s (0 = the alerts' own)
 			{"msg", BOOL, "true", 0, 0, nullptr},                         // the viewer's message
@@ -800,10 +801,50 @@ std::string alert_kinds_json()
 	return out + "]";
 }
 
+// The sounds that come with Sintools, offered for any alert ("builtin-<id>" in its "sound"). Their
+// files are in the plugin's data/sounds/alerts/ and are never deleted. Sources: audio/SOURCES.md.
+const struct BuiltinSound {
+	const char *id, *label;
+} BUILTIN_SOUNDS[] = {
+	{"builtin-chime", "Chime"},
+	{"builtin-musicbox", "Music box"},
+	{"builtin-musicbox-low", "Music box (low)"},
+	{"builtin-kalimba", "Kalimba"},
+	{"builtin-ringtone", "Xylophone"},
+	{"builtin-flute", "Flute"},
+	{"builtin-levelup", "Level up"},
+};
+
+bool is_builtin_sound(const std::string &name)
+{
+	for (const auto &b : BUILTIN_SOUNDS)
+		if (name == b.id)
+			return true;
+	return false;
+}
+
+std::string alert_sounds_json()
+{
+	std::string out = "[";
+	for (const auto &b : BUILTIN_SOUNDS)
+		out += std::string(out.size() > 1 ? "," : "") + "{\"id\":" + jstr(b.id) + ",\"label\":" + jstr(b.label) + "}";
+	return out + "]";
+}
+
 std::string alert_file_path(const std::string &name)
 {
+	if (is_builtin_sound(name))
+		return module_data_path(("sounds/alerts/" + name.substr(8) + ".wav").c_str());
 	return alert_file_name_ok(name) && name != "none" ? config_path(("alerts/" + name).c_str()) : "";
 }
+
+namespace {
+// an uploaded file's path, to delete it ("" for a built-in sound, "" or "none")
+std::string uploaded_file_path(const std::string &name)
+{
+	return is_builtin_sound(name) ? "" : alert_file_path(name);
+}
+} // namespace
 
 bool alerts_patch(const std::string &patch)
 {
@@ -830,6 +871,7 @@ bool alerts_patch(const std::string &patch)
 			changed = true;
 		}
 		Data evin(obs_data_get_obj(p.get(), "ev"));
+		std::vector<std::string> dropped;
 		if (evin) {
 			Data ev(obs_data_get_obj(a.get(), "ev"));
 			if (!ev)
@@ -845,14 +887,23 @@ bool alerts_patch(const std::string &patch)
 				std::string old_sound = str(cur.get(), "sound"), old_image = str(cur.get(), "image");
 				if (keys_patch(cur.get(), keys[i].data(), keys[i].size(), in.get()) == "{}")
 					continue;
-				// a file the page no longer uses goes
 				for (auto [slot, old] : {std::pair<const char *, std::string>{"sound", old_sound}, {"image", old_image}})
-					if (str(cur.get(), slot) != old && !alert_file_path(old).empty())
-						os_unlink(alert_file_path(old).c_str());
+					if (str(cur.get(), slot) != old && !uploaded_file_path(old).empty())
+						dropped.push_back(old);
 				obs_data_set_obj(ev.get(), ALERT_KINDS[i].id, cur.get());
 				changed = true;
 			}
 			obs_data_set_obj(a.get(), "ev", ev.get());
+			// a file no alert uses any more goes (one sound can be several alerts')
+			for (const std::string &f : dropped) {
+				bool used = false;
+				for (size_t i = 0; i < ALERT_KIND_COUNT && !used; i++) {
+					Data one(obs_data_get_obj(ev.get(), ALERT_KINDS[i].id));
+					used = one && (str(one.get(), "sound") == f || str(one.get(), "image") == f);
+				}
+				if (!used)
+					os_unlink(uploaded_file_path(f).c_str());
+			}
 		}
 		if (changed) {
 			obs_data_set_obj(saved.get(), "alerts", a.get());
@@ -875,7 +926,7 @@ bool alerts_reset(const std::string &part)
 				for (const char *slot : {"sound", "image"}) {
 					std::string f = alert_file_locked(ALERT_KINDS[i].id, slot);
 					if (!f.empty())
-						os_unlink(alert_file_path(f).c_str());
+						os_unlink(uploaded_file_path(f).c_str()); // (a shared one: the second try finds it gone)
 				}
 			a = data_new();
 			obs_data_set_bool(a.get(), "imported", true);
@@ -893,7 +944,7 @@ bool alerts_reset(const std::string &part)
 }
 
 std::string alerts_save_file(const std::string &kind, const std::string &slot, const std::string &ext,
-			     const std::string &bytes)
+			     const std::string &bytes, const std::string &label)
 {
 	if (!alert_kind(kind) || (slot != "sound" && slot != "image"))
 		return "";
@@ -915,7 +966,15 @@ std::string alerts_save_file(const std::string &kind, const std::string &slot, c
 		}
 	}
 	// (through the patch: the old file goes, and the sources hear of it)
-	alerts_patch("{\"ev\":{" + jstr(kind) + ":{" + jstr(slot) + ":" + jstr(name) + "}}}");
+	std::string shown = clean_line(label);
+	if (shown.size() > 80) { // (at a letter's start, so the UTF-8 stays whole)
+		size_t n = 80;
+		while (n > 0 && ((unsigned char)shown[n] & 0xC0) == 0x80)
+			n--;
+		shown.resize(n);
+	}
+	alerts_patch("{\"ev\":{" + jstr(kind) + ":{" + jstr(slot) + ":" + jstr(name) +
+		     (slot == "sound" ? ",\"soundName\":" + jstr(shown) : std::string()) + "}}}");
 	return name;
 }
 
@@ -1044,7 +1103,8 @@ std::string alerts_from_link(const std::string &kind, const std::string &slot, c
 	if (ext.empty())
 		return slot == "image" ? "That isn't a picture or video Sintools can read (PNG, JPEG, GIF, WebP, WebM or MP4)."
 				       : "That isn't a sound this PC can play (WAV, MP3, M4A, FLAC or Ogg).";
-	if (alerts_save_file(kind, slot, ext, bytes).empty())
+	std::string label = QUrl(QString::fromStdString(url)).fileName().toStdString();
+	if (alerts_save_file(kind, slot, ext, bytes, label).empty())
 		return "Couldn't save that file.";
 	info("alerts: took the %s %s from a link", kind.c_str(), slot.c_str());
 	return "";
@@ -1175,7 +1235,7 @@ HttpResp settings_api(const HttpReq &r)
 				 ",\"screenChat\":" + screen_chat_json() + ",\"overlay\":" + overlay_json() +
 				 ",\"chatLook\":" + chat_look_state() +
 				 ",\"alerts\":" + alerts_json() + ",\"alertLooks\":" + ov::alert_looks_json() +
-				 ",\"alertKinds\":" + alert_kinds_json() +
+				 ",\"alertKinds\":" + alert_kinds_json() + ",\"alertSounds\":" + alert_sounds_json() +
 				 ",\"voices\":" + ov::tts_voices_json() + ",\"activity\":" + act::page_json() +
 				 ",\"activityKinds\":" + act::page_kinds_json() + ",\"goals\":" + goals::page_json() +
 				 ",\"tips\":" + tips::page_json() + "}");
@@ -1206,6 +1266,12 @@ HttpResp settings_api(const HttpReq &r)
 			return json_resp("{\"error\":\"Couldn't draw the chat.\"}", 500);
 		return json_resp("{\"png\":" + jstr(QByteArray::fromStdString(png).toBase64().toStdString()) +
 				 ",\"pending\":" + (pending ? "true" : "false") + "}");
+	}
+	if (p == "/settings/api/alerts/audio") { // GET: is the alerts' sound heard; POST ?fix=monitor|unmute|track
+		std::string fix = r.method == "POST" ? r.q("fix") : "";
+		if (!fix.empty() && fix != "monitor" && fix != "unmute" && fix != "track")
+			return json_resp("{\"error\":\"unknown fix\"}", 400);
+		return json_resp(ov::alert_audio_json(fix));
 	}
 	if (p == "/settings/api/directmic" && r.method == "GET") // Direct Mic's live state (directmic/)
 		return json_resp(dm::status_json());
@@ -1240,9 +1306,10 @@ HttpResp settings_api(const HttpReq &r)
 	}
 	if (r.method != "POST")
 		return json_resp("{\"error\":\"method\"}", 405);
-	if (p == "/settings/api/chatlook" && !r.q("src").empty()) { // ?src=<a chat with its own look>[&do=share|follow]
+	if (p == "/settings/api/chatlook" && !r.q("src").empty()) { // ?src=<a chat with its own look>[&do=share|follow|size]
 		std::string src = r.q("src"), what = r.q("do");
-		bool ok = what == "share"    ? ov::source_follow(src, true)
+		bool ok = what == "size"     ? ov::patch_source_size(src, r.body) // (any chat: {width, height, scale})
+			  : what == "share"  ? ov::source_follow(src, true)
 			  : what == "follow" ? ov::source_follow(src, false)
 			  : r.body == "reset" ? ov::reset_source_look(src)
 					      : ov::patch_source_look(src, r.body);
@@ -1313,13 +1380,13 @@ HttpResp settings_api(const HttpReq &r)
 			return json_resp("{\"error\":\"unknown\"}", 404);
 		return json_resp("{\"ok\":true,\"alerts\":" + alerts_json() + "}");
 	}
-	if (p == "/settings/api/alerts/file") { // ?kind=&slot=sound|image, the file as the body
+	if (p == "/settings/api/alerts/file") { // ?kind=&slot=sound|image&name=<its own file name>, the file as the body
 		std::string slot = r.q("slot"), ext = ov::alert_file_ext(slot == "image", r.body);
 		if (ext.empty())
 			return json_resp(slot == "image" ? "{\"error\":\"That isn't a picture or video Sintools can read (PNG, JPEG, GIF, WebP, WebM or MP4).\"}"
 							 : "{\"error\":\"That isn't a sound this PC can play (WAV, MP3, M4A, FLAC or Ogg).\"}",
 					 400);
-		if (alerts_save_file(r.q("kind"), slot, ext, r.body).empty())
+		if (alerts_save_file(r.q("kind"), slot, ext, r.body, r.q("name")).empty())
 			return json_resp("{\"error\":\"Couldn't save that file.\"}", 500);
 		return json_resp("{\"ok\":true,\"alerts\":" + alerts_json() + "}");
 	}

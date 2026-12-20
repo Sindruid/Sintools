@@ -55,7 +55,7 @@
 		</div>
 		<div class="set">
 			<div class="set-name">Place it</div>
-			<div class="set-hint">Drag to move, drag the corner to scale, right-click for more.</div>
+			<div class="set-hint">Drag to move, drag the corner to scale, right-click for more. Its chat's shape, size and scale: Chat look, <b>Size</b>.</div>
 			<div class="ctl"><button type="button" class="small primary" data-so="move">Move and scale</button><button type="button" class="small" data-so="center" title="Back to the right of your main screen">Reset place</button></div>
 		</div>
 		<div class="set">
@@ -121,7 +121,7 @@
 
 	function show() {
 		if (!s) return;
-		const failed = s.capture === 'failed';
+		const failed = s.capture === 'failed', black = s.capture === 'black';
 		el('on').checked = !!s.on;
 		el('onHint').textContent = !s.on ? ''
 			: s.moderating ? 'Moderating: click a message.'
@@ -129,10 +129,11 @@
 			: 'Drag it into place, then click Done.';
 		el('hideCapture').checked = !!s.hideCapture;
 		el('capHint').textContent = failed
-			? "Windows couldn't hide it. Needs Windows 10 (2004) or newer."
+			? "Windows couldn't hide it, so Display Capture shows it. See OBS's log."
+			: black ? 'This Windows is older than 10 (2004), so captures show a black box where it is.'
 			: s.hideCapture ? 'Captures and screen shares can\'t see it.'
 			: 'Display Capture will show it on stream.';
-		el('capHint').classList.toggle('warn', failed);
+		el('capHint').classList.toggle('warn', failed || black);
 		el('move').textContent = s.on && !s.locked ? 'Done' : 'Move and scale';
 		hotkeys();
 		el('moderating').textContent = s.moderating ? 'Stop moderating' : 'Moderate';

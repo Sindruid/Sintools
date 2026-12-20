@@ -34,6 +34,7 @@
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <graphics/vec4.h>
+#include <util/config-file.h>
 #include <util/platform.h>
 
 #include <QBuffer>
@@ -48,11 +49,14 @@
 #include <QTimer>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <map>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace ov {
@@ -402,35 +406,100 @@ Alert sample_of(const QString &kind)
 
 // ------------------------------------------------------------------ the sound
 
+// The sound goes to OBS in real time, a little ahead, not all at once. All at once reaches the
+// stream fine (OBS goes by the timestamps), but OBS's monitoring on Windows writes each piece
+// straight into the device's buffer (about 1 s) and resets the device when one doesn't fit, so in
+// the headphones a longer sound, such as a voice, was cut up or lost. One thread feeds every source.
+struct FeedJob {
+	obs_weak_source_t *src; // (a reference of its own)
+	std::shared_ptr<Pcm> pcm;
+	float gain;
+	uint64_t t0;    // when its first frame plays (ns)
+	size_t off = 0; // frames sent so far
+};
+
+const uint64_t FEED_AHEAD = 100000000; // ns: how far ahead of now a piece is sent
+const size_t FEED_CHUNK = 1024;        // frames a piece
+
+std::mutex feed_mu;
+std::condition_variable feed_cv;
+std::vector<FeedJob> feed_jobs; // (feed_mu) in the order they were played
+std::thread feed_thread;
+bool feed_quit = false; // (feed_mu)
+
+// Sends the job's pieces that are due by `until`. -> true when it's all sent (or its source is gone).
+bool feed_some(FeedJob &j, uint64_t until)
+{
+	obs_source_t *src = obs_weak_source_get_source(j.src);
+	if (!src)
+		return true;
+	const Pcm &pcm = *j.pcm;
+	obs_source_audio a = {};
+	a.speakers = SPEAKERS_STEREO;
+	a.format = AUDIO_FORMAT_FLOAT_PLANAR;
+	a.samples_per_sec = pcm.rate;
+	float l[FEED_CHUNK], r[FEED_CHUNK];
+	while (j.off < pcm.l.size()) {
+		uint64_t ts = j.t0 + (uint64_t)j.off * 1000000000ull / pcm.rate;
+		if (ts > until)
+			break;
+		size_t n = std::min(FEED_CHUNK, pcm.l.size() - j.off);
+		for (size_t i = 0; i < n; i++) {
+			l[i] = std::clamp(pcm.l[j.off + i] * j.gain, -1.f, 1.f);
+			r[i] = std::clamp(pcm.r[j.off + i] * j.gain, -1.f, 1.f);
+		}
+		a.data[0] = reinterpret_cast<const uint8_t *>(l);
+		a.data[1] = reinterpret_cast<const uint8_t *>(r);
+		a.frames = (uint32_t)n;
+		a.timestamp = ts;
+		obs_source_output_audio(src, &a);
+		j.off += n;
+	}
+	obs_source_release(src);
+	return j.off >= pcm.l.size();
+}
+
+void feed_loop()
+{
+	std::unique_lock<std::mutex> lk(feed_mu);
+	while (!feed_quit) {
+		if (feed_jobs.empty()) {
+			feed_cv.wait(lk);
+			continue;
+		}
+		uint64_t until = os_gettime_ns() + FEED_AHEAD;
+		for (size_t i = 0; i < feed_jobs.size();) {
+			if (feed_some(feed_jobs[i], until)) {
+				obs_weak_source_release(feed_jobs[i].src);
+				feed_jobs.erase(feed_jobs.begin() + (std::ptrdiff_t)i);
+			} else {
+				i++;
+			}
+		}
+		feed_cv.wait_for(lk, std::chrono::milliseconds(10));
+	}
+	for (auto &j : feed_jobs)
+		obs_weak_source_release(j.src);
+	feed_jobs.clear();
+}
+
 // Plays `pcm` on the source at `gain`, starting at `*end_ns` if that's later than now (so a voice
 // follows the sound); moves `*end_ns` to where it ends.
 void play(obs_source_t *src, const Pcm &pcm, double gain, uint64_t *end_ns)
 {
 	if (pcm.l.empty() || gain <= 0)
 		return;
-	obs_source_audio a = {};
-	a.speakers = SPEAKERS_STEREO;
-	a.format = AUDIO_FORMAT_FLOAT_PLANAR;
-	a.samples_per_sec = pcm.rate;
 	uint64_t now = os_gettime_ns();
 	uint64_t t0 = end_ns && *end_ns > now && *end_ns - now < 30000000000ull ? *end_ns : now;
-	const size_t CHUNK = 1024;
-	std::vector<float> l(CHUNK), r(CHUNK);
-	float g = (float)gain;
-	for (size_t off = 0; off < pcm.l.size(); off += CHUNK) {
-		size_t n = std::min(CHUNK, pcm.l.size() - off);
-		for (size_t i = 0; i < n; i++) {
-			l[i] = std::clamp(pcm.l[off + i] * g, -1.f, 1.f);
-			r[i] = std::clamp(pcm.r[off + i] * g, -1.f, 1.f);
-		}
-		a.data[0] = reinterpret_cast<const uint8_t *>(l.data());
-		a.data[1] = reinterpret_cast<const uint8_t *>(r.data());
-		a.frames = (uint32_t)n;
-		a.timestamp = t0 + (uint64_t)off * 1000000000ull / pcm.rate;
-		obs_source_output_audio(src, &a);
-	}
 	if (end_ns)
 		*end_ns = t0 + (uint64_t)pcm.l.size() * 1000000000ull / pcm.rate;
+	std::lock_guard<std::mutex> g(feed_mu);
+	if (feed_quit)
+		return;
+	feed_jobs.push_back({obs_source_get_weak_source(src), std::make_shared<Pcm>(pcm), (float)gain, t0});
+	if (!feed_thread.joinable())
+		feed_thread = std::thread(feed_loop);
+	feed_cv.notify_one();
 }
 
 // ------------------------------------------------------------------ the pet (OBSPETS)
@@ -853,12 +922,22 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			st::info("overlays: the pet answers this %s, so the alert plays no sound", a.kind.toUtf8().constData());
 		if (obs_source_t *s = obs_weak_source_get_source(weak)) {
 			audio_end = 0;
-			if (pcm && !pet)
+			if (pcm && !pet) {
 				play(s, *pcm, cfg.a.volume * e.volume, &audio_end);
+				st::info("alerts: '%s' plays its %s sound (%.2f s at %.0f%%)", obs_source_get_name(s),
+					 a.kind.toUtf8().constData(), pcm->seconds(), cfg.a.volume * e.volume * 100);
+			} else if (!pet) {
+				st::info("alerts: '%s' plays no sound for this %s (%s)", obs_source_get_name(s),
+					 a.kind.toUtf8().constData(),
+					 !cfg.a.sound ? "alert sounds are off" : path.isEmpty() ? "set to none" : "its file couldn't be read");
+			}
 			obs_source_release(s);
 		}
 		if (e.tts && !a.blocked && !t.msg.isEmpty())
 			speak(id, (cfg.a.tts_name ? a.name + ": " : QString()) + t.msg.left(cfg.a.tts_max));
+		else if (e.tts)
+			st::info("alerts: nothing to read out for this %s (%s)", a.kind.toUtf8().constData(),
+				 a.blocked ? "a blocked word" : "no message shown");
 
 		double stay = (e.hold > 0 ? e.hold : cfg.a.hold) + std::min(4.0, t.msg.size() / 30.0);
 		stay = std::max(stay, std::min(30.0, video_ms_ / 1000.0)); // (a video plays to its end)
@@ -875,8 +954,12 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			auto pcm = tts_render(text, voice, rate);
 			cp::post_ui([w, pcm, id, g] {
 				auto u = w.lock();
-				if (u && pcm && u->gen == g && u->show_id == id)
+				if (!u || !pcm)
+					return;
+				if (u->gen == g && u->show_id == id)
 					u->play_voice(*pcm);
+				else
+					st::info("alerts: the voice was ready after its alert had gone, so it isn't played");
 			});
 		});
 	}
@@ -887,6 +970,8 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		if (!s)
 			return;
 		play(s, pcm, cfg.a.tts_volume, &audio_end);
+		st::info("alerts: '%s' reads out the message (%.2f s at %.0f%%)", obs_source_get_name(s), pcm.seconds(),
+			 cfg.a.tts_volume * 100);
 		obs_source_release(s);
 		uint64_t left_ms = audio_end > os_gettime_ns() ? (audio_end - os_gettime_ns()) / 1000000 : 0;
 		keep_until = gfx::now_ms() + left_ms + 600;
@@ -1727,6 +1812,79 @@ void alerts_set_look(bool onyx)
 	});
 }
 
+// ------------------------------------------------------------------ is the sound heard?
+
+namespace {
+// The audio track (1-6) the stream uses: Advanced output's "Audio Track", else track 1.
+int stream_track()
+{
+	config_t *c = obs_frontend_get_profile_config();
+	if (!c)
+		return 1;
+	const char *mode = config_get_string(c, "Output", "Mode");
+	if (mode && strcmp(mode, "Advanced") == 0) {
+		int t = (int)config_get_int(c, "AdvOut", "TrackIndex");
+		return t >= 1 && t <= MAX_AUDIO_MIXES ? t : 1;
+	}
+	return 1;
+}
+
+struct AudioTask {
+	std::string fix; // "" (only look), "monitor", "unmute", "track"
+	std::string json;
+};
+
+void audio_on_ui(void *p)
+{
+	auto *t = static_cast<AudioTask *>(p);
+	int track = stream_track();
+	QJsonArray srcs;
+	for (obs_source_t *s : alert_sources()) {
+		const char *name = obs_source_get_name(s);
+		if (t->fix == "monitor" && obs_source_get_monitoring_type(s) != OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT) {
+			obs_source_set_monitoring_type(s, OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT);
+			st::info("alerts: '%s' monitored (Monitor and Output), from the settings page", name);
+		} else if (t->fix == "unmute") {
+			if (obs_source_muted(s))
+				obs_source_set_muted(s, false);
+			if (obs_source_get_volume(s) < 0.001f)
+				obs_source_set_volume(s, 1.f);
+			st::info("alerts: '%s' unmuted, from the settings page", name);
+		} else if (t->fix == "track" && !(obs_source_get_audio_mixers(s) & (1u << (track - 1)))) {
+			obs_source_set_audio_mixers(s, obs_source_get_audio_mixers(s) | (1u << (track - 1)));
+			st::info("alerts: '%s' on track %d (the stream's), from the settings page", name, track);
+		}
+		obs_monitoring_type m = obs_source_get_monitoring_type(s);
+		QJsonObject o;
+		o["name"] = QString::fromUtf8(name);
+		o["live"] = obs_source_active(s); // (in the program scene: only then is it in the stream's mix)
+		o["muted"] = obs_source_muted(s);
+		o["volume"] = (double)obs_source_get_volume(s);
+		o["monitor"] = m == OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT ? "both"
+			       : m == OBS_MONITORING_TYPE_MONITOR_ONLY    ? "me"
+									  : "off";
+		o["onTrack"] = (obs_source_get_audio_mixers(s) & (1u << (track - 1))) != 0;
+		srcs.append(o);
+		obs_source_release(s);
+	}
+	const char *dev_name = nullptr, *dev_id = nullptr;
+	obs_get_audio_monitoring_device(&dev_name, &dev_id);
+	QJsonObject j;
+	j["sources"] = srcs;
+	j["track"] = track;
+	j["device"] = QString::fromUtf8(dev_id && strcmp(dev_id, "default") != 0 && dev_name ? dev_name : "Default");
+	j["streaming"] = obs_frontend_streaming_active();
+	t->json = QJsonDocument(j).toJson(QJsonDocument::Compact).toStdString();
+}
+} // namespace
+
+std::string alert_audio_json(const std::string &fix)
+{
+	AudioTask t{fix, {}};
+	obs_queue_task(OBS_TASK_UI, audio_on_ui, &t, true);
+	return t.json.empty() ? "{\"sources\":[]}" : t.json;
+}
+
 std::string alert_preview_png(bool onyx, const std::string &kind, int w, int h)
 {
 	if (w < 300 || h < 100) {
@@ -1787,6 +1945,17 @@ std::string alert_file_ext(bool image, const std::string &bytes)
 	if (r.read().isNull())
 		return "";
 	return fmt == "png" ? "png" : fmt == "jpeg" || fmt == "jpg" ? "jpg" : fmt == "gif" ? "gif" : fmt == "webp" ? "webp" : "";
+}
+
+void alert_audio_stop()
+{
+	{
+		std::lock_guard<std::mutex> g(feed_mu);
+		feed_quit = true;
+	}
+	feed_cv.notify_all();
+	if (feed_thread.joinable())
+		feed_thread.join();
 }
 
 bool alerts_do(const std::string &what, const std::string &kind)

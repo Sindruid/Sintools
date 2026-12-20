@@ -260,9 +260,10 @@
 				</div>
 				<div class="seg tabs" id="clTabs" role="tablist" aria-label="Chat look settings">
 					<button type="button" role="tab" data-tab="look">Look</button>
+					<button type="button" role="tab" data-tab="size">Size</button>
 					<button type="button" role="tab" data-tab="names">Names and badges</button>
 					<button type="button" role="tab" data-tab="msgs">Messages</button>
-					<button type="button" role="tab" data-tab="screen">On screen</button>
+					<button type="button" role="tab" data-tab="screen">Layout</button>
 					<button type="button" role="tab" data-tab="filters">Filters</button>
 				</div>
 				<div id="clRows"></div>
@@ -378,11 +379,13 @@
 					<button type="button" class="small primary" id="alTestPrev">Test on stream</button>
 				</div>
 				<div class="al-prev-img"><img id="alPrev" alt="The alert as it looks once it has come in"></div>
+				<div class="al-audio" id="alAudio" aria-live="polite" hidden></div>
 			</div>
 
 			<div class="seg tabs" id="alTabs" role="tablist" aria-label="Alert settings">
 				<button type="button" role="tab" data-tab="events">Alerts</button>
 				<button type="button" role="tab" data-tab="look">Look</button>
+					<button type="button" role="tab" data-tab="size">Size</button>
 				<button type="button" role="tab" data-tab="sound">Sound and voice</button>
 				<button type="button" role="tab" data-tab="rules">Timing and filters</button>
 				<button type="button" role="tab" data-tab="tips">Tips and donations</button>
@@ -398,7 +401,7 @@
 			</div>
 
 			<div data-alpane="events">
-				<p class="muted small pane-intro">Each kind of alert: on or off, what it says, its sound, picture and voice. Follows, redemptions, hype trains, power-ups, charity and shoutouts need the Twitch sign-in; Kick follows need the Kick sign-in.</p>
+				<p class="muted small pane-intro">Each kind of alert: on or off, what it says, its sound, picture and voice. Pick a sound in its row, or drop a sound file (or a picture) on it. Follows, redemptions, hype trains, power-ups, charity and shoutouts need the Twitch sign-in; Kick follows need the Kick sign-in.</p>
 				<div id="alEvents"></div>
 			</div>
 
@@ -464,8 +467,8 @@
 			<div data-alpane="sound">
 				<div class="set" data-al="sound">
 					<div class="set-name">Alert sounds</div>
-					<div class="set-hint">On this source's own fader in the Audio Mixer. Each alert's sound is set under Alerts.</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Alert sounds"><span class="toggle-track"></span></label></div>
+					<div class="set-hint">On this source's own fader in the Audio Mixer. Each alert has its own sound: pick them in the Alerts tab.</div>
+					<div class="ctl"><button type="button" class="small" data-go-tab="events">Edit sounds</button><label class="toggle"><input type="checkbox" aria-label="Alert sounds"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-al="volume">
 					<div class="set-name">Volume</div>
@@ -479,8 +482,8 @@
 				</div>
 				<div class="set" data-al="ttsVoice">
 					<div class="set-name">Voice</div>
-					<div class="set-hint" id="alVoiceHint">Reads out the messages of the alerts with <b>Read it out</b> on, after the sound. A Windows voice: add more in Windows Settings → Time &amp; language → Speech.</div>
-					<div class="ctl"><select aria-label="Voice"></select></div>
+					<div class="set-hint"><span class="al-tts-count" id="alTtsCount"></span> <span id="alVoiceHint">Reads out the messages of the alerts with <b>Read it out</b> on (under <b>Edit</b> in the Alerts tab), after the sound. A Windows voice: add more in Windows Settings → Time &amp; language → Speech.</span></div>
+					<div class="ctl"><button type="button" class="small" data-go-tab="events">Choose alerts</button><select aria-label="Voice"></select></div>
 				</div>
 				<div class="set" data-al="ttsRate">
 					<div class="set-name">Voice speed</div>
@@ -564,6 +567,7 @@
 				<button type="button" role="tab" data-tab="events">Events</button>
 				<button type="button" role="tab" data-tab="feed">Feed</button>
 				<button type="button" role="tab" data-tab="look">Look</button>
+					<button type="button" role="tab" data-tab="size">Size</button>
 				<button type="button" role="tab" data-tab="sound">Sound</button>
 			</div>
 
@@ -736,6 +740,7 @@
 					<button type="button" role="tab" data-tab="count">What counts</button>
 					<button type="button" role="tab" data-tab="goal">Goal</button>
 					<button type="button" role="tab" data-tab="look">Look</button>
+					<button type="button" role="tab" data-tab="size">Size</button>
 					<button type="button" role="tab" data-tab="text">Text</button>
 					<button type="button" role="tab" data-tab="motion">Motion and sound</button>
 				</div>

@@ -39,6 +39,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QWindow>
 
 #include <windows.h>
 
@@ -369,6 +370,28 @@ void src_set(const char *key, bool v)
 	}
 }
 
+// its chat's size keys (width, height, chat_scale): 0 when it has none yet
+long long src_int(const char *key)
+{
+	obs_data_t *s = g_src ? obs_source_get_settings(g_src) : nullptr;
+	obs_data_t *d = s ? s : g_src_settings.get();
+	long long v = d && obs_data_has_user_value(d, key) ? obs_data_get_int(d, key) : 0;
+	obs_data_release(s);
+	return v;
+}
+
+void src_set_int(const char *key, long long v)
+{
+	if (!g_src_settings)
+		g_src_settings.reset(obs_data_create());
+	obs_data_set_int(g_src_settings.get(), key, v);
+	if (g_src) {
+		st::Data d(obs_data_create());
+		obs_data_set_int(d.get(), key, v);
+		obs_source_update(g_src, d.get());
+	}
+}
+
 // its own source (chat or web page): made at the window's size, then it keeps its own (the window
 // scales it)
 obs_source_t *owned()
@@ -525,11 +548,66 @@ void set_locked(bool locked);
 void set_hide(bool hide);
 void set_moderating(bool on);
 
-// A top-level window of ours (a menu) left out of captures too, as the overlay is
+// Windows 10 2004 (build 19041) or newer: before it, WDA_EXCLUDEFROMCAPTURE acts as WDA_MONITOR
+bool exclude_supported()
+{
+	static const bool ok = [] {
+		using Fn = LONG(WINAPI *)(OSVERSIONINFOW *);
+		auto fn = (Fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+		OSVERSIONINFOW v = {sizeof(v)};
+		if (!fn || fn(&v) != 0)
+			return true; // (can't tell: try it, and check it took)
+		return v.dwMajorVersion > 10 || (v.dwMajorVersion == 10 && v.dwBuildNumber >= 19041);
+	}();
+	return ok;
+}
+
+// OBS sets the capture setting of each of its Tool/Window/Dialog windows as it shows (from its
+// "Hide OBS windows from screen capture", off by default: WDA_NONE, so it undid ours), and of every
+// window when that setting changes. It leaves projectors alone, by this mark: ours carry it too.
+void keep_obs_off(QWidget *w)
+{
+	if (QWindow *h = w->windowHandle())
+		if (h->property("isOBSProjectorWindow") != true)
+			h->setProperty("isOBSProjectorWindow", true);
+}
+
+// Sets a window's capture setting and checks it took: "hidden" (left out), "black" (WDA_MONITOR:
+// captures get a black box, on Windows older than 10 2004), "failed", or "shown" (hide off).
+// `err`: GetLastError of the last set that failed.
+std::string apply_affinity(HWND h, bool hide, DWORD *err = nullptr)
+{
+	DWORD cur = 0;
+	auto is = [&](DWORD want) { return GetWindowDisplayAffinity(h, &cur) && cur == want; };
+	auto set = [&](DWORD want) {
+		if (!SetWindowDisplayAffinity(h, want) && err)
+			*err = GetLastError();
+		return is(want);
+	};
+	if (!hide) {
+		if (!is(WDA_NONE))
+			set(WDA_NONE);
+		return "shown";
+	}
+	if (exclude_supported() && (is(WDA_EXCLUDEFROMCAPTURE) || set(WDA_EXCLUDEFROMCAPTURE)))
+		return "hidden";
+	if (is(WDA_MONITOR) || set(WDA_MONITOR))
+		return "black";
+	return "failed";
+}
+
+// A top-level window of ours (a menu) left out of captures too, as the overlay is: now (it makes
+// its native window) and once it's up (in case it was made again as it showed)
 void hide_from_capture(QWidget *w)
 {
-	if (g_cfg.hide)
-		SetWindowDisplayAffinity((HWND)w->winId(), WDA_EXCLUDEFROMCAPTURE);
+	if (!g_cfg.hide)
+		return;
+	apply_affinity((HWND)w->winId(), true);
+	keep_obs_off(w);
+	QTimer::singleShot(0, w, [w] {
+		if (g_cfg.hide && w->isVisible())
+			apply_affinity((HWND)w->winId(), true);
+	});
 }
 
 // ------------------------------------------------------------------ the viewer card (UI thread)
@@ -842,6 +920,9 @@ public:
 			watch_ext();
 		});
 		t->start();
+		// its native window now, marked before it first shows so OBS never resets its capture setting
+		winId();
+		keep_obs_off(this);
 	}
 
 	void take_frame()
@@ -955,26 +1036,56 @@ public:
 		if (!dragging)
 			SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0,
 				     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
-		DWORD want_aff = g_cfg.hide ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE, cur = 0;
-		if (GetWindowDisplayAffinity(h, &cur) && cur == want_aff) {
-			g_capture = g_cfg.hide ? "hidden" : "shown";
-		} else if (SetWindowDisplayAffinity(h, want_aff)) {
-			g_capture = g_cfg.hide ? "hidden" : "shown";
-		} else if (g_capture != "failed" || !g_cfg.hide) {
-			DWORD err = GetLastError();
-			g_capture = g_cfg.hide ? "failed" : "shown";
-			if (g_cfg.hide)
-				st::warn("screen overlay: Windows wouldn't leave it out of captures (error %lu; it needs "
-					 "Windows 10 version 2004 or newer)",
-					 err);
-		}
+		keep_obs_off(this);
+		DWORD cur = 0, err = 0;
+		if (g_cfg.hide && g_capture == "hidden" && GetWindowDisplayAffinity(h, &cur) && cur != WDA_EXCLUDEFROMCAPTURE)
+			st::warn("screen overlay: its capture setting was reset (to %lu): set again", cur);
+		std::string was = g_capture, now = apply_affinity(h, g_cfg.hide, &err);
+		g_capture = now;
+		if (now != was && now == "black")
+			st::warn("screen overlay: Windows can't leave it out of captures (error %lu; that needs Windows 10 "
+				 "version 2004 or newer), so captures show a black box there instead",
+				 err);
+		else if (now != was && now == "failed")
+			st::warn("screen overlay: Windows wouldn't keep it out of captures (error %lu)", err);
+	}
+
+	// Its capture setting again once it's really up, in case anything (OBS, Qt, Windows) set it as it showed
+	void native_soon()
+	{
+		for (int ms : {0, 300})
+			QTimer::singleShot(ms, this, [this] { native(); }); // (dropped if it's gone by then)
 	}
 
 protected:
 	void showEvent(QShowEvent *) override
 	{
 		native();
+		native_soon();
 		push();
+	}
+
+	// a new native window (Qt makes one again for some changes): its marks and settings again
+	bool event(QEvent *e) override
+	{
+		bool r = QWidget::event(e);
+		if (e->type() == QEvent::WinIdChange && isVisible()) {
+			native();
+			native_soon();
+		}
+		return r;
+	}
+
+	// A click never activates it (the game keeps the keyboard, and OBS's hotkeys keep working). Only
+	// WM_MOUSEACTIVATE is answered here: no key message is ever taken.
+	bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override
+	{
+		MSG *m = static_cast<MSG *>(message);
+		if (type == "windows_generic_MSG" && m && m->message == WM_MOUSEACTIVATE && result) {
+			*result = MA_NOACTIVATE;
+			return true;
+		}
+		return QWidget::nativeEvent(type, message, result);
 	}
 
 	// On and off are Sintools' (the settings page, the hotkey, its menu): a WM_CLOSE from elsewhere
@@ -1363,8 +1474,10 @@ void reshow(bool shape)
 void set_opacity(int pct)
 {
 	g_cfg.opacity = std::clamp(pct, 20, 100);
-	if (g_win)
+	if (g_win) {
 		g_win->setWindowOpacity(g_cfg.opacity / 100.0);
+		g_win->native(); // (Qt rewrites its layered style for that)
+	}
 	save();
 }
 
@@ -1457,7 +1570,9 @@ std::string state_ui()
 	return "{\"on\":" + b(g_cfg.on) + ",\"hideCapture\":" + b(g_cfg.hide) + ",\"locked\":" + b(g_cfg.locked) +
 	       ",\"moderating\":" + b(g_win && g_win->is_moderating()) +
 	       ",\"opacity\":" + std::to_string(g_cfg.opacity) + ",\"fps\":" + std::to_string(g_cfg.fps) + ",\"follow\":" + b(src_bool("follow", true)) +
-	       ",\"test\":" + b(src_bool("test", false)) + ",\"capture\":" + st::jstr(g_cfg.on ? g_capture : "off") +
+	       ",\"test\":" + b(src_bool("test", false)) + ",\"chatWidth\":" + std::to_string(src_int("width")) +
+	       ",\"chatHeight\":" + std::to_string(src_int("height")) +
+	       ",\"scale\":" + std::to_string(src_int("chat_scale") > 0 ? src_int("chat_scale") : 100) + ",\"capture\":" + st::jstr(g_cfg.on ? g_capture : "off") +
 	       ",\"ready\":" + b(g_loaded) + ",\"show\":" + st::jstr(g_cfg.show) + ",\"url\":" + st::jstr(g_cfg.url) +
 	       ",\"urlOk\":" + b(!clean_url(g_cfg.url).empty()) + ",\"browser\":" + b(has_browser()) +
 	       ",\"source\":" + st::jstr(g_cfg.source) + ",\"sourceFound\":" + b(g_ext != nullptr) +
@@ -1651,6 +1766,32 @@ std::string patch(const std::string &json)
 		}
 		if (has("test"))
 			src_set("test", obs_data_get_bool(p, "test"));
+		// its chat's size (the settings page's Size section): the window keeps the text as big as it
+		// was, so a wider chat makes a wider window, and the window takes the chat's new shape
+		if (has("scale"))
+			src_set_int("chat_scale", std::clamp<long long>(obs_data_get_int(p, "scale"), 25, 400));
+		if (has("width") || has("height")) {
+			long long ow = src_int("width");
+			if (ow <= 0)
+				ow = 440; // (the chat engine's default width)
+			long long nw = has("width") ? std::clamp<long long>(obs_data_get_int(p, "width"), 100, 8192) : ow;
+			if (has("width"))
+				src_set_int("width", nw);
+			if (has("height"))
+				src_set_int("height", std::clamp<long long>(obs_data_get_int(p, "height"), 50, 8192));
+			if (g_win && g_cfg.show == "chat") {
+				if (ow > 0 && nw != ow) {
+					QScreen *scr = g_win->screen() ? g_win->screen() : QGuiApplication::primaryScreen();
+					int max_w = scr ? scr->availableGeometry().width() - 40 : 1880;
+					g_win->resize(std::clamp((int)std::lround(g_win->width() * (double)nw / ow), 60, std::max(60, max_w)),
+						      g_win->height());
+					if (g_cfg.geo.isValid())
+						g_cfg.geo.setSize(g_win->size());
+				}
+				g_win->fit_shape();
+				g_win->push();
+			}
+		}
 		// what it shows
 		bool changed = false, shape = false;
 		if (has("url")) {

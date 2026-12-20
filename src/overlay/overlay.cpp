@@ -1,5 +1,6 @@
 // The overlays' life in OBS (see overlay.hpp).
 #include "overlay.hpp"
+#include "alerts.hpp"
 #include "engine.hpp"
 #include "events.hpp"
 #include "provider.hpp"
@@ -48,6 +49,7 @@ void exit()
 
 void unload()
 {
+	alert_audio_stop();
 	engine_unload();
 }
 

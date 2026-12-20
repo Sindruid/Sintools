@@ -273,6 +273,9 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 #clRows .set[hidden] { display: none; }
 #clRows input[type=text] { width: 100%; }
 #clRows .alpha { width: 90px; }
+#clSize[hidden] { display: none; }
+#clSize .seg { flex-wrap: wrap; }
+#clSize .seg button.live::before { content: "\25CF"; margin-right: 6px; color: var(--accent); font-size: 9px; vertical-align: 1px; }
 
 /* Alerts */
 .al-prev { border: 1px solid var(--line); background: var(--well); margin: 0 0 14px; }
@@ -284,13 +287,27 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 }
 .al-prev-img img { max-width: 100%; height: auto; display: block; }
 .al-prev-img img.busy { opacity: .6; }
+.al-audio { display: grid; gap: 6px; padding: 9px 10px; border-top: 1px solid var(--line); font-size: 12.5px; }
+.al-audio-row { display: grid; grid-template-columns: 14px 92px 1fr auto; align-items: baseline; gap: 8px; }
+.al-audio-row > b { font-weight: 600; }
+.al-audio-row .mark { text-align: center; font-weight: 700; }
+.al-audio-row.ok .mark { color: var(--ok); }
+.al-audio-row.warn .mark { color: var(--warn); }
+.al-audio-row.bad .mark { color: var(--danger); }
+.al-audio-row.bad span:not(.mark), .al-audio-row.warn span:not(.mark) { color: var(--text); }
+.al-audio-row span:not(.mark) { color: var(--muted); }
+.al-audio-row button { align-self: center; white-space: nowrap; }
 [data-alpane] .set:first-of-type { border-top: 1px solid var(--line); padding-top: 11px; }
 .set input[type=color] { width: 44px; height: 28px; padding: 2px; background: var(--bg); border: 1px solid var(--line2); cursor: pointer; }
 .set select { max-width: 280px; }
 
 .al-ev { border-top: 1px solid var(--line); }
 .al-ev:first-child { border-top: 0; }
-.al-ev-head { display: grid; grid-template-columns: auto 130px 1fr auto auto; gap: 12px; align-items: center; padding: 9px 0; }
+.al-ev-head { display: grid; grid-template-columns: auto 130px minmax(0, 1fr) auto auto auto; gap: 12px; align-items: center; padding: 9px 0; }
+.al-tts-count b { color: var(--text); font-weight: 600; }
+.al-tts-count.none b { color: var(--warn); }
+.al-ev-snd { width: 170px; padding: 4px 8px; font-size: 12.5px; }
+.al-ev.drop { outline: 1px dashed var(--accent); outline-offset: -1px; background: var(--accent-dim); }
 .al-ev-name { font-weight: 600; font-size: 13.5px; }
 .al-ev-line { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .al-ev-line b { color: var(--text); font-weight: 600; }

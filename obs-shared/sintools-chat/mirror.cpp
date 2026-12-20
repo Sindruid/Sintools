@@ -18,6 +18,7 @@
 #include <QPointer>
 #include <QScreen>
 #include <QWidget>
+#include <QWindow>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -203,6 +204,7 @@ struct Gfx {
 	int frames = 0;
 	uint64_t last_pets_ns = 0, last_chat_ns = 0; // when each was last drawn
 	bool sent_empty = false;    // the window was told there's nothing (so it isn't told again)
+	bool logged = false;        // the log said what it found (once each time it starts)
 	QRect prev_r, prev_u;       // the last frame handed over
 	// the last frame handed over (shared with the window's picture of it: both only read it), and the
 	// one being read
@@ -439,6 +441,12 @@ void render_cb(void *, uint32_t, uint32_t)
 	}
 	g_found_pets = pets_n;
 	g_found_chat = chat_n;
+	if (!G.logged) { // (so a log from someone it doesn't work for says how far it got)
+		G.logged = true;
+		st::info("on-screen pets and chat: drawing (canvas %ux%u, monitor %dx%d): %d pet and %d chat sources "
+			 "in the program scene, %d to draw",
+			 ovi.base_width, ovi.base_height, p.mw, p.mh, pets_n, chat_n, (int)items.size());
+	}
 
 	// the canvas fitted to the monitor, centred; the items' boxes there
 	const double cw = ovi.base_width, ch = ovi.base_height;
@@ -715,16 +723,36 @@ public:
 		shown = f.r;
 		img = f.img;
 		if (!isVisible()) {
-			// left out of captures before it's ever shown (winId makes its native window)
-			if (!exclude()) {
-				fail();
+			// (after a refusal, Windows is asked again every 2 s, not every frame: no flicker, no log spam)
+			const uint64_t now = os_gettime_ns();
+			if (g_capture == "failed" && now - failed_ns < 2'000'000'000ULL) {
+				u = QRect();
 				return;
 			}
-			show();
-			if (!exclude()) { // (some Windows only take it once the window is up)
-				hide();
-				fail();
-				return;
+			// left out of captures before it's ever shown (winId makes its native window). Some
+			// Windows only take it once the window is up: then it's shown with nothing in it (Qt
+			// clears it: see-through), asked again, and only drawn in once it's left out.
+			if (!exclude()) {
+				const QImage held = img;
+				img = QImage();
+				show();
+				img = held;
+				if (!exclude()) {
+					hide();
+					fail();
+					return;
+				}
+			} else {
+				show();
+				if (!exclude()) { // (on top, now that it's up; and still left out)
+					hide();
+					fail();
+					return;
+				}
+			}
+			if (!logged_up) {
+				logged_up = true;
+				st::info("on-screen pets and chat: the window is up, left out of captures");
 			}
 			g_capture = "on";
 		}
@@ -736,17 +764,28 @@ public:
 	bool exclude()
 	{
 		HWND h = (HWND)winId();
+		// OBS resets the capture setting of every Tool window it sees shown (OBSApp::notify ->
+		// SetDisplayAffinity, WDA_NONE by default) unless it's marked as one of its projectors
+		if (QWindow *qw = windowHandle(); qw && qw->property("isOBSProjectorWindow") != true)
+			qw->setProperty("isOBSProjectorWindow", true);
 		LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
 		LONG_PTR want = ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED;
-		if (want != ex)
+		if (want != ex) {
 			SetWindowLongPtrW(h, GWL_EXSTYLE, want);
+			// (Windows caches a window's styles: this makes the new ones count. It doesn't show it.)
+			SetWindowPos(h, nullptr, 0, 0, 0, 0,
+				     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+		}
 		if (isVisible())
 			SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0,
 				     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
 		DWORD cur = 0;
 		if (GetWindowDisplayAffinity(h, &cur) && cur == WDA_EXCLUDEFROMCAPTURE)
 			return true;
-		return SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE) != FALSE;
+		if (SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE))
+			return true;
+		last_err = GetLastError();
+		return false;
 	}
 
 protected:
@@ -755,6 +794,25 @@ protected:
 	// On and off are the settings page's and the hotkey's: a WM_CLOSE from elsewhere would hide it
 	// while the plugin still thinks it's on.
 	void closeEvent(QCloseEvent *e) override { e->ignore(); }
+
+	// Never the active window, never the keyboard's: a click (if one ever reached it) goes through
+	// and doesn't activate it (with WS_EX_NOACTIVATE and Qt::WindowDoesNotAcceptFocus)
+	bool nativeEvent(const QByteArray &, void *message, qintptr *result) override
+	{
+		MSG *msg = static_cast<MSG *>(message);
+		if (!msg)
+			return false;
+		switch (msg->message) {
+		case WM_MOUSEACTIVATE:
+			*result = MA_NOACTIVATE;
+			return true;
+		case WM_NCHITTEST:
+			*result = HTTRANSPARENT;
+			return true;
+		default:
+			return false;
+		}
+	}
 
 	void paintEvent(QPaintEvent *e) override
 	{
@@ -785,11 +843,15 @@ private:
 		if (g_capture != "failed")
 			st::warn("on-screen pets and chat: Windows wouldn't leave the window out of captures (error %lu; it "
 				 "needs Windows 10 version 2004 or newer), so it stays hidden",
-				 GetLastError());
+				 last_err);
 		g_capture = "failed";
+		failed_ns = os_gettime_ns();
 		u = QRect();
 	}
 
+	uint64_t failed_ns = 0; // when Windows last wouldn't leave it out
+	DWORD last_err = 0;     // why (SetWindowDisplayAffinity's error)
+	bool logged_up = false; // the log said it's up (once a window)
 	QPoint origin;
 	double dpr = 1;
 	QRect u;     // its place on the monitor (physical px)

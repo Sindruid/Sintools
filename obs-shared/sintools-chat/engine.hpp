@@ -64,6 +64,9 @@ std::string chat_sources_json();
 // own look back to its defaults; or it uses the shared look from now on, with `take_its_look` making
 // its look the shared one first (every chat that follows changes to it). False: no such chat.
 bool patch_source_look(const std::string &name, const std::string &patch);
+// Any chat's size, by its source name (with or without a look of its own): `patch` {width, height,
+// scale (%)}, any of them. False: no such chat.
+bool patch_source_size(const std::string &name, const std::string &patch);
 bool reset_source_look(const std::string &name);
 bool source_follow(const std::string &name, bool take_its_look);
 

@@ -547,9 +547,14 @@
 	const custom = () => cl?.theme === 'custom';
 	// [key, kind, name, hint, extra]: seg "v:Label,...", range [min, max, step, unit], toggle, color, alpha, text
 	const CL_ROWS = {
+		// (the Size tab starts with each chat's own width, height, shape and scale: buildSize)
+		size: [
+			['size', 'range', 'Text size', 'Every chat in this look. Scale above makes it bigger or smaller per chat.', [10, 60, 1, ' px']],
+			['emote_scale', 'range', 'Emote size', 'Beside the text.', [50, 300, 5, '%']],
+			['max', 'range', 'Messages on screen', 'The oldest goes when a new one comes.', [1, 50, 1, '']],
+		],
 		look: [
 			['theme', 'seg', 'Look', 'Paper and Ink are chips with a brush-pen name. Custom: your font, colors and background.', 'paper:Paper,ink:Ink,custom:Custom'],
-			['size', 'range', 'Text size', '', [10, 60, 1, ' px']],
 			['font', 'font', 'Font', 'Any font installed on this PC.', null, custom],
 			['bold', 'toggle', 'Bold', '', null, custom],
 			['italic', 'toggle', 'Italic', '', null, custom],
@@ -584,11 +589,9 @@
 			['emotes_7tv', 'toggle', '7TV emotes', ''],
 			['emotes_bttv', 'toggle', 'BTTV emotes', ''],
 			['emotes_ffz', 'toggle', 'FFZ emotes', ''],
-			['emote_scale', 'range', 'Emote size', '', [50, 300, 5, '%']],
 			['big_emotes', 'toggle', 'Bigger emotes alone', 'A message of only emotes shows them twice as big.'],
 		],
 		screen: [
-			['max', 'range', 'Messages on screen', 'The oldest goes when a new one comes.', [1, 50, 1, '']],
 			['fade', 'seg', 'Fade out after', 'Old messages go away by themselves.', '0:Never,15:15s,30:30s,60:1m,120:2m,300:5m'],
 			['order', 'seg', 'Newest message', '', 'up:At the bottom,down:At the top'],
 			['align', 'seg', 'Side', 'Which edge the messages hug.', 'left:Left,right:Right'],
@@ -651,9 +654,149 @@
 		}, delay);
 	}
 
+	// ---- the Size tab's top: one chat's width, height, shape and scale. A chat on stream keeps them in
+	// its source (Properties: Width, Height, Scale); the screen overlay in its own chat. The look's
+	// sizes (text, emotes, how many messages) follow below, for every chat in that look.
+	let szPick = '', szOv = null, szBusy = false, szOvAt = 0;
+	let szShape = null; // the shape picked ('' free); null: the one the size matches
+	const SZ_SHAPES = [['', 'Free'], ['16:9', '16:9 wide'], ['9:16', '9:16 tall'], ['1:1', '1:1 square'], ['4:3', '4:3'], ['3:4', '3:4']];
+	const szRatio = v => { const [a, b] = v.split(':').map(Number); return a / b; };
+	function szTargets() {
+		const list = clSources().map(s => ({ key: 's:' + s.name, name: s.name, label: s.name, w: s.width, h: s.height, scale: s.scale || 100, live: s.active }));
+		// (the overlay's chat: listed whenever it shows chat, at the engine's default size until it has one)
+		if (szOv && (szOv.show || 'chat') === 'chat')
+			list.push({ key: 'screen', label: 'Screen overlay', w: szOv.chatWidth > 0 ? szOv.chatWidth : 440, h: szOv.chatHeight > 0 ? szOv.chatHeight : 720, scale: szOv.scale || 100 });
+		return list;
+	}
+	const szTarget = () => { const l = szTargets(); return l.find(t => t.key === szPick) || l.find(t => t.live) || l[0] || null; };
+	async function szLoadOverlay(force) {
+		if (!force && Date.now() - szOvAt < 3000) return;
+		szOvAt = Date.now();
+		try { szOv = (await api('screenoverlay')).screenOverlay || null; } catch { szOv = null; }
+		renderSize();
+	}
+	async function szChange(patch) {
+		const t = szTarget();
+		if (!t || szBusy) return;
+		szBusy = true;
+		saved('busy', 'Saving…');
+		try {
+			if (t.key === 'screen') {
+				const j = await api('screenoverlay', { method: 'POST', body: patch });
+				if (j.screenOverlay) szOv = j.screenOverlay;
+			} else {
+				const j = await api('chatlook', { method: 'POST', body: patch, query: { src: t.name, do: 'size' } });
+				if (j.chatLook) state.chatLook = j.chatLook;
+			}
+			saved('ok', 'Saved');
+		} catch (e) {
+			saved('err', e.status ? 'Not saved' : "Can't reach OBS");
+		}
+		szBusy = false;
+		renderSize();
+	}
+	function buildSize() {
+		const el = document.createElement('section'); // (not a div: #clRows' first .set keeps its line)
+		el.id = 'clSize';
+		el.innerHTML = `
+			<div class="set wide">
+				<div class="set-name">Which chat</div>
+				<div class="set-hint" data-sz="whoHint"></div>
+				<div class="ctl seg" data-sz="who" role="radiogroup" aria-label="Which chat to size"></div>
+			</div>
+			<div class="set" data-sz="row">
+				<div class="set-name">Shape</div>
+				<div class="set-hint">Keeps the width and sets the height to match. Free: any width and height.</div>
+				<div class="ctl seg" data-sz="shape">${SZ_SHAPES.map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join('')}</div>
+			</div>
+			<div class="set" data-sz="row">
+				<div class="set-name">Width and height</div>
+				<div class="set-hint" data-sz="whHint"></div>
+				<div class="ctl"><input type="number" min="100" max="8192" step="10" data-sz="w" aria-label="Chat width in px"><span class="muted">×</span><input type="number" min="50" max="8192" step="10" data-sz="h" aria-label="Chat height in px"><span class="muted">px</span></div>
+			</div>
+			<div class="set" data-sz="row">
+				<div class="set-name">Scale</div>
+				<div class="set-hint">The whole chat bigger or smaller (text, emotes, badges, boxes) in the same width and height. 100% is the look as it is.</div>
+				<div class="ctl slider"><input type="range" min="25" max="400" step="5" data-sz="scale" aria-label="Chat scale"><span class="value" data-sz="scaleVal"></span><button type="button" class="small ghost" data-sz="scale100" title="Back to 100%">100%</button></div>
+			</div>`;
+		const q = k => el.querySelector(`[data-sz="${k}"]`);
+		for (const b of q('shape').querySelectorAll('button')) {
+			b.onclick = () => {
+				const t = szTarget();
+				if (!t) return;
+				if (!b.dataset.v) { szShape = ''; renderSize(); return; }
+				szShape = b.dataset.v;
+				const h = Math.max(50, Math.min(8192, Math.round(t.w / szRatio(b.dataset.v))));
+				szChange({ height: h });
+			};
+		}
+		const wh = () => {
+			const t = szTarget();
+			if (!t) return;
+			let w = Math.max(100, Math.min(8192, Math.round(+q('w').value || t.w)));
+			let h = Math.max(50, Math.min(8192, Math.round(+q('h').value || t.h)));
+			if (szShape) { // a shape picked: the other side follows the one changed
+				if (w !== t.w) h = Math.max(50, Math.min(8192, Math.round(w / szRatio(szShape))));
+				else w = Math.max(100, Math.min(8192, Math.round(h * szRatio(szShape))));
+			}
+			if (w !== t.w || h !== t.h) szChange({ width: w, height: h });
+		};
+		q('w').onchange = wh;
+		q('h').onchange = wh;
+		const r = q('scale');
+		const show = () => { r.style.setProperty('--pct', ((+r.value - 25) / 375 * 100) + '%'); q('scaleVal').textContent = r.value + '%'; };
+		r.oninput = show;
+		r.onchange = () => szChange({ scale: +r.value });
+		q('scale100').onclick = () => szChange({ scale: 100 });
+		el._show = show;
+		return el;
+	}
+	function renderSize() {
+		const el = $('#clSize');
+		if (!el) return;
+		el.hidden = clTab !== 'size';
+		if (el.hidden) return;
+		szLoadOverlay(false);
+		const q = k => el.querySelector(`[data-sz="${k}"]`);
+		const list = szTargets(), t = szTarget();
+		const who = q('who'), opts = JSON.stringify(list.map(x => [x.key, x.label]));
+		if (who.dataset.opts !== opts) {
+			who.dataset.opts = opts;
+			who.textContent = '';
+			for (const x of list) {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.dataset.v = x.key;
+				b.textContent = x.label;
+				b.onclick = () => { szPick = x.key; szShape = null; renderSize(); };
+				who.append(b);
+			}
+		}
+		for (const b of who.querySelectorAll('button')) {
+			b.classList.toggle('on', !!t && b.dataset.v === t.key);
+			b.classList.toggle('live', !!list.find(x => x.key === b.dataset.v)?.live);
+		}
+		q('whoHint').textContent = !t
+			? 'Add a Sintools Chat source in OBS, or turn on the screen overlay with chat, to size it here.'
+			: t.key === 'screen' ? 'The chat in the window over your game. A wider chat makes the window wider; drag its corner to scale the window.'
+			: (t.live ? 'On stream now. ' : '') + "This chat source's size in OBS (its Properties). To fit it in a scene, set it here rather than stretching it.";
+		for (const row of el.querySelectorAll('[data-sz="row"]')) row.hidden = !t;
+		if (!t) return;
+		const match = SZ_SHAPES.find(([v]) => v && Math.abs(t.w / szRatio(v) - t.h) <= 2)?.[0] || '';
+		const shape = szShape ?? match;
+		for (const b of q('shape').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === shape);
+		if (document.activeElement !== q('w')) q('w').value = t.w;
+		if (document.activeElement !== q('h')) q('h').value = t.h;
+		q('whHint').textContent = `Now ${t.w} × ${t.h} px` + (shape ? `, ${shape}. Change one side and the other follows.` : '.');
+		const r = q('scale');
+		if (document.activeElement !== r) { r.value = t.scale; el._show(); }
+		q('scale100').hidden = t.scale === 100;
+	}
+
 	function buildChatLook() {
 		const box = $('#clRows');
 		box.textContent = '';
+		box.append(buildSize());
 		for (const [tabName, rows] of Object.entries(CL_ROWS)) {
 			for (const [k, kind, name, hint, extra, when] of rows) {
 				const set = document.createElement('div');
@@ -777,6 +920,7 @@
 			b.classList.toggle('on', on);
 			b.setAttribute('aria-selected', String(on));
 		}
+		renderSize();
 		if (!look) return;
 		for (const set of $$('#clRows [data-cl]')) {
 			const k = set.dataset.cl, v = look[k];
@@ -914,6 +1058,9 @@
 	}
 
 	const fileName = f => f && f !== 'none' ? f.replace(/^[a-z]+-(sound|image)-[0-9a-f]+\./, 'uploaded .') : '';
+	// an uploaded sound as people know it: its own file name (older uploads: "Your uploaded .wav")
+	const builtin = v => (state.alertSounds || []).find(b => b.id === v);
+	const soundLabel = e => builtin(e.sound)?.label || e.soundName || `Your ${fileName(e.sound)}`;
 
 	function buildEvents() {
 		const box = $('#alEvents');
@@ -926,6 +1073,7 @@
 					<label class="toggle" title="${esc(k.label)} alerts on or off"><input type="checkbox" data-e="on" aria-label="${esc(k.label)} alerts"><span class="toggle-track"></span></label>
 					<div class="al-ev-name">${esc(k.label)}</div>
 					<div class="al-ev-line"></div>
+					<select class="al-ev-snd" data-snd aria-label="${esc(k.label)} sound" title="${esc(k.label)}'s sound. Or drop a sound file on this row."></select>
 					<button type="button" class="small" data-test>Test</button>
 					<button type="button" class="small ghost al-ev-more" aria-expanded="false">Edit</button>
 				</div>
@@ -1044,28 +1192,58 @@
 				add.onclick = go;
 				inp.onkeydown = e => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') close(); };
 			}
+			const upload = async (slot, f) => {
+				if (f.size > 24 * 1024 * 1024) { toast('That file is over 24 MB.', true); return; }
+				look();
+				saved('busy', 'Uploading…');
+				try {
+					const r = await fetch(`/settings/api/alerts/file?${new URLSearchParams({ kind: k.id, slot, name: f.name || '', k: KEY })}`, { method: 'POST', body: f, cache: 'no-store' });
+					const j = await r.json().catch(() => ({}));
+					if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status });
+					al = j.alerts;
+					saved('ok', 'Saved');
+					renderAlerts();
+					preview();
+				} catch (e) {
+					saved('err', 'Not saved');
+					toast(e.status ? e.message : "Can't reach OBS", true);
+				}
+			};
 			for (const up of [upSound, upImage]) {
-				up.onchange = async () => {
+				up.onchange = () => {
 					const f = up.files?.[0];
 					up.value = '';
-					if (!f) return;
-					if (f.size > 24 * 1024 * 1024) { toast('That file is over 24 MB.', true); return; }
-					look();
-					saved('busy', 'Uploading…');
-					try {
-						const r = await fetch(`/settings/api/alerts/file?${new URLSearchParams({ kind: k.id, slot: up.dataset.up, k: KEY })}`, { method: 'POST', body: f, cache: 'no-store' });
-						const j = await r.json().catch(() => ({}));
-						if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status });
-						al = j.alerts;
-						saved('ok', 'Saved');
-						renderAlerts();
-						preview();
-					} catch (e) {
-						saved('err', 'Not saved');
-						toast(e.status ? e.message : "Can't reach OBS", true);
-					}
+					if (f) upload(up.dataset.up, f);
 				};
 			}
+			// the row's own sound picker: the look's, none, any sound an alert already has, or a new one
+			const snd = row.querySelector('[data-snd]');
+			snd.onchange = () => {
+				const v = snd.value;
+				if (v === '+') { snd.value = al.ev[k.id].sound || ''; upSound.click(); return; }
+				const from = Object.values(al.ev || {}).find(e => e.sound === v);
+				look();
+				alChange({ ev: { [k.id]: { sound: v, soundName: from?.soundName || '' } } });
+			};
+			// a sound, picture or video dropped on the row
+			const isSound = f => /^audio\//.test(f.type) || /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus)$/i.test(f.name);
+			const isImage = f => /^(image|video)\//.test(f.type) || /\.(png|jpe?g|gif|webp|webm|mp4)$/i.test(f.name);
+			row.addEventListener('dragover', e => {
+				if (!e.dataTransfer?.types?.includes('Files')) return;
+				e.preventDefault();
+				e.dataTransfer.dropEffect = 'copy';
+				row.classList.add('drop');
+			});
+			row.addEventListener('dragleave', e => { if (!row.contains(e.relatedTarget)) row.classList.remove('drop'); });
+			row.addEventListener('drop', e => {
+				e.preventDefault();
+				row.classList.remove('drop');
+				const f = e.dataTransfer?.files?.[0];
+				if (!f) return;
+				if (isSound(f)) upload('sound', f);
+				else if (isImage(f)) upload('image', f);
+				else toast('Drop a sound (WAV, MP3, M4A, FLAC, Ogg) or a picture or video.', true);
+			});
 			return row;
 		}));
 		const sel = $('#alPrevKind');
@@ -1080,8 +1258,70 @@
 		return String(v);
 	}
 
+	// Is the alerts' sound heard, on stream and by you? Under the preview, so it's in sight when
+	// testing. OBS's side (alerts/audio) every 3 s while the Alerts page shows; ours (sound on,
+	// volumes, which kinds are read out) from `al`.
+	let alAudio = null, alAudioTimer = null;
+	function renderAlertAudio() {
+		const box = $('#alAudio');
+		if (!box || !alAudio || !al) return;
+		const row = (cls, label, text, fix) => `<div class="al-audio-row ${cls}"><span class="mark">${cls === 'ok' ? '✓' : cls === 'warn' ? '!' : '✗'}</span><b>${label}</b><span>${text}</span>${fix ? `<button type="button" class="small" data-fix="${fix[0]}">${fix[1]}</button>` : ''}</div>`;
+		const srcs = alAudio.sources || [];
+		let h = '';
+		if (!srcs.length) {
+			h = row('bad', 'No source', 'There is no <b>Sintools Alerts</b> source in any scene, so alerts are neither seen nor heard. Add one with <b>+</b> under Sources.');
+		} else {
+			const t = alAudio.track;
+			for (const s of srcs) {
+				const who = srcs.length > 1 ? ` <i>(${esc(s.name)})</i>` : '';
+				const silent = s.muted || s.volume < 0.001;
+				// on stream
+				if (!al.sound) h += row('bad', 'On stream', `Alert sounds are off (Sound and voice tab). Only the voice plays.${who}`);
+				else if (silent) h += row('bad', 'On stream', `<b>${esc(s.name)}</b> is muted in the Audio Mixer: nobody hears alerts.`, ['unmute', 'Unmute']);
+				else if (s.monitor === 'me') h += row('bad', 'On stream', `<b>${esc(s.name)}</b> is set to <b>Monitor Only</b>: you hear alerts, viewers don't.`, ['monitor', 'Monitor and Output']);
+				else if (!s.onTrack) h += row('bad', 'On stream', `<b>${esc(s.name)}</b> isn't on track ${t}, the one your stream sends: viewers don't hear alerts.`, ['track', `Put it on track ${t}`]);
+				else if (!al.volume) h += row('bad', 'On stream', 'Volume is 0 (Sound and voice tab).');
+				else if (!s.live) h += row('warn', 'On stream', `Viewers will hear alerts on track ${t}, but <b>${esc(s.name)}</b> isn't in the live scene right now, so a test isn't heard on stream.`);
+				else h += row('ok', 'On stream', `Viewers hear alerts (track ${t}).${who}`);
+				// in your headphones
+				if (silent) h += row('bad', 'You', `Muted, so you don't hear alerts either.${who}`);
+				else if (s.monitor === 'off') h += row('bad', 'You', `Monitoring is <b>off</b>: alerts go to the stream but not to your headphones, so you won't hear a test.${who}`, ['monitor', 'Turn monitoring on']);
+				else h += row('ok', 'You', `Monitoring is on: you hear alerts through <b>${esc(alAudio.device)}</b>${s.monitor === 'me' ? ' (only you)' : ''}.${who}`);
+			}
+			// the voice
+			const kinds = (state?.alertKinds || []).filter(k => al.ev?.[k.id]?.on !== false && al.ev?.[k.id]?.tts);
+			if (!kinds.length) h += row('warn', 'Voice', 'No alert has <b>Read it out</b> on (Alerts tab), so nothing is spoken.');
+			else if (!al.ttsVolume) h += row('bad', 'Voice', 'Voice volume is 0 (Sound and voice tab).');
+			else h += row('ok', 'Voice', `Reads out ${kinds.length > 3 ? kinds.length + ' kinds of alert' : kinds.map(k => esc(k.label)).join(', ')}, when the alert has a message.`);
+		}
+		box.innerHTML = h;
+		box.hidden = false;
+	}
+	async function pollAlertAudio(fix) {
+		clearTimeout(alAudioTimer);
+		const shown = !$('#alerts')?.hidden && !document.hidden;
+		if (shown || fix) {
+			try {
+				alAudio = fix ? await api('alerts/audio', { method: 'POST', query: { fix } }) : await api('alerts/audio');
+				renderAlertAudio();
+			} catch (e) { if (fix) toast(e.status ? e.message : "Can't reach OBS", true); }
+		}
+		alAudioTimer = setTimeout(() => pollAlertAudio(), 3000);
+	}
+	function bindAlertAudio() {
+		const box = $('#alAudio');
+		if (!box) return;
+		box.addEventListener('click', e => {
+			const b = e.target.closest('[data-fix]');
+			if (b) { b.disabled = true; pollAlertAudio(b.dataset.fix); }
+		});
+		document.addEventListener('visibilitychange', () => { if (!document.hidden) pollAlertAudio(); });
+		pollAlertAudio();
+	}
+
 	function renderAlerts() {
 		if (!al) return;
+		renderAlertAudio();
 		for (const b of $$('#alTabs button')) {
 			const on = b.dataset.tab === alTab;
 			b.classList.toggle('on', on);
@@ -1113,6 +1353,12 @@
 		for (const k of ['volume', 'petCheck']) $(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.sound);
 		for (const k of ['msgMax']) $(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.msgs);
 		if (!(state.voices || []).length) $('#alVoiceHint').textContent = "This PC has no Windows voices, so nothing is read out.";
+		// how many alerts are read out (each one's Read it out, under Edit in the Alerts tab)
+		const kinds = state.alertKinds || [], spoken = kinds.filter(k => al.ev?.[k.id]?.tts && al.ev?.[k.id]?.on !== false);
+		const tc = $('#alTtsCount');
+		tc.classList.toggle('none', !spoken.length);
+		tc.innerHTML = !spoken.length ? '<b>No alert is read out yet.</b>'
+			: `<b>${spoken.length} of ${kinds.length} alerts read out</b>${spoken.length <= 4 ? ': ' + spoken.map(k => esc(k.label)).join(', ') : ''}.`;
 
 		// this look's
 		const L = al[alLook] || {};
@@ -1128,7 +1374,9 @@
 		}
 		$('#alerts [data-alook="scrim"]').hidden = alLook !== 'onyx';
 
-		// each kind's
+		// each kind's; the sounds uploaded so far, for any alert's picker
+		const sounds = [...new Map(Object.values(al.ev || {}).filter(e => e.sound && e.sound !== 'none' && !builtin(e.sound))
+			.map(e => [e.sound, soundLabel(e)])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
 		for (const row of $$('#alEvents .al-ev')) {
 			const id = row.dataset.kind, e = al.ev?.[id] || {};
 			const open = alOpen.has(id);
@@ -1146,12 +1394,21 @@
 				if (document.activeElement !== r) { r.value = e[r.dataset.e]; paintRange(r, 'al.' + r.dataset.e); }
 			row.querySelector('[data-e="msg"]').checked = !!e.msg;
 			row.querySelector('[data-e="tts"]').checked = !!e.tts;
-			const own = e.sound && e.sound !== 'none';
+			const own = e.sound && e.sound !== 'none' && !builtin(e.sound);
+			const snd = row.querySelector('[data-snd]');
+			if (document.activeElement !== snd) {
+				const opt = ([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`;
+				const group = (label, list) => list.length ? `<optgroup label="${esc(label)}">${list.map(opt).join('')}</optgroup>` : '';
+				snd.innerHTML = [['', "Look's sound"], ['none', 'No sound']].map(opt).join('')
+					+ group('Sintools sounds', (state.alertSounds || []).map(b => [b.id, b.label]))
+					+ group('Your sounds', sounds) + opt(['+', 'Upload a sound…']);
+				snd.value = e.sound || '';
+			}
 			for (const b of row.querySelectorAll('[data-e="sound"] button')) {
 				b.classList.toggle('on', b.dataset.v === '*' ? !!own : b.dataset.v === (e.sound || ''));
 				if (b.dataset.v === '*') b.textContent = own ? 'Your own (replace…)' : 'Your own…';
 			}
-			row.querySelector('[data-sound-hint]').textContent = own ? `Your ${fileName(e.sound)} file.` : e.sound === 'none' ? 'No sound.' : "The look's own sound, or the source's if it has one in its Properties. Your own: WAV, MP3, M4A, FLAC or Ogg.";
+			row.querySelector('[data-sound-hint]').textContent = builtin(e.sound) ? `Sintools' ${soundLabel(e)} sound. Pick another in the row above, or drop a sound file on this alert.` : own ? `${soundLabel(e)}. Or drop a sound file on this alert.` : e.sound === 'none' ? 'No sound.' : "The look's own sound, or the source's if it has one in its Properties. Your own: WAV, MP3, M4A, FLAC or Ogg.";
 			row.querySelector('[data-image-hint]').textContent = e.image ? (/\.(webm|mp4)$/i.test(e.image) ? `Your ${fileName(e.image)} video, above the card. Plays muted; the alert stays until it ends.` : `Your ${fileName(e.image)} picture, above the card.`) : 'A picture, GIF or video above the card. A WebM can be see-through.';
 			row.querySelector('[data-pick="image"]').textContent = e.image ? 'Replace…' : 'Choose…';
 			row.querySelector('[data-clear="image"]').hidden = !e.image;
@@ -1159,6 +1416,7 @@
 	}
 
 	function bindAlerts() {
+		bindAlertAudio();
 		for (const b of $$('#alTabs button')) {
 			b.onclick = () => {
 				alTab = b.dataset.tab;
@@ -1179,6 +1437,7 @@
 		$('#alPrevKind').onchange = e => { alPrevKind = e.target.value; preview(); };
 		$('#alTestPrev').onclick = async () => {
 			if (await alDo('test', alPrevKind)) toast('A made-up alert went to every Sintools Alerts source.');
+			pollAlertAudio();
 		};
 		$('#alPause').onclick = () => alDo(al?.paused ? 'resume' : 'pause');
 		$('#alSkip').onclick = () => alDo('skip');
@@ -1194,6 +1453,16 @@
 				toast(done);
 			} catch { toast("Can't reach OBS", true); }
 		};
+		for (const b of $$('#alerts [data-go-tab]')) {
+			b.onclick = () => {
+				alTab = b.dataset.goTab;
+				try { localStorage.setItem('alertsTab', alTab); } catch { /* no storage */ }
+				renderAlerts();
+				$('#alTabs').scrollIntoView({ behavior: 'smooth', block: 'start' });
+				const first = $('#alEvents [data-snd]');
+				if (first) setTimeout(() => first.focus({ preventScroll: true }), 300);
+			};
+		}
 		$('#alLookReset').onclick = () => reset(alLook, `Put the ${alLook === 'onyx' ? 'Onyx' : 'Paper'} look's colours, size, place and motion back to the defaults?`, 'That look is back to the defaults.');
 		$('#alResetAll').onclick = () => reset('all', 'Put every alert setting back to the defaults, and delete the sounds and pictures you uploaded?', 'Alerts are back to the defaults.');
 
