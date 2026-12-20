@@ -129,7 +129,7 @@
 			: 'Drag it into place, then click Done.';
 		el('hideCapture').checked = !!s.hideCapture;
 		el('capHint').textContent = failed
-			? "Windows couldn't hide it, so Display Capture shows it. See OBS's log."
+			? `Windows wouldn't hide it from captures (error ${s.captureError || '?'}), so it's see-through until it does: your graphics driver refused. Plug your monitor into your graphics card (not the motherboard) and update its driver, or untick this to see it anyway (then your stream shows it too).`
 			: black ? 'This Windows is older than 10 (2004), so captures show a black box where it is.'
 			: s.hideCapture ? 'Captures and screen shares can\'t see it.'
 			: 'Display Capture will show it on stream.';

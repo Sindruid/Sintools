@@ -102,6 +102,7 @@ obs_source_t *g_ext = nullptr; // your source ("source"): a reference, shown (ob
 QPointer<QAction> g_menu_action; // Tools → Sintools: Screen overlay
 bool g_place_test = false;       // made-up chat turned on to place it the first time: off once locked
 std::string g_capture = "off"; // hidden | shown | failed | off
+unsigned long g_capture_err = 0; // why it failed: SetWindowDisplayAffinity's error (8: the graphics driver)
 std::string g_notice;            // for the settings page, once: a patch it couldn't take
 
 // ------------------------------------------------------------------ the graphics side
@@ -1019,15 +1020,21 @@ public:
 		push();
 	}
 
+	// Its opacity: none while it's to be left out of captures and Windows won't (blanked)
+	double opacity() const { return blanked ? 0.0 : g_cfg.opacity / 100.0; }
+
 	// Windows' side of it: click-through, never focused, on top, left out of captures
 	void native()
 	{
 		if (!isVisible())
 			return;
+		// (first: Qt rewrites the layered style for it)
+		if (std::abs(windowOpacity() - opacity()) > 0.001)
+			setWindowOpacity(opacity());
 		HWND h = (HWND)winId();
 		LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
 		LONG_PTR want = ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
-		if (locked && !moderating)
+		if (blanked || (locked && !moderating)) // (blanked: unseen, so never in the way of a click)
 			want |= WS_EX_TRANSPARENT | WS_EX_LAYERED;
 		else
 			want &= ~(LONG_PTR)WS_EX_TRANSPARENT;
@@ -1042,12 +1049,33 @@ public:
 			st::warn("screen overlay: its capture setting was reset (to %lu): set again", cur);
 		std::string was = g_capture, now = apply_affinity(h, g_cfg.hide, &err);
 		g_capture = now;
+		if (now == "failed")
+			g_capture_err = err;
 		if (now != was && now == "black")
 			st::warn("screen overlay: Windows can't leave it out of captures (error %lu; that needs Windows 10 "
 				 "version 2004 or newer), so captures show a black box there instead",
 				 err);
 		else if (now != was && now == "failed")
-			st::warn("screen overlay: Windows wouldn't keep it out of captures (error %lu)", err);
+			st::warn("screen overlay: Windows wouldn't keep it out of captures (error %lu: refused by the graphics "
+				 "driver; is the monitor plugged into the graphics card, and its driver up to date?), so it's "
+				 "see-through until it does (or untick Hide it from your stream)",
+				 err);
+		else if (now != was && was == "failed" && now == "hidden")
+			st::info("screen overlay: left out of captures now");
+		// Hide it from your stream, and Windows won't: nothing to see, on screen or on stream, rather
+		// than on stream. Asked again every 5 s (it stays up, see-through: no flash on stream).
+		const bool blank = now == "failed";
+		if (blank && !retrying) {
+			retrying = true;
+			QTimer::singleShot(5000, this, [this] {
+				retrying = false;
+				native();
+			});
+		}
+		if (blank != blanked) {
+			blanked = blank;
+			QTimer::singleShot(0, this, [this] { native(); }); // (its opacity and click-through, now)
+		}
 	}
 
 	// Its capture setting again once it's really up, in case anything (OBS, Qt, Windows) set it as it showed
@@ -1345,6 +1373,7 @@ private:
 	QTimer *idle = nullptr;
 	QPoint idle_at;            // where the cursor was when `idle` last fired
 	bool locked = true, dragging = false, resizing = false, moderating = false;
+	bool blanked = false, retrying = false; // see-through: Windows won't leave it out of captures
 	QPoint press;
 	QRect start;
 };
@@ -1380,7 +1409,7 @@ void set_on(bool on)
 					g_win = new Win();
 					g_win->setGeometry(place());
 				}
-				g_win->setWindowOpacity(g_cfg.opacity / 100.0);
+				g_win->setWindowOpacity(g_win->opacity());
 				g_win->set_locked(g_cfg.locked);
 				g_win->show();
 				if (obs_source_t *s = shown())
@@ -1474,10 +1503,8 @@ void reshow(bool shape)
 void set_opacity(int pct)
 {
 	g_cfg.opacity = std::clamp(pct, 20, 100);
-	if (g_win) {
-		g_win->setWindowOpacity(g_cfg.opacity / 100.0);
-		g_win->native(); // (Qt rewrites its layered style for that)
-	}
+	if (g_win)
+		g_win->native(); // (sets it, then its layered style: Qt rewrites that for it)
 	save();
 }
 
@@ -1572,7 +1599,7 @@ std::string state_ui()
 	       ",\"opacity\":" + std::to_string(g_cfg.opacity) + ",\"fps\":" + std::to_string(g_cfg.fps) + ",\"follow\":" + b(src_bool("follow", true)) +
 	       ",\"test\":" + b(src_bool("test", false)) + ",\"chatWidth\":" + std::to_string(src_int("width")) +
 	       ",\"chatHeight\":" + std::to_string(src_int("height")) +
-	       ",\"scale\":" + std::to_string(src_int("chat_scale") > 0 ? src_int("chat_scale") : 100) + ",\"capture\":" + st::jstr(g_cfg.on ? g_capture : "off") +
+	       ",\"scale\":" + std::to_string(src_int("chat_scale") > 0 ? src_int("chat_scale") : 100) + ",\"capture\":" + st::jstr(g_cfg.on ? g_capture : "off") + ",\"captureError\":" + std::to_string(g_capture_err) +
 	       ",\"ready\":" + b(g_loaded) + ",\"show\":" + st::jstr(g_cfg.show) + ",\"url\":" + st::jstr(g_cfg.url) +
 	       ",\"urlOk\":" + b(!clean_url(g_cfg.url).empty()) + ",\"browser\":" + b(has_browser()) +
 	       ",\"source\":" + st::jstr(g_cfg.source) + ",\"sourceFound\":" + b(g_ext != nullptr) +

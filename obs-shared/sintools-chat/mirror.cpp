@@ -78,6 +78,21 @@ bool g_runs = false;           // this plugin runs it
 std::atomic<bool> g_alive{false}; // (its procs outlive nothing: OBS calls them only while loaded)
 bool g_loaded = false, g_closing = false;
 std::string g_capture = "off"; // on | failed | off
+unsigned long g_capture_err = 0; // why it failed: SetWindowDisplayAffinity's error (8: the graphics driver)
+
+// Windows 10 2004 (build 19041) or newer: older ones can't leave a window out of captures at all
+bool old_windows()
+{
+	static const bool old = [] {
+		using Fn = LONG(WINAPI *)(OSVERSIONINFOW *);
+		auto fn = (Fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+		OSVERSIONINFOW v = {sizeof(v)};
+		if (!fn || fn(&v) != 0)
+			return false; // (can't tell)
+		return v.dwMajorVersion < 10 || (v.dwMajorVersion == 10 && v.dwBuildNumber < 19041);
+	}();
+	return old;
+}
 obs_hotkey_id g_hk = OBS_INVALID_HOTKEY_ID;
 obs_data_array_t *g_hk_data = nullptr;
 
@@ -840,11 +855,19 @@ private:
 
 	void fail()
 	{
-		if (g_capture != "failed")
-			st::warn("on-screen pets and chat: Windows wouldn't leave the window out of captures (error %lu; it "
-				 "needs Windows 10 version 2004 or newer), so it stays hidden",
-				 last_err);
+		if (g_capture != "failed") {
+			if (old_windows())
+				st::warn("on-screen pets and chat: Windows wouldn't leave the window out of captures (error %lu; it "
+					 "needs Windows 10 version 2004 or newer), so it stays hidden",
+					 last_err);
+			else
+				st::warn("on-screen pets and chat: Windows wouldn't leave the window out of captures (error %lu: "
+					 "refused by the graphics driver; is the monitor plugged into the graphics card, and its "
+					 "driver up to date?), so it stays hidden",
+					 last_err);
+		}
 		g_capture = "failed";
+		g_capture_err = last_err;
 		failed_ns = os_gettime_ns();
 		u = QRect();
 	}
@@ -1058,7 +1081,8 @@ std::string state_ui()
 	       ",\"chat\":" + b(g_cfg.chat) + ",\"petsFps\":" + std::to_string(g_cfg.pets_fps) +
 	       ",\"chatFps\":" + std::to_string(g_cfg.chat_fps) + ",\"fpsChoices\":" + choices +
 	       ",\"obsFps\":" + std::to_string(obs_fps) + ",\"screen\":" + st::jstr(g_cfg.screen) + ",\"screens\":" + screens +
-	       ",\"status\":" + st::jstr(status) + ",\"found\":{\"pets\":" + std::to_string(g_found_pets.load()) +
+	       ",\"status\":" + st::jstr(status) + ",\"error\":" + std::to_string(g_capture_err) +
+	       ",\"oldWindows\":" + b(old_windows()) + ",\"found\":{\"pets\":" + std::to_string(g_found_pets.load()) +
 	       ",\"chat\":" + std::to_string(g_found_chat.load()) + "}}";
 }
 
