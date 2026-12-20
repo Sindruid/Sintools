@@ -823,6 +823,7 @@ void Session::apply_live(const QJsonObject &next, const QStringList &changed)
 	snd_quiet = QList<int>{30, 60, 120, 300, 600}.contains(q) ? q : 120;
 	snd_file = S.value("soundFile").toString() == "low" ? "low" : "tap";
 	snd_vol = S.contains("soundVolume") ? std::clamp(S.value("soundVolume").toVariant().toInt(), 0, 200) : 80;
+	snd_automod = B("soundAutomod", false);
 	if (changed.contains("activity") && activity != B("activity", false)) {
 		activity = B("activity", false);
 		ui->view->set_activity(activity);

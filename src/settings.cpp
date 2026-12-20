@@ -133,6 +133,7 @@ const Key KEYS[] = {
 	{"soundQuiet", CHOICE, "120", 0, 0, "30,60,120,300,600"},
 	{"soundFile", CHOICE, "\"tap\"", 0, 0, "tap,low"},
 	{"soundVolume", INT, "80", 0, 200, nullptr}, // up to 200%: 4x gain (felt loudness: squared)
+	{"soundAutomod", BOOL, "false", 0, 0, nullptr}, // a chat line chimes once OBSPETS' Auto mod left it (automod.hpp)
 };
 const char *KINDS = "follow,cheer,hype,power,unlock,charity,shoutout";
 
@@ -173,6 +174,8 @@ const Key ALERT_KEYS[] = {
 	{"ttsVolume", INT, "60", 0, 100, nullptr},
 	{"ttsMax", INT, "150", 10, 500, nullptr},   // characters read out, at most
 	{"ttsName", BOOL, "true", 0, 0, nullptr},   // "<name> says" first
+	{"ttsChat", BOOL, "false", 0, 0, nullptr},  // chat messages read out too (not commands or bots)
+	{"ttsAutomod", BOOL, "false", 0, 0, nullptr}, // every voice waits for OBSPETS' Auto mod to leave its text (automod.hpp)
 	{"paused", BOOL, "false", 0, 0, nullptr},   // alerts wait in the queue
 	{"look", CHOICE, "\"onyx\"", 0, 0, "paper,onyx"}, // every source's look (the page sets them all; new ones start with it)
 };

@@ -9,6 +9,7 @@
 #include "util.hpp"
 #include "youtube/youtube.hpp"
 #include "overlay/events.hpp"
+#include "automod.hpp"
 
 #include <QApplication>
 #include <QDateTime>
@@ -232,6 +233,7 @@ Session::Session(Panel::Impl *u) : ui(u), S(u->S)
 	snd_quiet = QList<int>{30, 60, 120, 300, 600}.contains(q) ? q : 120;
 	snd_file = S.value("soundFile").toString() == "low" ? "low" : "tap";
 	snd_vol = S.contains("soundVolume") ? std::clamp(S.value("soundVolume").toVariant().toInt(), 0, 200) : 80;
+	snd_automod = B("soundAutomod", false);
 
 	// where the box sends, when both chats are on (kept between runs)
 	st::Data saved(obs_data_create_from_json_file_safe(st::config_path("chatplus-ui.json").c_str(), "bak"));
@@ -1217,13 +1219,39 @@ void Session::heard(const Msg &m)
 	qint64 at = chat_live ? now_ms() : m.tag("tmi-sent-ts").toLongLong();
 	if (!chat_live && !at)
 		at = m.tag("rm-received-ts").toLongLong();
-	// your own messages chime too (by request), so a test message or a mod-account line is heard
-	if (chat_live && snd_mode != "off" && snd_vol > 0 &&
-	    (snd_mode == "all" ? at - last_chime >= 3000 : at - last_chat >= (qint64)snd_quiet * 1000)) {
-		last_chime = at;
+	// Waiting for OBSPETS' Auto mod: a chat line it checks counts once it's left (or no answer came in
+	// time), and never when it's deleted, so spam neither chimes nor resets After Quiet's quiet. Only
+	// chat lines: Auto mod never sees subs' messages, redemptions or Twitch's AutoMod holds.
+	QString id = m.tag("id");
+	if (chat_live && snd_automod && snd_mode != "off" && m.cmd == "PRIVMSG" && !id.isEmpty() &&
+	    am::checks(m.platform, m.kick() ? kick_channel : channel)) {
+		QByteArray who = login.toUtf8();
+		am::wait(id, guard([this, at, who](am::Verdict v) {
+			if (v == am::Verdict::Deleted)
+				st::info("Chat+: no chat sound for %s's message: OBSPETS' Auto mod deleted it", who.constData());
+			else if (heard_at(at))
+				st::info("Chat+: the chat sound waited %lld ms for OBSPETS' Auto mod%s", (long long)(now_ms() - at),
+					 v == am::Verdict::NoAnswer ? " (it didn't answer in time)" : "");
+		}));
+		return;
+	}
+	heard_at(at);
+}
+
+bool Session::heard_at(qint64 at)
+{
+	// your own messages chime too (by request), so a test message or a mod-account line is heard.
+	// Every Message's 3 s are counted from the last chime, so lines Auto mod lets through together
+	// chime once.
+	qint64 now = now_ms();
+	bool chimes = chat_live && snd_mode != "off" && snd_vol > 0 &&
+		      (snd_mode == "all" ? now - last_chime >= 3000 : at - last_chat >= (qint64)snd_quiet * 1000);
+	if (chimes) {
+		last_chime = now;
 		chime();
 	}
 	last_chat = std::max(last_chat, at);
+	return chimes;
 }
 
 void Session::chime()

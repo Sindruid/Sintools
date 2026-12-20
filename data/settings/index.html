@@ -182,6 +182,11 @@
 				<div class="set-name">Volume</div>
 				<div class="ctl"><div class="slider"><input type="range" min="0" max="200" step="5" aria-label="Chat sound volume"><span class="value"></span></div><button type="button" class="small" id="testSound">Test</button></div>
 			</div>
+			<div class="set" data-k="soundAutomod">
+				<div class="set-name">Wait for OBSPETS Auto Mod</div>
+				<div class="set-hint">The sound plays once Auto mod has checked the message, and not for one it deletes. Only while Auto mod is running.</div>
+				<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Wait for OBSPETS Auto Mod before the chat sound"><span class="toggle-track"></span></label></div>
+			</div>
 		</section>
 
 		<section class="card" id="sec-highlights" data-page="chat">
@@ -479,6 +484,16 @@
 				<div class="set" data-al="ttsName">
 					<div class="set-name">Read Username Before Message</div>
 					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Read Username Before Message"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-al="ttsChat">
+					<div class="set-name">Read Chat Messages</div>
+					<div class="set-hint">Normal chat messages too, between alerts, in the TTS Voice above. Not commands (!) or chat bots. Read by the Sintools Alerts in your live scene.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Read Chat Messages"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set" data-al="ttsAutomod">
+					<div class="set-name">Wait for OBSPETS Auto Mod</div>
+					<div class="set-hint">All TTS, chat and alerts: a message is read out only after OBSPETS' Auto mod has checked it, never one it flags, and not if it doesn't answer in time. Only while Auto mod is running.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Wait for OBSPETS Auto Mod before reading out"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set-group" id="ttsAi">AI Voices</div>
 				<p class="tts-intro">Free, natural-sounding voices that run on your PC: no account, nothing sent online. Listen first, then download the one you like (one click) and pick it in <b>TTS Voice</b> above.</p>

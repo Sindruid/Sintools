@@ -179,6 +179,7 @@ struct Session : std::enable_shared_from_this<Session> {
 	// the chime
 	QString snd_mode, snd_file;
 	int snd_quiet = 120, snd_vol = 80;
+	bool snd_automod = false; // a chat line chimes only once OBSPETS' Auto mod has left it (automod.hpp)
 	bool chat_live = false;
 	qint64 last_chat = 0, last_chime = 0;
 
@@ -279,6 +280,7 @@ struct Session : std::enable_shared_from_this<Session> {
 	void load_room(const QString &id);
 	void user_info(const QString &id, std::function<void(const UserInfo &)> done);
 	void heard(const Msg &m);
+	bool heard_at(qint64 at); // a line that counts, sent at `at` (ms): the chime's rules (true: it chimed)
 	void chime();
 	void conn_status(const QString &p, bool connected);
 	void recent(std::function<void(QVector<Msg>)> done);

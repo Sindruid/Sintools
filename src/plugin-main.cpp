@@ -34,6 +34,7 @@ not, see <https://www.gnu.org/licenses/>
 
 #include "activity/dock.hpp"
 #include "ads/dock.hpp"
+#include "automod.hpp"
 #include "chat/chat.hpp"
 #include "directmic/directmic.hpp"
 #include "ears.hpp"
@@ -349,6 +350,9 @@ bool obs_module_load(void)
 	// AI voices for alerts' text-to-speech, downloaded from the settings page (tts/)
 	tts::load();
 
+	// OBSPETS' Auto mod verdicts, for a chat sound or a voice that waits for them (automod.hpp)
+	am::load();
+
 	st::updater_start();
 	obs_frontend_add_event_callback(on_event, nullptr);
 	obs_frontend_add_tools_menu_item(MENU, [](void *) { st::open_settings(); }, nullptr);
@@ -386,6 +390,7 @@ void obs_module_unload(void)
 	goals::unload();
 	stats::unload();
 	tts::unload();
+	am::unload();
 	themes::unload();
 	ov::unload();
 	st::chat_unload(); // (after the sign-in's worker: a Chat+ thread may be waiting on it for a token)

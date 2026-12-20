@@ -913,7 +913,7 @@ void Panel::settings_changed(const QJsonObject &next)
 		d->S = next;
 		return;
 	}
-	static const QStringList LIVE = {"sound", "soundQuiet", "soundFile", "soundVolume", "activity", "textSize", "deleted"};
+	static const QStringList LIVE = {"sound", "soundQuiet", "soundFile", "soundVolume", "soundAutomod", "activity", "textSize", "deleted"};
 	QStringList changed;
 	QSet<QString> keys;
 	for (const QString &k : next.keys())

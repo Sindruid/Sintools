@@ -30,6 +30,7 @@
 #include "async.hpp"
 #include "tips/tips.hpp"
 #include "tts/tts.hpp"
+#include "automod.hpp"
 #include "youtube/youtube.hpp"
 
 #include <obs-frontend-api.h>
@@ -97,6 +98,8 @@ struct AlertCfg {
 	int tts_max = 150;
 	double tts_volume = .64;
 	bool tts_name = true, paused = false;
+	bool tts_chat = false;    // chat messages read out too
+	bool tts_automod = false; // every voice waits for OBSPETS' Auto mod to leave its text (automod.hpp)
 	LookCfg paper, onyx;
 	std::map<QString, EvCfg> ev;
 
@@ -156,6 +159,8 @@ AlertCfg read_alerts()
 	c.tts_volume = vol(o.value("ttsVolume").toInt(60));
 	c.tts_max = std::clamp(o.value("ttsMax").toInt(150), 10, 500);
 	c.tts_name = o.value("ttsName").toBool(true);
+	c.tts_chat = o.value("ttsChat").toBool(false);
+	c.tts_automod = o.value("ttsAutomod").toBool(false);
 	c.paused = o.value("paused").toBool(false);
 	c.paper = read_look(o.value("paper").toObject(), false);
 	c.onyx = read_look(o.value("onyx").toObject(), true);
@@ -220,6 +225,8 @@ struct Alert {
 	long long n = 0;             // what "min" is held against
 	bool blocked = false;        // a blocked word: no message, no voice
 	bool made_up = false;
+	QString platform;            // "twitch" | "kick" | "youtube" | "" (a tip)
+	QString msg_id;              // its message's chat line, when it's one (Auto mod checks those itself)
 };
 
 // What the OBSPETS pet answers (its alert kinds)
@@ -312,18 +319,44 @@ std::vector<std::pair<QString, bool>> expand(const QString &tpl, const Alert &a)
 	return out;
 }
 
-QString tidy_msg(QString m, const AlertCfg &c)
+QString no_links(QString m)
 {
 	static const QRegularExpression LINK(
 		"(?:https?://|www\\.)\\S+|\\b[\\w-]+(?:\\.[\\w-]+)*\\.(?:com|net|org|tv|gg|io|ly|me|co|xyz|app|dev|link|gl)\\b\\S*",
 		QRegularExpression::CaseInsensitiveOption);
+	return m.replace(LINK, "");
+}
+
+QString tidy_msg(QString m, const AlertCfg &c)
+{
 	if (c.hide_links)
-		m.replace(LINK, "");
+		m = no_links(m);
 	m = m.simplified();
 	if (m.size() > c.msg_max)
 		m = m.left(std::max(0, c.msg_max - 1)).trimmed() + QString::fromUtf8("\xE2\x80\xA6");
 	return m;
 }
+
+// Chat lines a Sintools Alerts reads out (or waits to): each is read once, by the first live source
+// to get it. UI thread.
+QSet<QString> g_said;
+std::deque<QString> g_said_order;
+bool claim_line(const QString &key)
+{
+	if (g_said.contains(key))
+		return false;
+	g_said.insert(key);
+	g_said_order.push_back(key);
+	while (g_said_order.size() > 1000) {
+		g_said.remove(g_said_order.front());
+		g_said_order.pop_front();
+	}
+	return true;
+}
+
+// Chat bots, never read out (Chat+'s list: chat/session.cpp)
+const QSet<QString> CHAT_BOTS = {"nightbot", "streamelements", "streamlabs", "moobot", "fossabot",
+				 "wizebot",  "sery_bot",       "botrix",     "botrixoficial", "kickbot"};
 
 bool has_blocked(const QString &s, const AlertCfg &c)
 {
@@ -606,8 +639,17 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	int gen = 0;     // a cleared queue drops the alert on screen and its timers
 	int show_id = 0; // the alert on screen (its timers)
 	std::unique_ptr<Alert> now, last;
-	uint64_t keep_until = 0; // ms (gfx clock): a voice still speaking keeps the alert up
+	uint64_t keep_until = 0; // ms (gfx clock): a voice still speaking (or waiting for Auto mod) keeps the alert up
 	uint64_t audio_end = 0;  // ns: where this source's sound ends
+	// Chat lines read out (Text-to-Speech → Read Chat Messages), one at a time, never over an alert
+	struct Voice {
+		QString text;
+		uint64_t at; // ms (gfx clock): when it was queued
+	};
+	std::deque<Voice> voices;
+	bool voicing = false;     // one is being made or read out
+	bool alert_waits = false; // an alert waits for it to end
+	int voice_gen = 0;        // (a cleared queue: the one being made is dropped)
 	QSet<QString> mass_gifts;
 	QString hype_id;
 	int hype_level = 0;
@@ -860,6 +902,9 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		now.reset();
 		stop_video();
 		push({Cmd::Clear});
+		voices.clear();
+		voice_gen++;
+		voicing = alert_waits = false;
 	}
 
 	void add(Alert a)
@@ -885,9 +930,14 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	{
 		if (q.empty() || cfg.a.paused) {
 			busy = false;
+			pump(); // (chat read out between alerts)
 			return;
 		}
 		busy = true;
+		if (voicing) { // a chat line is being read out: the alert comes once it's done
+			alert_waits = true;
+			return;
+		}
 		now = std::make_unique<Alert>(std::move(q.front()));
 		q.pop_front();
 		const Alert &a = *now;
@@ -935,9 +985,11 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			}
 			obs_source_release(s);
 		}
-		if (e.tts && !a.blocked && !t.msg.isEmpty())
-			speak(id, (cfg.a.tts_name ? a.name + ": " : QString()) + t.msg.left(cfg.a.tts_max));
-		else if (e.tts)
+		if (e.tts && !a.blocked && !t.msg.isEmpty()) {
+			QString line = (cfg.a.tts_name ? a.name + ": " : QString()) + t.msg.left(cfg.a.tts_max);
+			if (!approve(a, t.msg, id, line))
+				speak(id, line);
+		} else if (e.tts)
 			st::info("alerts: nothing to read out for this %s (%s)", a.kind.toUtf8().constData(),
 				 a.blocked ? "a blocked word" : "no message shown");
 
@@ -957,14 +1009,176 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			auto pcm = tts_render(text, voice, speed);
 			cp::post_ui([w, pcm, id, g] {
 				auto u = w.lock();
-				if (!u || !pcm)
+				if (!u)
 					return;
-				if (u->gen == g && u->show_id == id)
+				if (u->gen != g || u->show_id != id)
+					st::info("alerts: the voice was ready after its alert had gone, so it isn't played");
+				else if (pcm)
 					u->play_voice(*pcm);
 				else
-					st::info("alerts: the voice was ready after its alert had gone, so it isn't played");
+					u->keep_until = 0; // (no voice: nothing keeps the alert up)
 			});
 		});
+	}
+
+	// Text-to-Speech → Wait for OBSPETS Auto Mod: the alert's voice only once Auto mod has left its
+	// message. A chat line's (a cheer's, a Super Chat's) is the line's own verdict; any other text
+	// (a resub's, a tip's, a redemption's) OBSPETS checks with the next chat lines. The alert stays up
+	// while it waits. -> false: nothing to wait for (it's off, or Auto mod isn't running)
+	bool approve(const Alert &a, const QString &msg, int id, const QString &line)
+	{
+		if (!cfg.a.tts_automod || a.made_up || cfg.test)
+			return false;
+		std::weak_ptr<Ui> w = weak_from_this();
+		int g = gen;
+		QByteArray kind = a.kind.toUtf8();
+		auto done = [w, g, id, line, kind](am::Verdict v) {
+			auto u = w.lock();
+			if (!u)
+				return;
+			if (u->gen != g || u->show_id != id) {
+				st::info("alerts: Auto mod answered after the %s alert had gone, so its message isn't read out",
+					 kind.constData());
+			} else if (v == am::Verdict::Left) {
+				u->speak(id, line);
+			} else {
+				st::info("alerts: the %s alert's message isn't read out: %s", kind.constData(),
+					 v == am::Verdict::Deleted ? "OBSPETS' Auto mod flagged it" : "OBSPETS' Auto mod didn't answer in time");
+				u->keep_until = 0;
+			}
+		};
+		bool asked;
+		if (!a.msg_id.isEmpty() && am::checks(a.platform, a.platform == "kick" ? kk_on : tw_on)) {
+			am::wait(a.msg_id, done);
+			asked = true;
+		} else {
+			asked = am::check_text(a.platform, a.name, msg, done);
+		}
+		if (asked) {
+			keep_until = gfx::now_ms() + (uint64_t)am::wait_s() * 1000 + 1000;
+			st::info("alerts: the %s alert's message waits for OBSPETS' Auto mod before it's read out", kind.constData());
+		}
+		return asked;
+	}
+
+	// ---- chat read out (Text-to-Speech → Read Chat Messages): by a source in the program scene,
+	//      once whichever live source gets the line first, between alerts
+
+	void chat_line(const cp::Msg &m)
+	{
+		if (!cfg.a.tts_chat || cfg.test || m.has("historical"))
+			return;
+		qint64 sent = m.tag("tmi-sent-ts").toLongLong();
+		if (sent > 0 && QDateTime::currentMSecsSinceEpoch() - sent > 60000)
+			return; // (a reconnect catching up)
+		// a channel-points message the redemption's alert reads out already
+		if (m.has("custom-reward-id") && cfg.a.of("redeem").on && cfg.a.of("redeem").tts)
+			return;
+		QString name = m.tag("display-name");
+		if (name.isEmpty())
+			name = m.tag("login");
+		if (name.isEmpty())
+			name = m.nick;
+		QString login = (m.tag("login").isEmpty() ? m.nick : m.tag("login")).toLower();
+		chat_say(m.platform, m.tag("id"), name, login, m.text, m.kick() ? kk_on : tw_on);
+	}
+
+	void chat_say(const QString &platform, const QString &id, const QString &name, const QString &login, QString text,
+		      const QString &channel)
+	{
+		text = text.trimmed();
+		if (text.isEmpty() || text.startsWith('!') || CHAT_BOTS.contains(login) || has_blocked(name, cfg.a) ||
+		    has_blocked(text, cfg.a))
+			return;
+		if (cfg.a.hide_links)
+			text = no_links(text);
+		text = text.simplified();
+		if (text.isEmpty())
+			return;
+		obs_source_t *s = obs_weak_source_get_source(weak);
+		bool live = s && obs_source_active(s); // (only one in the program scene is heard on stream)
+		obs_source_release(s);
+		if (!live || (!id.isEmpty() && !claim_line(platform + ":" + id)))
+			return;
+		QString line = (cfg.a.tts_name ? name + ": " : QString()) + text.left(cfg.a.tts_max);
+		if (cfg.a.tts_automod && !id.isEmpty() && am::checks(platform, channel)) {
+			std::weak_ptr<Ui> w = weak_from_this();
+			QByteArray who = name.toUtf8();
+			am::wait(id, [w, line, who](am::Verdict v) {
+				auto u = w.lock();
+				if (!u)
+					return;
+				if (v == am::Verdict::Left)
+					u->chat_voice(line);
+				else
+					st::info("alerts: %s's chat message isn't read out: %s", who.constData(),
+						 v == am::Verdict::Deleted ? "OBSPETS' Auto mod deleted it"
+									   : "OBSPETS' Auto mod didn't answer in time");
+			});
+			return;
+		}
+		chat_voice(line);
+	}
+
+	void chat_voice(const QString &text)
+	{
+		if (!cfg.a.tts_chat)
+			return; // (switched off while it waited for Auto mod)
+		voices.push_back({text, gfx::now_ms()});
+		while (voices.size() > 5) // (a busy chat: the oldest go, so what's read out is still what's said now)
+			voices.pop_front();
+		pump();
+	}
+
+	// The next chat line, when no alert is up and nothing is being read out
+	void pump()
+	{
+		if (voicing || busy)
+			return;
+		while (!voices.empty() && gfx::now_ms() - voices.front().at > 60000)
+			voices.pop_front();
+		if (voices.empty())
+			return;
+		QString text = std::move(voices.front().text);
+		voices.pop_front();
+		voicing = true;
+		int vg = ++voice_gen;
+		std::weak_ptr<Ui> w = weak_from_this();
+		QString voice = cfg.a.voice;
+		double speed = cfg.a.tts_speed;
+		cp::run_bg(cp::Pool::Images, [w, text, voice, speed, vg] {
+			auto pcm = tts_render(text, voice, speed);
+			cp::post_ui([w, pcm, vg] {
+				auto u = w.lock();
+				if (!u || u->voice_gen != vg)
+					return;
+				uint64_t ms = 0;
+				if (obs_source_t *s = pcm ? obs_weak_source_get_source(u->weak) : nullptr) {
+					play(s, *pcm, u->cfg.a.tts_volume, &u->audio_end);
+					st::info("alerts: '%s' reads out a chat message (%.2f s at %.0f%%)", obs_source_get_name(s),
+						 pcm->seconds(), u->cfg.a.tts_volume * 100);
+					obs_source_release(s);
+					uint64_t t = os_gettime_ns();
+					ms = u->audio_end > t ? (u->audio_end - t) / 1000000 : 0;
+				}
+				QTimer::singleShot((int)ms + 400, host(), [w, vg] {
+					auto u = w.lock();
+					if (u && u->voice_gen == vg)
+						u->voice_done();
+				});
+			});
+		});
+	}
+
+	void voice_done()
+	{
+		voicing = false;
+		if (alert_waits) {
+			alert_waits = false;
+			next();
+		} else {
+			pump();
+		}
 	}
 
 	void play_voice(const Pcm &pcm)
@@ -996,7 +1210,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	{
 		uint64_t t = gfx::now_ms();
 		if (!force && keep_until > t) {
-			out_after(id, (int)(keep_until - t));
+			out_after(id, (int)std::min<uint64_t>(keep_until - t, 500)); // (it may come sooner: Auto mod answered)
 			return;
 		}
 		show_id++; // (its timers do nothing now)
@@ -1043,9 +1257,14 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			who = "Anonymous";
 		Alert a;
 		a.name = who;
+		a.platform = m.platform;
 		auto num = [](long long n) { return QLocale().toString(n); };
 		if (m.kick()) {
-			if (m.cmd == "PRIVMSG" || m.cmd == "ROOMSTATE")
+			if (m.cmd == "PRIVMSG") {
+				chat_line(m);
+				return;
+			}
+			if (m.cmd == "ROOMSTATE")
 				return;
 			if (m.cmd == "REDEEM") {
 				a.kind = "redeem";
@@ -1114,6 +1333,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			add(std::move(a));
 		} else if (m.cmd == "PRIVMSG" && m.has("bits")) {
 			a.kind = "bits";
+			a.msg_id = m.tag("id");
 			a.n = m.tag("bits").toLongLong();
 			a.v.insert("amount", num(a.n));
 			QStringList words;
@@ -1122,6 +1342,8 @@ struct Ui : std::enable_shared_from_this<Ui> {
 					words << w;
 			a.msg = words.join(' ').trimmed();
 			add(std::move(a));
+		} else if (m.cmd == "PRIVMSG") {
+			chat_line(m);
 		}
 	}
 
@@ -1131,6 +1353,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		auto num = [](long long n) { return QLocale().toString(n); };
 		Alert a;
 		a.name = ev.value("user_name").toString();
+		a.platform = "twitch";
 		if (type == "channel.follow") {
 			a.kind = "follow";
 		} else if (type == "channel.channel_points_custom_reward_redemption.add") {
@@ -1229,6 +1452,13 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			QJsonObject l = v.toObject();
 			QString id = l.value("id").toString(), k = l.value("kind").toString();
 			qint64 ts = (qint64)l.value("ts").toDouble();
+			if (k == "chat") { // (read out, if that's on)
+				if (cfg.a.tts_chat && !cfg.test && !id.isEmpty() && !l.value("old").toBool() && !(ts > 0 && now - ts > 60000)) {
+					QString name = yt::plain_name(l.value("user").toString());
+					chat_say("youtube", id, name, name.toLower(), l.value("text").toString(), QString());
+				}
+				continue;
+			}
 			if (k != "superchat" && k != "sticker" && k != "member" && k != "gifting")
 				continue;
 			if (id.isEmpty() || yt_seen.contains(id) || l.value("old").toBool() || (ts > 0 && now - ts > 120000))
@@ -1240,8 +1470,10 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			a.name = yt::plain_name(l.value("user").toString());
 			if (a.name.isEmpty())
 				a.name = "Someone";
+			a.platform = "youtube";
 			QString text = l.value("text").toString();
 			if (k == "superchat" || k == "sticker") {
+				a.msg_id = id; // (Auto mod checks a Super Chat's line like any other)
 				a.kind = "superchat";
 				a.v.insert("what", k == "sticker" ? "Super Sticker" : "Super Chat");
 				a.v.insert("amount", l.value("amount").toString());

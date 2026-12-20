@@ -53,6 +53,8 @@ target_sources(
     src/settings.hpp
     src/ears.cpp
     src/ears.hpp
+    src/automod.cpp
+    src/automod.hpp
     src/core/server.cpp
     src/core/server.hpp
     src/core/updater.cpp

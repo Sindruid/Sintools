@@ -29,6 +29,9 @@ namespace ov {
 //                (every key optional; yt_state: on_air | looking | idle | quota | not_enabled | error)
 //   "badges"  {channel, room_id} -> {"set/version": "https://...png", ...} (Twitch, needs a sign-in)
 //   "youtube_recent" -> {lines: [...]} (the last YouTube lines, for a chat that just started)
+//   "automod_check" {platform, user, text} -> {id} (OBSPETS after 1.0.0, while its Auto mod runs):
+//                text no chat shows, checked with the next chat lines. Its verdict is broadcast like
+//                a line's: "checked" with the id, or "strike" (nothing is deleted for it anywhere).
 //   (Whichever plugin reads YouTube answers yt_state and youtube_recent; only one reads a channel.
 //   OBSPETS 0.17.3 and newer also send "yt_follows": true: it broadcasts new subscribers too.)
 using Provider = std::function<std::string(const std::string &what, const std::string &args)>;

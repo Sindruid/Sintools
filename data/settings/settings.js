@@ -361,7 +361,7 @@
 		for (const k of ['activityKinds', 'kickFollows']) $(`.set[data-k="${k}"]`).classList.toggle('off', !act);
 		const snd = chat.sound !== 'off';
 		$('.set[data-k="soundQuiet"]').hidden = chat.sound !== 'quiet';
-		for (const k of ['soundFile', 'soundVolume']) $(`.set[data-k="${k}"]`).classList.toggle('off', !snd);
+		for (const k of ['soundFile', 'soundVolume', 'soundAutomod']) $(`.set[data-k="${k}"]`).classList.toggle('off', !snd);
 		$('#soundHint').textContent = chat.sound === 'all' ? 'Rate-limited to once every 3 seconds.' : '';
 		paintMini();
 	}

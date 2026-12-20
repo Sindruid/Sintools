@@ -24,7 +24,7 @@ Provider g_provider;
 std::function<void(const std::string &, const std::string &)> g_on_broadcast;
 std::mutex g_listen_mu;
 std::vector<std::function<void(const std::string &, const std::string &)>> g_listeners;
-const char *const WHATS[] = {"account", "badges", "youtube_recent", "signins", "token", "signin"};
+const char *const WHATS[] = {"account", "badges", "youtube_recent", "signins", "token", "signin", "automod_check"};
 const char *const PLUGINS[] = {"sintools", "obspet"};
 bool g_connected = false;
 
