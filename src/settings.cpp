@@ -7,6 +7,7 @@
 #include "net.hpp"
 #include "activity/activity.hpp"
 #include "goals/goals.hpp"
+#include "stats/stats.hpp"
 #include "directmic/directmic.hpp"
 #include "overlay/alerts.hpp"
 #include "overlay/sources.hpp"
@@ -1304,6 +1305,14 @@ HttpResp settings_api(const HttpReq &r)
 		}
 		return json_resp("{\"ok\":true,\"screenOverlay\":" + (r.method == "POST" ? scr::patch(r.body) : scr::state_json()) + "}");
 	}
+	if (p == "/settings/api/stats" && r.method == "GET") // stream stats: its settings and what it sees
+		return json_resp(stats::page_json());
+	if (p == "/settings/api/stats/preview") { // the panel as it draws now (PNG, base64)
+		std::string png = stats::preview_png();
+		if (png.empty())
+			return json_resp("{\"png\":\"\"}");
+		return json_resp("{\"png\":" + jstr(QByteArray::fromStdString(png).toBase64().toStdString()) + "}");
+	}
 	if (r.method != "POST")
 		return json_resp("{\"error\":\"method\"}", 405);
 	if (p == "/settings/api/chatlook" && !r.q("src").empty()) { // ?src=<a chat with its own look>[&do=share|follow|size]
@@ -1458,6 +1467,12 @@ HttpResp settings_api(const HttpReq &r)
 		if (j.empty())
 			return json_resp("{\"error\":\"That isn't a .wav Sintools can read (PCM or float).\"}", 400);
 		return json_resp("{\"ok\":true,\"goals\":" + j + "}");
+	}
+	if (p == "/settings/api/stats" && r.method == "POST") // a patch of its settings
+		return json_resp(stats::page_patch(r.body));
+	if (p == "/settings/api/stats/do") { // ?what=add|reset|move|lock|center|defaults
+		std::string j = stats::page_do(r.q("what"));
+		return json_resp(j, j.rfind("{\"error\"", 0) == 0 ? 409 : 200);
 	}
 	if (p == "/settings/api/dock") { // show the Chat+ dock (it may be closed)
 		chat_dock_show();

@@ -1751,7 +1751,7 @@
 
 	// ------------------------------------------------------------ the menu: one section at a time, and Find a setting
 
-	const PAGES = ['chat', 'overlay', 'screenoverlay', 'share', 'alerts', 'activity', 'goals', 'directmic'];
+	const PAGES = ['chat', 'overlay', 'screenoverlay', 'share', 'alerts', 'activity', 'goals', 'stats', 'directmic'];
 	let page = 'chat';
 	try { const p = localStorage.getItem('page'); if (PAGES.includes(p)) page = p; } catch { /* no storage */ }
 
@@ -1792,7 +1792,7 @@
 	}
 
 	// The tab buttons that show an element, outermost first (a look row sits in On stream › Look).
-	const TAB_BARS = [['pane', '#ovTabs'], ['alpane', '#alTabs'], ['acpane', '#acTabs'], ['cltab', '#clTabs'], ['gopane', '#goTabs']];
+	const TAB_BARS = [['pane', '#ovTabs'], ['alpane', '#alTabs'], ['acpane', '#acTabs'], ['cltab', '#clTabs'], ['gopane', '#goTabs'], ['stpane', '#stTabs']];
 	function tabsOf(el) {
 		const out = [];
 		for (let n = el; n && n !== document.body; n = n.parentElement) {

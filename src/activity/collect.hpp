@@ -18,6 +18,8 @@ public:
 
 	std::function<void(Ev)> on_event;                                          // something happened
 	std::function<void(const QString &gift_id, const QString &name)> on_recipient; // a gift bomb's sub
+	// every chat message (Twitch, Kick; YouTube's when it listens to YouTube): platform, the chatter's login
+	std::function<void(const QString &platform, const QString &login)> on_chat;
 
 	void apply(const Cfg &c); // (re)connects to the chats and events the settings ask for
 	void stop();

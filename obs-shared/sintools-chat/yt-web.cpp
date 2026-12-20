@@ -300,9 +300,13 @@ void convert(const QJsonObject &action, std::vector<std::string> *out)
 
 } // namespace
 
-Live find_live(const std::string &channel, std::string *video, std::string *why)
+Live find_live(const std::string &channel, std::string *video, std::string *why, long long *viewers, long long *started)
 {
 	video->clear();
+	if (viewers)
+		*viewers = -1;
+	if (started)
+		*started = 0;
 	std::string c = channel;
 	if (!c.empty() && c[0] == '@')
 		c.erase(0, 1);
@@ -341,6 +345,26 @@ Live find_live(const std::string &channel, std::string *video, std::string *why)
 	if (r.body.find("\"liveBroadcastDetails\":{\"isLiveNow\":true") == std::string::npos)
 		return Live::No;
 	*video = v;
+	// "originalViewCount":"1234" (the "1,234 watching now" line); "startTimestamp":"2026-...+00:00"
+	auto quoted = [&](const char *key) {
+		std::string k = std::string("\"") + key + "\":\"";
+		size_t a = r.body.find(k);
+		if (a == std::string::npos)
+			return std::string();
+		a += k.size();
+		size_t b = r.body.find('"', a);
+		return b == std::string::npos || b - a > 64 ? std::string() : r.body.substr(a, b - a);
+	};
+	if (viewers) {
+		std::string n = quoted("originalViewCount");
+		if (!n.empty() && std::all_of(n.begin(), n.end(), [](char c) { return c >= '0' && c <= '9'; }))
+			*viewers = std::stoll(n);
+	}
+	if (started) {
+		QDateTime t = QDateTime::fromString(QString::fromStdString(quoted("startTimestamp")), Qt::ISODate);
+		if (t.isValid())
+			*started = t.toMSecsSinceEpoch();
+	}
 	return Live::Yes;
 }
 

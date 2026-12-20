@@ -66,6 +66,8 @@ struct Collector::Impl : std::enable_shared_from_this<Impl> {
 			who = m.tag("login");
 		if (who.isEmpty())
 			who = m.nick;
+		if (m.cmd == "PRIVMSG" && owner && owner->on_chat)
+			owner->on_chat(m.kick() ? "kick" : "twitch", (m.tag("login").isEmpty() ? m.nick : m.tag("login")).toLower());
 		Ev e;
 		e.platform = m.kick() ? "kick" : "twitch";
 		e.name = who;
@@ -202,8 +204,11 @@ struct Collector::Impl : std::enable_shared_from_this<Impl> {
 			if (l.value("old").toBool() || (ts > 0 && now_ms() - ts > 120000) || seen(l.value("id").toString()))
 				continue;
 			QString k = l.value("kind").toString();
-			if (k.isEmpty() || k == "chat")
+			if (k.isEmpty() || k == "chat") {
+				if (owner && owner->on_chat)
+					owner->on_chat("youtube", l.value("uid").toString());
 				continue;
+			}
 			Ev e;
 			e.platform = "youtube";
 			e.name = yt::plain_name(l.value("user").toString());

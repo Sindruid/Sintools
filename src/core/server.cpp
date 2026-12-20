@@ -109,6 +109,7 @@ struct File {
 	{"settings", "share.js", "text/javascript; charset=utf-8"},
 	{"settings", "goals.js", "text/javascript; charset=utf-8"},
 	{"settings", "tips.js", "text/javascript; charset=utf-8"},
+	{"settings", "stats.js", "text/javascript; charset=utf-8"},
 	{"update", "update.js", "text/javascript; charset=utf-8"},
 	{"update", "uninstall.js", "text/javascript; charset=utf-8"},
 	{"chat", "index.html", "text/html; charset=utf-8"}, // (with the key only: chat_page())

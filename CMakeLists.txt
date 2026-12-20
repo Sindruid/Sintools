@@ -108,6 +108,11 @@ target_sources(
     src/goals/source.cpp
     src/goals/dock.cpp
     src/goals/dock.hpp
+    src/stats/stats.cpp
+    src/stats/stats.hpp
+    src/stats/internal.hpp
+    src/stats/paint.cpp
+    src/stats/source.cpp
     src/youtube/youtube.cpp
     src/youtube/youtube.hpp
     src/streaminfo/service.cpp

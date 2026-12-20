@@ -22,7 +22,10 @@ enum class Live { Yes, No, Failed };
 // The channel's live video now. `channel`: the signed-in channel's handle (without the @, any case), or
 // its id ("UC...") when it has no handle. Failed: YouTube didn't answer, or the page wasn't what it
 // should be (*why says what).
-Live find_live(const std::string &channel, std::string *video, std::string *why = nullptr);
+// viewers, started: when it's live, how many watch now (-1: the page didn't say) and when it went
+// live (ms since the epoch, 0: the page didn't say), from the same page.
+Live find_live(const std::string &channel, std::string *video, std::string *why = nullptr, long long *viewers = nullptr,
+	       long long *started = nullptr);
 
 class Chat {
 public:

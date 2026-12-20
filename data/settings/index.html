@@ -42,6 +42,7 @@
 				<button type="button" data-go="alerts"><span class="pg-name">Alerts</span><span class="pg-sub">Follows, subs, raids and the rest</span></button>
 				<button type="button" data-go="activity"><span class="pg-name">Activity dock</span><span class="pg-sub">The events, away from chat</span></button>
 				<button type="button" data-go="goals"><span class="pg-name">Goals</span><span class="pg-sub">Goal bars for Twitch, Kick and YouTube together</span></button>
+				<button type="button" data-go="stats"><span class="pg-name">Stream stats</span><span class="pg-sub">Viewers, follows and more, on stream or your screen</span></button>
 				<button type="button" data-go="directmic"><span class="pg-name">Direct Mic</span><span class="pg-sub">Your mic from AudioCleaner</span></button>
 			</div>
 		</nav>
@@ -765,6 +766,63 @@
 			</datalist>
 		</section>
 
+		<section class="card" id="stats" data-page="stats">
+			<div class="card-head">
+				<h2>Stream stats</h2>
+				<span class="chip" id="stLive"></span>
+			</div>
+			<p class="muted small pane-intro">Your viewers, follows, subs and more on Twitch, Kick and YouTube, added up or each on its own line. Put it on stream, on your screen over your game (only you see it), or both. It starts counting again each time you go live.</p>
+
+			<div class="al-prev">
+				<div class="al-prev-bar">
+					<span class="muted small" id="stPrevLabel">Made-up numbers while you're offline</span>
+					<span class="grow"></span>
+					<span class="muted small num" id="stSince"></span>
+					<button type="button" class="small ghost" id="stReset" title="New followers, subs, chat and the rest start from zero">Start over</button>
+				</div>
+				<div class="al-prev-img"><img id="stPrev" alt="Your stream stats as they look now"></div>
+			</div>
+
+			<div class="st-where">
+				<div class="st-place">
+					<div class="st-place-head">
+						<b>On stream</b>
+						<label class="toggle" title="Every Sintools Stats source shows it"><input type="checkbox" id="stStream" aria-label="Show on stream"><span class="toggle-track"></span></label>
+					</div>
+					<p class="muted small" id="stStreamHint"></p>
+					<div class="st-btns">
+						<button type="button" class="small primary" id="stAdd">Add to this scene</button>
+					</div>
+				</div>
+				<div class="st-place">
+					<div class="st-place-head">
+						<b>On your screen</b>
+						<label class="toggle" title="A small window over your game"><input type="checkbox" id="stScreen" aria-label="Show on your screen"><span class="toggle-track"></span></label>
+					</div>
+					<p class="muted small" id="stScreenHint"></p>
+					<div class="st-btns">
+						<button type="button" class="small" id="stMove">Move it</button>
+						<button type="button" class="small ghost" id="stCorner">Back to the corner</button>
+					</div>
+				</div>
+			</div>
+
+			<div class="seg tabs" id="stTabs" role="tablist" aria-label="Stream stats settings">
+				<button type="button" role="tab" data-tab="what">What it shows</button>
+				<button type="button" role="tab" data-tab="layout">Layout</button>
+				<button type="button" role="tab" data-tab="look">Look</button>
+				<button type="button" role="tab" data-tab="screen">On your screen</button>
+			</div>
+			<div data-stpane="what" id="stWhat"></div>
+			<div data-stpane="layout" id="stLayout"></div>
+			<div data-stpane="look" id="stLook"></div>
+			<div data-stpane="screen" id="stScreenPane"></div>
+			<div class="ac-foot">
+				<span class="grow"></span>
+				<button type="button" class="small ghost" id="stDefaults">Default look</button>
+			</div>
+		</section>
+
 		<section class="card" id="directmic" data-page="directmic">
 			<div class="card-head">
 				<h2>Direct Mic</h2>
@@ -798,6 +856,7 @@
 <script src="screen-mirror.js"></script>
 <script src="share.js"></script>
 <script src="goals.js"></script>
+<script src="stats.js"></script>
 <script src="tips.js"></script>
 </body>
 </html>

@@ -38,6 +38,7 @@ not, see <https://www.gnu.org/licenses/>
 #include "ears.hpp"
 #include "goals/dock.hpp"
 #include "goals/goals.hpp"
+#include "stats/stats.hpp"
 #include "hex/hex.hpp"
 #include "multistream/dock.hpp"
 #include "multistream/targets.hpp"
@@ -113,6 +114,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		if (activity_dock)
 			activity_dock->obs_ready(); // (after the overlays: it shares their sockets)
 		goals::loaded(); // (the same)
+		stats::loaded(); // (the same)
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
 		// OBS has set its stream encoders up by now, so every destination shares them.
@@ -123,6 +125,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		if (activity_dock)
 			activity_dock->stream_started();
 		goals::stream_started();
+		stats::stream_started();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
 		// Only a deliberate Stop gets here (libobs signals "stopping" from obs_output_stop alone).
@@ -133,8 +136,10 @@ static void on_event(enum obs_frontend_event ev, void *)
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
-		if (ev == OBS_FRONTEND_EVENT_STREAMING_STOPPED)
+		if (ev == OBS_FRONTEND_EVENT_STREAMING_STOPPED) {
 			goals::stream_stopped();
+			stats::stream_stopped();
+		}
 		if (multi_dock)
 			multi_dock->update_main();
 		st::updater_output_changed(ev == OBS_FRONTEND_EVENT_STREAMING_STARTING);
@@ -170,6 +175,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		goals_dock = nullptr;
 		goals::release_preview();
 		goals::exit(); // (before the overlays' sockets stop)
+		stats::exit(); // (the same)
 		yt::stop(); // (before the sign-in's worker: it may be waiting on it for a token)
 		scr::exit(); // (before the chat engine stops: it frees its Sintools Chat)
 		share::exit();
@@ -238,6 +244,7 @@ bool obs_module_load(void)
 		if (activity_dock)
 			activity_dock->account_changed();
 		goals::account_changed();
+		stats::account_changed();
 	};
 
 	// Multistream
@@ -309,6 +316,9 @@ bool obs_module_load(void)
 		goals_dock = gd;
 	}
 
+	// Stream stats: the Sintools Stats source and the window on your screen (stats/)
+	stats::load();
+
 	st::updater_start();
 	obs_frontend_add_event_callback(on_event, nullptr);
 	obs_frontend_add_tools_menu_item(MENU, [](void *) { st::open_settings(); }, nullptr);
@@ -343,6 +353,7 @@ void obs_module_unload(void)
 	ov::mirror::unload();
 	dm::unload();
 	goals::unload();
+	stats::unload();
 	ov::unload();
 	st::chat_unload(); // (after the sign-in's worker: a Chat+ thread may be waiting on it for a token)
 	ms::Manager::get().shutdown();
