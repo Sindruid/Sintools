@@ -103,6 +103,7 @@ obs_source_t *g_ext = nullptr; // your source ("source"): a reference, shown (ob
 QPointer<QAction> g_menu_action; // Tools → Sintools: Screen overlay
 bool g_place_test = false;       // made-up chat turned on to place it the first time: off once locked
 std::string g_capture = "off"; // hidden | shown | failed | off
+bool g_resume_moderating = false; // hidden while moderating: moderating again when it's shown
 unsigned long g_capture_err = 0; // why it failed: SetWindowDisplayAffinity's error (8 on Windows 10: an UpdateLayeredWindow window)
 std::string g_notice;            // for the settings page, once: a patch it couldn't take
 
@@ -1423,6 +1424,9 @@ void set_on(bool on)
 				g_win->show();
 				if (obs_source_t *s = shown())
 					gfx_start(s);
+				if (g_resume_moderating && g_cfg.locked && g_cfg.show == "chat")
+					g_win->set_moderating(true);
+				g_resume_moderating = false;
 			} else {
 				g_cfg.on = false; // (no chat to draw: the settings page shouldn't say it's on)
 			}
@@ -1430,6 +1434,7 @@ void set_on(bool on)
 			// (g_cfg.geo is kept up to date by the moves it makes itself, so where Windows may
 			// have pushed it isn't saved as its place)
 			if (Win *w = g_win.data()) { // (later: this may come from the window's own menu)
+				g_resume_moderating = w->is_moderating();
 				g_win = nullptr;
 				w->hide();
 				w->deleteLater();
@@ -1612,7 +1617,7 @@ std::string state_ui()
 	       ",\"ready\":" + b(g_loaded) + ",\"show\":" + st::jstr(g_cfg.show) + ",\"url\":" + st::jstr(g_cfg.url) +
 	       ",\"urlOk\":" + b(!clean_url(g_cfg.url).empty()) + ",\"browser\":" + b(has_browser()) +
 	       ",\"source\":" + st::jstr(g_cfg.source) + ",\"sourceFound\":" + b(g_ext != nullptr) +
-	       ",\"sources\":" + sources_json() + ",\"hotkeys\":{\"move\":" + hotkey_json(g_hk_move) +
+	       ",\"sources\":" + sources_json() + ",\"hotkeys\":{\"toggle\":" + hotkey_json(g_hk_toggle) + ",\"move\":" + hotkey_json(g_hk_move) +
 	       ",\"moderate\":" + hotkey_json(g_hk_mod) + "}" + (g_notice.empty() ? "" : ",\"notice\":" + st::jstr(g_notice)) + "}";
 }
 
@@ -1795,7 +1800,9 @@ std::string patch(const std::string &json)
 		if (has("hotkeys")) {
 			st::Data hk(obs_data_get_obj(p, "hotkeys"));
 			if (hk) {
+				st::Data tg(obs_data_get_obj(hk.get(), "toggle"));
 				st::Data mv(obs_data_get_obj(hk.get(), "move")), md(obs_data_get_obj(hk.get(), "moderate"));
+				set_hotkey(g_hk_toggle, tg.get());
 				set_hotkey(g_hk_move, mv.get());
 				set_hotkey(g_hk_mod, md.get());
 			}

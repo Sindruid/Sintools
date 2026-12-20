@@ -3,7 +3,7 @@
 //   GET  /settings/api/screenoverlay              its state
 //   POST /settings/api/screenoverlay  {...}       a patch: on, hideCapture, locked, moderating, opacity, fps, follow, test,
 //                                                 show (chat | url | source), url, source (a source's or scene's name),
-//                                                 hotkeys: {move|moderate: {key: "OBS_KEY_F8", control, alt, shift} | {clear: true}}
+//                                                 hotkeys: {toggle|move|moderate: {key: "OBS_KEY_F8", control, alt, shift} | {clear: true}}
 //   POST /settings/api/screenoverlay?do=look      its look in OBS (the source's Properties)
 //   POST /settings/api/screenoverlay?do=center    back to the right of the main screen
 'use strict';
@@ -33,6 +33,11 @@
 			<div class="set-name">Show it</div>
 			<div class="set-hint" data-so="onHint"></div>
 			<div class="ctl"><label class="toggle" title="Screen overlay on or off"><input type="checkbox" data-so="on" aria-label="Screen overlay"><span class="toggle-track"></span></label></div>
+		</div>
+		<div class="set">
+			<div class="set-name">Show or hide hotkey</div>
+			<div class="set-hint">Press once to show it, again to hide it.</div>
+			<div class="ctl"><button type="button" class="small hk" data-hk="toggle"></button><button type="button" class="small ghost" data-hk-clear="toggle" title="Remove the hotkey">Clear</button></div>
 		</div>
 		<div class="set">
 			<div class="set-name">What it shows</div>
