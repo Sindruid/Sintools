@@ -53,8 +53,12 @@ const char *PROC_STATE = "void sintools_mirror_state(out string state)";
 const char *PROC_PATCH = "void sintools_mirror_patch(in string json, out string state)";
 // Frame rates to pick from, each for pets and chat (they're drawn apart, so each keeps its own)
 const int FPS_CHOICES[] = {60, 30, 20, 15, 10};
-const int PETS_FPS = 60, CHAT_FPS = 30; // (pets move all the time; chat mostly sits still)
+const int PETS_FPS = 60, CHAT_FPS = 30, ALERTS_FPS = 60; // (pets and alerts move all the time; chat mostly sits still)
 const char *PET_ID = "obspet";        // OBSPETS' source (pet-source.cpp's PET_SOURCE_ID)
+// Sintools Alerts (overlay/alert-source.cpp), and its 0.3.0 id as Sindruid Tools
+const char *ALERT_IDS[] = {"sintools_alerts", "sindruid_alerts"};
+// what an item is: each kind is drawn at its own rate
+enum Kind { PETS, CHAT, ALERTS, KINDS };
 const int MAX_DEPTH = 8;              // scenes in scenes, groups in them
 
 // ------------------------------------------------------------------ settings (UI thread)
@@ -63,8 +67,9 @@ struct Cfg {
 	bool on = true; // the hotkey's switch: off hides both, keeping which ones you picked
 	bool pets = false;
 	bool chat = false;
+	bool alerts = false; // Sintools Alerts (only with Sintools: OBSPETS has none)
 	std::string screen; // QScreen::name(); empty: the main screen
-	int pets_fps = PETS_FPS, chat_fps = CHAT_FPS;
+	int pets_fps = PETS_FPS, chat_fps = CHAT_FPS, alerts_fps = ALERTS_FPS;
 };
 Cfg g_cfg;
 
@@ -102,14 +107,14 @@ obs_data_array_t *g_hk_data = nullptr;
 // ------------------------------------------------------------------ what the graphics side is told
 
 struct Params {
-	bool pets = false, chat = false;
+	bool on[KINDS] = {};
 	int mw = 0, mh = 0; // the monitor, in physical px (0: off)
-	int pets_fps = PETS_FPS, chat_fps = CHAT_FPS;
+	int fps[KINDS] = {PETS_FPS, CHAT_FPS, ALERTS_FPS};
 };
 std::mutex g_pmu;
 Params g_params; // (g_pmu)
-std::atomic<int> g_found_pets{0}, g_found_chat{0};
-std::atomic<int> g_drawn_pets{0}, g_drawn_chat{0}; // times each was drawn (for the test dump's rates)
+std::atomic<int> g_found[KINDS] = {}; // in the program scene
+std::atomic<int> g_drawn[KINDS] = {}; // times each was drawn (for the test dump's rates)
 
 // a frame for the window: `u` is the texture's place on the monitor (physical px; empty: nothing to
 // show), `r` the part of it that holds anything (in the texture's px), `img` those pixels
@@ -129,15 +134,15 @@ struct Item {
 	uint32_t cx = 0, cy = 0;     // its size after the crop
 	obs_sceneitem_crop crop{};
 	bool cropped = false;
-	bool pet = false; // else a chat
+	int kind = PETS;
 };
 
 struct Walk {
-	bool pets = false, chat = false;
+	const bool *want = nullptr; // [KINDS]
 	matrix4 parent;
 	int depth = 0;
 	std::vector<Item> *out = nullptr;
-	int *pets_n = nullptr, *chat_n = nullptr;
+	int *found = nullptr; // [KINDS]
 };
 
 bool walk_cb(obs_scene_t *, obs_sceneitem_t *it, void *p)
@@ -170,12 +175,17 @@ bool walk_cb(obs_scene_t *, obs_sceneitem_t *it, void *p)
 	const char *id = obs_source_get_unversioned_id(s);
 	if (!id)
 		return true;
-	const bool pet = strcmp(id, PET_ID) == 0, chat = !pet && ov::is_chat(id);
-	if (pet)
-		++*wk.pets_n;
-	if (chat)
-		++*wk.chat_n;
-	if (!(pet && wk.pets) && !(chat && wk.chat))
+	int kind = -1;
+	if (strcmp(id, PET_ID) == 0)
+		kind = PETS;
+	else if (ov::is_chat(id))
+		kind = CHAT;
+	else if (strcmp(id, ALERT_IDS[0]) == 0 || strcmp(id, ALERT_IDS[1]) == 0)
+		kind = ALERTS;
+	if (kind < 0)
+		return true;
+	++wk.found[kind];
+	if (!wk.want[kind])
 		return true;
 	const uint32_t w = obs_source_get_width(s), h = obs_source_get_height(s);
 	if (!w || !h)
@@ -190,7 +200,7 @@ bool walk_cb(obs_scene_t *, obs_sceneitem_t *it, void *p)
 	item.cy = (uint32_t)cy;
 	item.cropped = item.crop.left || item.crop.right || item.crop.top || item.crop.bottom;
 	item.m = m;
-	item.pet = pet;
+	item.kind = kind;
 	item.src = obs_source_get_ref(s);
 	if (item.src)
 		wk.out->push_back(item);
@@ -202,7 +212,7 @@ bool walk_cb(obs_scene_t *, obs_sceneitem_t *it, void *p)
 // into a picture of their own that's kept until they're drawn again
 struct Layer {
 	gs_texrender_t *tr = nullptr;
-	bool pet = false;
+	int kind = PETS;
 	bool drawn = false;
 };
 
@@ -220,7 +230,7 @@ struct Gfx {
 	QRect content;              // what the last look found (texture px; empty: nothing)
 	bool force_full = true;
 	int frames = 0;
-	uint64_t last_pets_ns = 0, last_chat_ns = 0; // when each was last drawn
+	uint64_t last_ns[KINDS] = {}; // when each was last drawn
 	bool sent_empty = false;    // the window was told there's nothing (so it isn't told again)
 	bool logged = false;        // the log said what it found (once each time it starts)
 	QRect prev_r, prev_u;       // the last frame handed over
@@ -421,24 +431,28 @@ void render_cb(void *, uint32_t, uint32_t)
 		p = g_params;
 	}
 	obs_video_info ovi;
-	if (!p.mw || !p.mh || (!p.pets && !p.chat) || !obs_get_video_info(&ovi) || !ovi.base_width || !ovi.base_height)
+	if (!p.mw || !p.mh || (!p.on[PETS] && !p.on[CHAT] && !p.on[ALERTS]) || !obs_get_video_info(&ovi) || !ovi.base_width ||
+	    !ovi.base_height)
 		return;
 	// Which are due: each at its own rate. OBS's frames come a frame time apart give or take, so a
 	// rate is met to within half a frame (60 at OBS's 60 is every frame, 30 every other one).
 	const uint64_t now = os_gettime_ns();
 	const uint64_t half = ovi.fps_num ? 500'000'000ULL * ovi.fps_den / ovi.fps_num : 8'000'000;
 	auto due = [&](uint64_t last, int fps) { return now - last + half >= 1'000'000'000ULL / (uint64_t)std::max(1, fps); };
-	const bool pets_due = p.pets && due(G.last_pets_ns, p.pets_fps), chat_due = p.chat && due(G.last_chat_ns, p.chat_fps);
-	if (!pets_due && !chat_due)
+	bool is_due[KINDS], any_due = false;
+	for (int k = 0; k < KINDS; k++) {
+		is_due[k] = p.on[k] && due(G.last_ns[k], p.fps[k]);
+		any_due = any_due || is_due[k];
+	}
+	if (!any_due)
 		return;
-	if (pets_due)
-		G.last_pets_ns = now;
-	if (chat_due)
-		G.last_chat_ns = now;
+	for (int k = 0; k < KINDS; k++)
+		if (is_due[k])
+			G.last_ns[k] = now;
 
 	// what's on stream: the program (the transition's scene, while one runs: where it's going)
 	std::vector<Item> items;
-	int pets_n = 0, chat_n = 0;
+	int found[KINDS] = {};
 	if (obs_source_t *out = obs_get_output_source(0)) {
 		obs_source_t *scene_src = out;
 		if (obs_source_get_type(out) == OBS_SOURCE_TYPE_TRANSITION) {
@@ -447,23 +461,21 @@ void render_cb(void *, uint32_t, uint32_t)
 		}
 		if (obs_scene_t *scene = obs_scene_from_source(scene_src)) {
 			Walk wk;
-			wk.pets = p.pets;
-			wk.chat = p.chat;
+			wk.want = p.on;
 			matrix4_identity(&wk.parent);
 			wk.out = &items;
-			wk.pets_n = &pets_n;
-			wk.chat_n = &chat_n;
+			wk.found = found;
 			obs_scene_enum_items(scene, walk_cb, &wk);
 		}
 		obs_source_release(scene_src);
 	}
-	g_found_pets = pets_n;
-	g_found_chat = chat_n;
+	for (int k = 0; k < KINDS; k++)
+		g_found[k] = found[k];
 	if (!G.logged) { // (so a log from someone it doesn't work for says how far it got)
 		G.logged = true;
-		st::info("on-screen pets and chat: drawing (canvas %ux%u, monitor %dx%d): %d pet and %d chat sources "
-			 "in the program scene, %d to draw",
-			 ovi.base_width, ovi.base_height, p.mw, p.mh, pets_n, chat_n, (int)items.size());
+		st::info("on-screen pets, chat and alerts: drawing (canvas %ux%u, monitor %dx%d): %d pet, %d chat and %d alert "
+			 "sources in the program scene, %d to draw",
+			 ovi.base_width, ovi.base_height, p.mw, p.mh, found[PETS], found[CHAT], found[ALERTS], (int)items.size());
 	}
 
 	// the canvas fitted to the monitor, centred; the items' boxes there
@@ -533,13 +545,13 @@ void render_cb(void *, uint32_t, uint32_t)
 	// kind alone draws straight into the picture; both, each into its own layer at its own rate,
 	// and the picture is put together from them.
 	struct Run {
-		bool pet;
+		int kind;
 		size_t from, to;
 	};
 	std::vector<Run> runs;
 	for (size_t i = 0; i < items.size(); i++)
-		if (runs.empty() || runs.back().pet != items[i].pet)
-			runs.push_back({items[i].pet, i, i + 1});
+		if (runs.empty() || runs.back().kind != items[i].kind)
+			runs.push_back({items[i].kind, i, i + 1});
 		else
 			runs.back().to = i + 1;
 	const bool layered = runs.size() > 1;
@@ -548,19 +560,19 @@ void render_cb(void *, uint32_t, uint32_t)
 	} else {
 		bool same = G.layers.size() == runs.size();
 		for (size_t i = 0; same && i < runs.size(); i++)
-			same = G.layers[i].pet == runs[i].pet;
+			same = G.layers[i].kind == runs[i].kind;
 		if (!same) {
 			free_layers();
 			for (auto &r : runs)
-				G.layers.push_back({gs_texrender_create(GS_BGRA, GS_ZS_NONE), r.pet, false});
+				G.layers.push_back({gs_texrender_create(GS_BGRA, GS_ZS_NONE), r.kind, false});
 		}
 		for (auto &l : G.layers)
 			redo = redo || !l.drawn || !l.tr;
 	}
-	auto kind_due = [&](bool pet) { return redo || (pet ? pets_due : chat_due); };
+	auto kind_due = [&](int kind) { return redo || is_due[kind]; };
 	bool any = false;
 	for (auto &r : runs)
-		any = any || kind_due(r.pet);
+		any = any || kind_due(r.kind);
 	if (!any) { // (only the other kind is due, and it isn't in the scene)
 		for (auto &it : items)
 			obs_source_release(it.src);
@@ -580,7 +592,7 @@ void render_cb(void *, uint32_t, uint32_t)
 	if (ok && layered) {
 		for (size_t i = 0; i < runs.size(); i++) {
 			Layer &l = G.layers[i];
-			if (!l.tr || !kind_due(l.pet))
+			if (!l.tr || !kind_due(l.kind))
 				continue;
 			gs_texrender_reset(l.tr);
 			l.drawn = gs_texrender_begin(l.tr, tw, th);
@@ -595,12 +607,12 @@ void render_cb(void *, uint32_t, uint32_t)
 		ok = gs_texrender_begin(G.tr, tw, th);
 	}
 	if (ok) {
-		bool dp = false, dc = false; // (once a frame for each kind: a kind may have more than one run)
+		bool drew[KINDS] = {}; // (once a frame for each kind: a kind may have more than one run)
 		for (auto &r : runs)
-			if (kind_due(r.pet))
-				(r.pet ? dp : dc) = true;
-		g_drawn_pets += dp;
-		g_drawn_chat += dc;
+			if (kind_due(r.kind))
+				drew[r.kind] = true;
+		for (int k = 0; k < KINDS; k++)
+			g_drawn[k] += drew[k];
 		if (!layered) {
 			draw_items(items, 0, items.size(), view, crop_i);
 		} else {
@@ -669,8 +681,8 @@ void gfx_stop()
 	obs_remove_main_render_callback(render_cb, nullptr); // (after this, it isn't inside render_cb)
 	g_cb_on = false;
 	gfx_free();
-	g_found_pets = 0;
-	g_found_chat = 0;
+	for (auto &f : g_found)
+		f = 0;
 }
 
 // ------------------------------------------------------------------ the window (UI thread)
@@ -713,7 +725,7 @@ public:
 	Win()
 	{
 		static const wchar_t *cls = register_class();
-		const std::wstring title = g_plugin == "obspet" ? L"OBSPETS: on your screen" : L"Sintools: pets and chat on your screen";
+		const std::wstring title = g_plugin == "obspet" ? L"OBSPETS: on your screen" : L"Sintools: on your screen";
 		hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, cls,
 				       title.c_str(), WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, module(), nullptr);
 		if (!hwnd)
@@ -993,9 +1005,10 @@ void dump(const Frame &f)
 	const double secs = last ? (now - last) / 1e9 : 1.0;
 	last = now;
 	// per second since the last write: pets and chat drawn, frames the window took
-	const QString rates = QString("pets_fps %1 chat_fps %2 window_fps %3\n")
-				      .arg(g_drawn_pets.exchange(0) / secs, 0, 'f', 1)
-				      .arg(g_drawn_chat.exchange(0) / secs, 0, 'f', 1)
+	const QString rates = QString("pets_fps %1 chat_fps %2 alerts_fps %3 window_fps %4\n")
+				      .arg(g_drawn[PETS].exchange(0) / secs, 0, 'f', 1)
+				      .arg(g_drawn[CHAT].exchange(0) / secs, 0, 'f', 1)
+				      .arg(g_drawn[ALERTS].exchange(0) / secs, 0, 'f', 1)
 				      .arg(taken / secs, 0, 'f', 1);
 	taken = 0;
 	if (!comp.isNull())
@@ -1030,7 +1043,7 @@ double g_dpr = 0;
 
 bool active()
 {
-	return g_runs && g_loaded && !g_closing && g_cfg.on && (g_cfg.pets || g_cfg.chat);
+	return g_runs && g_loaded && !g_closing && g_cfg.on && (g_cfg.pets || g_cfg.chat || g_cfg.alerts);
 }
 
 // what it should be doing now: on or off, which ones, where
@@ -1067,12 +1080,14 @@ void apply()
 	}
 	{
 		std::lock_guard<std::mutex> g(g_pmu);
-		g_params.pets = g_cfg.pets;
-		g_params.chat = g_cfg.chat;
+		g_params.on[PETS] = g_cfg.pets;
+		g_params.on[CHAT] = g_cfg.chat;
+		g_params.on[ALERTS] = g_cfg.alerts;
 		g_params.mw = mw;
 		g_params.mh = mh;
-		g_params.pets_fps = g_cfg.pets_fps;
-		g_params.chat_fps = g_cfg.chat_fps;
+		g_params.fps[PETS] = g_cfg.pets_fps;
+		g_params.fps[CHAT] = g_cfg.chat_fps;
+		g_params.fps[ALERTS] = g_cfg.alerts_fps;
 	}
 	gfx_start();
 	if (g_capture == "off")
@@ -1096,11 +1111,14 @@ void load_cfg()
 	g_cfg.on = obs_data_get_bool(d.get(), "on");
 	g_cfg.pets = obs_data_get_bool(d.get(), "pets");
 	g_cfg.chat = obs_data_get_bool(d.get(), "chat");
+	g_cfg.alerts = obs_data_get_bool(d.get(), "alerts");
 	g_cfg.screen = st::str(d.get(), "screen");
 	obs_data_set_default_int(d.get(), "pets_fps", PETS_FPS);
 	obs_data_set_default_int(d.get(), "chat_fps", CHAT_FPS);
+	obs_data_set_default_int(d.get(), "alerts_fps", ALERTS_FPS);
 	g_cfg.pets_fps = fps_or(obs_data_get_int(d.get(), "pets_fps"), PETS_FPS);
 	g_cfg.chat_fps = fps_or(obs_data_get_int(d.get(), "chat_fps"), CHAT_FPS);
+	g_cfg.alerts_fps = fps_or(obs_data_get_int(d.get(), "alerts_fps"), ALERTS_FPS);
 	obs_data_array_release(g_hk_data);
 	g_hk_data = obs_data_get_array(d.get(), "hotkey");
 }
@@ -1114,9 +1132,11 @@ void save_cfg()
 	obs_data_set_bool(d.get(), "on", g_cfg.on);
 	obs_data_set_bool(d.get(), "pets", g_cfg.pets);
 	obs_data_set_bool(d.get(), "chat", g_cfg.chat);
+	obs_data_set_bool(d.get(), "alerts", g_cfg.alerts);
 	obs_data_set_string(d.get(), "screen", g_cfg.screen.c_str());
 	obs_data_set_int(d.get(), "pets_fps", g_cfg.pets_fps);
 	obs_data_set_int(d.get(), "chat_fps", g_cfg.chat_fps);
+	obs_data_set_int(d.get(), "alerts_fps", g_cfg.alerts_fps);
 	if (g_hk != OBS_INVALID_HOTKEY_ID) {
 		obs_data_array_t *a = obs_hotkey_save(g_hk);
 		obs_data_set_array(d.get(), "hotkey", a);
@@ -1156,12 +1176,13 @@ std::string state_ui()
 	obs_video_info ovi;
 	const int obs_fps = obs_get_video_info(&ovi) && ovi.fps_den ? (int)std::lround((double)ovi.fps_num / ovi.fps_den) : 0;
 	return "{\"runs\":" + st::jstr(g_plugin) + ",\"on\":" + b(g_cfg.on) + ",\"pets\":" + b(g_cfg.pets) +
-	       ",\"chat\":" + b(g_cfg.chat) + ",\"petsFps\":" + std::to_string(g_cfg.pets_fps) +
-	       ",\"chatFps\":" + std::to_string(g_cfg.chat_fps) + ",\"fpsChoices\":" + choices +
+	       ",\"chat\":" + b(g_cfg.chat) + ",\"alerts\":" + b(g_cfg.alerts) + ",\"petsFps\":" + std::to_string(g_cfg.pets_fps) +
+	       ",\"chatFps\":" + std::to_string(g_cfg.chat_fps) + ",\"alertsFps\":" + std::to_string(g_cfg.alerts_fps) +
+	       ",\"hasAlerts\":" + b(obs_get_source_output_flags(ALERT_IDS[0]) != 0) + ",\"fpsChoices\":" + choices +
 	       ",\"obsFps\":" + std::to_string(obs_fps) + ",\"screen\":" + st::jstr(g_cfg.screen) + ",\"screens\":" + screens +
 	       ",\"status\":" + st::jstr(status) + ",\"error\":" + std::to_string(g_capture_err) +
-	       ",\"oldWindows\":" + b(old_windows()) + ",\"found\":{\"pets\":" + std::to_string(g_found_pets.load()) +
-	       ",\"chat\":" + std::to_string(g_found_chat.load()) + "}}";
+	       ",\"oldWindows\":" + b(old_windows()) + ",\"found\":{\"pets\":" + std::to_string(g_found[PETS].load()) +
+	       ",\"chat\":" + std::to_string(g_found[CHAT].load()) + ",\"alerts\":" + std::to_string(g_found[ALERTS].load()) + "}}";
 }
 
 std::string patch_ui(const std::string &json)
@@ -1174,14 +1195,18 @@ std::string patch_ui(const std::string &json)
 			g_cfg.pets = obs_data_get_bool(d.get(), "pets");
 		if (obs_data_has_user_value(d.get(), "chat"))
 			g_cfg.chat = obs_data_get_bool(d.get(), "chat");
+		if (obs_data_has_user_value(d.get(), "alerts"))
+			g_cfg.alerts = obs_data_get_bool(d.get(), "alerts");
 		if (obs_data_has_user_value(d.get(), "screen"))
 			g_cfg.screen = st::str(d.get(), "screen");
 		if (obs_data_has_user_value(d.get(), "petsFps"))
 			g_cfg.pets_fps = fps_or(obs_data_get_int(d.get(), "petsFps"), g_cfg.pets_fps);
 		if (obs_data_has_user_value(d.get(), "chatFps"))
 			g_cfg.chat_fps = fps_or(obs_data_get_int(d.get(), "chatFps"), g_cfg.chat_fps);
+		if (obs_data_has_user_value(d.get(), "alertsFps"))
+			g_cfg.alerts_fps = fps_or(obs_data_get_int(d.get(), "alertsFps"), g_cfg.alerts_fps);
 		// turning one of them on means you want to see it
-		if (obs_data_get_bool(d.get(), "pets") || obs_data_get_bool(d.get(), "chat"))
+		if (obs_data_get_bool(d.get(), "pets") || obs_data_get_bool(d.get(), "chat") || obs_data_get_bool(d.get(), "alerts"))
 			if (!obs_data_has_user_value(d.get(), "on"))
 				g_cfg.on = true;
 		save_cfg();
@@ -1290,7 +1315,7 @@ void take_over()
 	load_cfg();
 	g_hk = obs_hotkey_register_frontend("sintools.mirror.toggle",
 					    g_plugin == "obspet" ? "OBSPETS: show or hide your pets and chat on your screen"
-								 : "Sintools: show or hide your pets and chat on your screen",
+								 : "Sintools: show or hide your pets, chat and alerts on your screen",
 					    on_hotkey, nullptr);
 	if (g_hk_data)
 		obs_hotkey_load(g_hk, g_hk_data);

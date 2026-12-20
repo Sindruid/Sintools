@@ -1,8 +1,8 @@
 // The settings page's "On your screen too" rows (in Chat overlays → Screen chat): your stream's own
-// pets and Sintools Chat, drawn over your game where they are on stream, for your eyes only
+// pets, Sintools Chat and Sintools Alerts, drawn over your game where they are on stream, for your eyes only
 // (obs-shared/sintools-chat/mirror.cpp).
 //   GET  /settings/api/screenmirror           its state
-//   POST /settings/api/screenmirror  {...}    a patch: on, pets, chat, screen, petsFps, chatFps
+//   POST /settings/api/screenmirror  {...}    a patch: on, pets, chat, alerts, screen, petsFps, chatFps, alertsFps
 'use strict';
 
 (() => {
@@ -25,7 +25,7 @@
 	}
 
 	box.innerHTML = `
-		<p class="muted small pane-intro"><b>On your screen too:</b> your live scene's pets and chat over your game, where they sit on stream. Click-through, and hidden from captures.</p>
+		<p class="muted small pane-intro"><b>On your screen too:</b> your live scene's pets, chat and alerts over your game, where they sit on stream. Click-through, and hidden from captures.</p>
 		<div class="set">
 			<div class="set-name">Pets</div>
 			<div class="set-hint" data-sm="petsHint"></div>
@@ -36,6 +36,11 @@
 			<div class="set-hint" data-sm="chatHint"></div>
 			<div class="ctl"><label class="toggle" title="Chat on your screen"><input type="checkbox" data-sm="chat" aria-label="Chat on your screen"><span class="toggle-track"></span></label></div>
 		</div>
+		<div class="set">
+			<div class="set-name">Alerts</div>
+			<div class="set-hint" data-sm="alertsHint"></div>
+			<div class="ctl"><label class="toggle" title="Alerts on your screen"><input type="checkbox" data-sm="alerts" aria-label="Alerts on your screen"><span class="toggle-track"></span></label></div>
+		</div>
 		<div class="set" data-sm="petsFpsRow" hidden>
 			<div class="set-name">Pets frame rate</div>
 			<div class="set-hint" data-sm="petsFpsHint"></div>
@@ -45,6 +50,11 @@
 			<div class="set-name">Chat frame rate</div>
 			<div class="set-hint" data-sm="chatFpsHint"></div>
 			<div class="ctl"><select data-sm="chatFps" aria-label="Chat frame rate on your screen"></select></div>
+		</div>
+		<div class="set" data-sm="alertsFpsRow" hidden>
+			<div class="set-name">Alerts frame rate</div>
+			<div class="set-hint" data-sm="alertsFpsHint"></div>
+			<div class="ctl"><select data-sm="alertsFps" aria-label="Alerts frame rate on your screen"></select></div>
 		</div>
 		<div class="set" data-sm="onRow" hidden>
 			<div class="set-name">Showing</div>
@@ -100,6 +110,7 @@
 		if (s.status === 'busy') return; // (OBS is busy or closing: keep what's shown)
 		el('pets').checked = !!s.pets;
 		el('chat').checked = !!s.chat;
+		el('alerts').checked = !!s.alerts;
 		el('on').checked = !!s.on;
 		const live = s.status === 'on' || s.status === 'empty';
 		const f = s.found || {};
@@ -109,17 +120,23 @@
 		el('chatHint').textContent = !s.chat || !live ? ''
 			: f.chat ? `${count(f.chat, 'chat', 'chats')} in your live scene.`
 			: 'None in your live scene.';
-		el('onRow').hidden = !s.pets && !s.chat;
+		el('alertsHint').textContent = !s.alerts || !live ? 'Only the picture: the sound plays once, from OBS.'
+			: f.alerts ? `${count(f.alerts, 'alerts source', 'alerts sources')} in your live scene.`
+			: 'No Sintools Alerts in your live scene.';
+		const any = s.pets || s.chat || s.alerts;
+		el('onRow').hidden = !any;
 		el('onHint').textContent = s.status === 'failed'
 			? (s.oldWindows ? "Windows couldn't hide them from captures, so they stay off. Needs Windows 10 (2004) or newer."
 				: `Windows wouldn't hide them from captures (error ${s.error || '?'}), so they stay off.`)
 			: s.on ? '' : 'Hidden.';
 		el('onHint').classList.toggle('warn', s.status === 'failed');
-		el('screenRow').hidden = !s.pets && !s.chat;
+		el('screenRow').hidden = !any;
 		el('petsFpsRow').hidden = !s.pets;
 		el('chatFpsRow').hidden = !s.chat;
+		el('alertsFpsRow').hidden = !s.alerts;
 		if (s.pets) fps('petsFps', 'petsFpsHint', 'pets');
 		if (s.chat) fps('chatFps', 'chatFpsHint', 'chat lines');
+		if (s.alerts) fps('alertsFps', 'alertsFpsHint', 'alerts');
 		screens();
 	}
 
@@ -136,10 +153,12 @@
 
 	el('pets').onchange = e => change({ pets: e.target.checked });
 	el('chat').onchange = e => change({ chat: e.target.checked });
+	el('alerts').onchange = e => change({ alerts: e.target.checked });
 	el('on').onchange = e => change({ on: e.target.checked });
 	el('screen').onchange = e => change({ screen: e.target.value });
 	el('petsFps').onchange = e => change({ petsFps: Number(e.target.value) });
 	el('chatFps').onchange = e => change({ chatFps: Number(e.target.value) });
+	el('alertsFps').onchange = e => change({ alertsFps: Number(e.target.value) });
 
 	async function refresh() {
 		if (busy || document.hidden) return;
