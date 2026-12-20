@@ -17,6 +17,36 @@
    "hint": "Every word as Japanese says it (サンクス, フォロー)."
   }
  ],
+ "runtime": {
+  "id": "runtime-sherpa-2.0.4-1",
+  "about": "What sintools-tts.exe needs besides a voice: sherpa-onnx 2.0.4's prebuilt (shared, MT, Release) sherpa-onnx-c-api.dll and onnxruntime.dll, signed by Sindruid LLC, and data/tts's English dictionaries, on the Sintools repo's release ai-voices-runtime-1. New files need a new release and id.",
+  "files": [
+   {
+    "name": "onnxruntime.dll",
+    "url": "https://github.com/Sindruid/Sintools/releases/download/ai-voices-runtime-1/onnxruntime.dll",
+    "size": 17814800,
+    "sha256": "4247c8a621e86d95097b71f4baf57fff3f7ea9f9b57b39f67cbb9c0e05462f7c"
+   },
+   {
+    "name": "sherpa-onnx-c-api.dll",
+    "url": "https://github.com/Sindruid/Sintools/releases/download/ai-voices-runtime-1/sherpa-onnx-c-api.dll",
+    "size": 5880592,
+    "sha256": "e488d13ab741bf636371c9b7044041a6425993a0115c09a637608095c43d2f61"
+   },
+   {
+    "name": "en-us.lex",
+    "url": "https://github.com/Sindruid/Sintools/releases/download/ai-voices-runtime-1/en-us.lex",
+    "size": 4632099,
+    "sha256": "be79929e8e23fed26749e8305194fc5c3e46a88f71aa22a82daa78201e3f3a64"
+   },
+   {
+    "name": "en-gb.lex",
+    "url": "https://github.com/Sindruid/Sintools/releases/download/ai-voices-runtime-1/en-gb.lex",
+    "size": 4518076,
+    "sha256": "857b9a64b061c895bf01d46bb48deb0730399bc53cb5909df408d010bbb3a3ec"
+   }
+  ]
+ },
  "engines": [
   {
    "id": "supertonic",

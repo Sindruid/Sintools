@@ -188,7 +188,7 @@ add_dependencies(${CMAKE_PROJECT_NAME} sintools-share)
 # The AI voices' own process (src/tts/helper/): sherpa-onnx (Apache-2.0) and ONNX Runtime (MIT) speak
 # the downloaded models there, apart from OBS: their licence stays out of this GPL dll, their DLLs
 # can't clash with another plugin's onnxruntime, and a model that crashes can't take OBS down. It
-# and its two DLLs go in tts/ (a folder of their own, so OBS never mistakes them for plugins);
+# goes in tts/ (a folder of their own, so OBS never mistakes it for a plugin);
 # src/tts/tts.cpp starts it from there. sherpa-onnx's prebuilt package is fetched once and checked.
 set(SHERPA_VER 2.0.4)
 set(SHERPA_PKG sherpa-onnx-v${SHERPA_VER}-win-x64-shared-MT-Release-lib)
@@ -221,7 +221,11 @@ target_compile_features(sintools-tts PRIVATE cxx_std_17)
 target_compile_definitions(sintools-tts PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(sintools-tts PRIVATE /utf-8)
 target_include_directories(sintools-tts PRIVATE "${SHERPA_DIR}/include")
-target_link_libraries(sintools-tts PRIVATE "${SHERPA_DIR}/lib/sherpa-onnx-c-api.lib" shell32)
+target_link_libraries(sintools-tts PRIVATE "${SHERPA_DIR}/lib/sherpa-onnx-c-api.lib" shell32 delayimp)
+# The two DLLs aren't installed: they'd take the installer past the 25 MiB the site can serve. The
+# first AI voice downloads them, with the English dictionaries (data/tts/catalog.json "runtime"), and sintools-tts loads them from
+# there, so sherpa-onnx is delay-loaded. A build keeps copies beside the exe, for tools/tts/*.py.
+target_link_options(sintools-tts PRIVATE "/DELAYLOAD:sherpa-onnx-c-api.dll")
 set_property(TARGET sintools-tts PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # built into <config>/tts/, beside its DLLs, as it's installed
 set_target_properties(
@@ -236,5 +240,5 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/src/tts/helper/THIRD-PARTY.txt" "$<TARGET_FILE_DIR:sintools-tts>"
 )
 install(TARGETS sintools-tts RUNTIME DESTINATION "${_name}/tts")
-install(FILES ${SHERPA_DLLS} "${CMAKE_CURRENT_SOURCE_DIR}/src/tts/helper/THIRD-PARTY.txt" DESTINATION "${_name}/tts")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/tts/helper/THIRD-PARTY.txt" DESTINATION "${_name}/tts")
 add_dependencies(${CMAKE_PROJECT_NAME} sintools-tts)

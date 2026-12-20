@@ -4,7 +4,8 @@ and SHA-256s (the plugin checks every file it downloads against them).
     python tools/tts/make-catalog.py
 
 The engines, voices, speeds and words are written by hand in data/tts/engines.json; this adds the
-files and writes catalog.json from both. Stdlib only.
+files and writes catalog.json from both, with the runtime's (the voice process's DLLs and the English dictionaries) sizes and
+checksums too. Stdlib only.
 """
 import hashlib, json, os, urllib.request
 
@@ -53,6 +54,11 @@ def main():
             print(f"{e['id']:15} {name or path:30} {size:>11,}")
         e["files"] = out
         e["bytes"] = sum(f["size"] for f in out)
+    # the runtime (our signed DLLs and the dictionaries, on a GitHub release): fetched to size and hash them
+    for f in engines["runtime"]["files"]:
+        body = get(f["url"])
+        f["size"], f["sha256"] = len(body), hashlib.sha256(body).hexdigest()
+        print(f"{'runtime':15} {f['name']:30} {f['size']:>11,}")
     with open(os.path.join(DATA, "catalog.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(engines, f, ensure_ascii=False, indent=1)
         f.write("\n")

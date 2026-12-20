@@ -6,6 +6,16 @@
   {"id": "light", "label": "Japanese accent (light)", "hint": "English vowels kept, Japanese consonants."},
   {"id": "strong", "label": "Japanese accent (strong)", "hint": "Every word as Japanese says it (サンクス, フォロー)."}
  ],
+ "runtime": {
+  "id": "runtime-sherpa-2.0.4-1",
+  "about": "What sintools-tts.exe needs besides a voice: sherpa-onnx 2.0.4's prebuilt (shared, MT, Release) sherpa-onnx-c-api.dll and onnxruntime.dll, signed by Sindruid LLC, and data/tts's English dictionaries, on the Sintools repo's release ai-voices-runtime-1. New files need a new release and id.",
+  "files": [
+   {"name": "onnxruntime.dll", "url": "https://github.com/Sindruid/Sintools/releases/download/ai-voices-runtime-1/onnxruntime.dll"},
+   {"name": "sherpa-onnx-c-api.dll", "url": "https://github.com/Sindruid/Sintools/releases/download/ai-voices-runtime-1/sherpa-onnx-c-api.dll"},
+   {"name": "en-us.lex", "url": "https://github.com/Sindruid/Sintools/releases/download/ai-voices-runtime-1/en-us.lex"},
+   {"name": "en-gb.lex", "url": "https://github.com/Sindruid/Sintools/releases/download/ai-voices-runtime-1/en-gb.lex"}
+  ]
+ },
  "engines": [
   {
    "id": "supertonic",

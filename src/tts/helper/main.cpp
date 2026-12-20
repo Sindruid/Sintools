@@ -82,6 +82,33 @@ struct Model {
 
 std::list<std::unique_ptr<Model>> g_models;
 
+// sherpa-onnx-c-api.dll is delay-loaded (CMakeLists.txt): it and onnxruntime.dll aren't installed with
+// Sintools but downloaded with the first AI voice, and the plugin says where (serve --runtime <dir>).
+// They're loaded here by full path first, so a missing one is an error message, not a crash. Without
+// --runtime (a dev build, tools/tts/*.py) they're looked for beside this exe.
+std::string g_dll_err = "the AI voices' runtime wasn't loaded";
+
+void load_runtime(const std::wstring &dir)
+{
+#ifdef _WIN32
+	std::wstring d = dir;
+	if (!d.empty() && d.back() != L'\\' && d.back() != L'/')
+		d += L'\\';
+	for (const wchar_t *name : {L"onnxruntime.dll", L"sherpa-onnx-c-api.dll"}) {
+		HMODULE h = d.empty() ? LoadLibraryW(name)
+				      : LoadLibraryExW((d + name).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+		if (!h) {
+			char n[64];
+			WideCharToMultiByte(CP_UTF8, 0, name, -1, n, sizeof n, nullptr, nullptr);
+			g_dll_err = std::string("couldn't load ") + n + " (error " + std::to_string(GetLastError()) +
+				    "); download the voice again";
+			return;
+		}
+	}
+#endif
+	g_dll_err.clear();
+}
+
 int threads()
 {
 	unsigned n = std::thread::hardware_concurrency();
@@ -90,6 +117,10 @@ int threads()
 
 const SherpaOnnxOfflineTts *model(const Req &r, std::string &err)
 {
+	if (!g_dll_err.empty()) {
+		err = g_dll_err;
+		return nullptr;
+	}
 	std::string key = r.kind + "|" + r.dir + "|" + std::to_string(r.noise) + "|" + std::to_string(r.noise_w);
 	for (auto it = g_models.begin(); it != g_models.end(); ++it)
 		if ((*it)->key == key) {
@@ -567,6 +598,18 @@ int main(int argc, char **argv)
 	argv = av.data();
 	SetConsoleOutputCP(CP_UTF8);
 #endif
+	// --runtime <dir>, anywhere: where the DLLs are
+	std::wstring runtime;
+	for (int i = 1; i + 1 < argc; i++)
+		if (std::strcmp(argv[i], "--runtime") == 0) {
+			int n = MultiByteToWideChar(CP_UTF8, 0, argv[i + 1], -1, nullptr, 0);
+			runtime.assign(n > 0 ? n - 1 : 0, L'\0');
+			MultiByteToWideChar(CP_UTF8, 0, argv[i + 1], -1, runtime.data(), n);
+			std::copy(argv + i + 2, argv + argc, argv + i);
+			argc -= 2;
+			break;
+		}
+	load_runtime(runtime);
 	std::string cmd = argc > 1 ? argv[1] : "serve";
 	if (cmd == "serve")
 		return serve();

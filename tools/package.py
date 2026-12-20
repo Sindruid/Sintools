@@ -18,7 +18,7 @@ The zip is for installing by hand (its README.txt says how):
     README.txt, LICENSE.txt, SOURCE.txt          (tools/zip/, LICENSE)
     sintools/sintools.dll  (+ .pdb)              the build
     sintools/sintools-share.exe                  the Share window's own app (built beside the dll)
-    sintools/tts/...                             the AI voices' own app and its DLLs (built into tts/ beside the dll)
+    sintools/tts/...                             the AI voices' own app (built into tts/ beside the dll)
     sintools/bin/64bit/...dll, ...exe (+ .pdb)   the same, for OBS 32
     sintools/data/...                            data/ (locale, sounds, the chat, settings and update pages)
 
@@ -92,11 +92,14 @@ def find_helpers(dll):
     return out
 
 
-TTS_FILES = ("sintools-tts.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "THIRD-PARTY.txt")
+# (not its two DLLs: the first AI voice downloads them, see data/tts/catalog.json "runtime")
+TTS_FILES = ("sintools-tts.exe", "THIRD-PARTY.txt")
+# data/ files the first AI voice downloads with the runtime instead (the English dictionaries)
+RUNTIME_DATA = ("tts/en-us.lex", "tts/en-gb.lex")
 
 
 def find_tts(dll):
-    """The AI voices' app and its DLLs, in tts/ beside the built dll (CI signs them there)."""
+    """The AI voices' app, in tts/ beside the built dll (CI signs it there)."""
     d = os.path.join(os.path.dirname(dll), "tts")
     for name in TTS_FILES:
         if not os.path.isfile(os.path.join(d, name)):
@@ -168,6 +171,8 @@ def stage(root, dll, pdb, texts, helpers=(), tts=None):
             if f.lower() in SKIP or f.startswith("."):
                 continue
             src = os.path.join(base, f)
+            if os.path.relpath(src, DATA).replace(os.sep, "/") in RUNTIME_DATA:
+                continue
             to = os.path.join(dest, "data", os.path.relpath(src, DATA))
             os.makedirs(os.path.dirname(to), exist_ok=True)
             shutil.copy2(src, to)

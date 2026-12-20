@@ -1,4 +1,4 @@
-Sintools' AI voices (sintools-tts.exe) use:
+Sintools' AI voices (sintools-tts.exe) use these, downloaded with the first voice:
 
 sherpa-onnx 2.0.4 (sherpa-onnx-c-api.dll)
   https://github.com/k2-fsa/sherpa-onnx

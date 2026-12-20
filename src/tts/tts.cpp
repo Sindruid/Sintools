@@ -58,6 +58,17 @@ struct Engine {
 
 std::vector<Engine> g_engines;
 std::string g_speed_ref;
+
+// What every engine runs on: the voice process's two DLLs (sherpa-onnx, ONNX Runtime) and the English
+// dictionaries (en-us.lex, en-gb.lex), about 33 MB.
+// They're not in the installer (that would take it past what the site can serve); the first voice
+// downloaded brings them, into a folder named for their version.
+struct Runtime {
+	std::string id;
+	std::vector<File> files;
+	int64_t bytes = 0;
+};
+Runtime g_runtime;
 QJsonArray g_accents_json; // the presets, as the page shows them
 
 const char *SPEED_LINE = "Thanks for the follow, Pixel Wizard forty two! We're at three out of five wins tonight, so let's go.";
@@ -77,6 +88,17 @@ void read_catalog()
 	QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
 	g_speed_ref = s(root, "speedRef");
 	g_accents_json = root.value("accents").toArray();
+	QJsonObject rt = root.value("runtime").toObject();
+	g_runtime.id = s(rt, "id");
+	for (const auto &fv : rt.value("files").toArray()) {
+		QJsonObject x = fv.toObject();
+		g_runtime.files.push_back({s(x, "name"), s(x, "url"), s(x, "sha256"), (int64_t)x.value("size").toDouble()});
+		g_runtime.bytes += g_runtime.files.back().size;
+	}
+	if (g_runtime.id.empty() || g_runtime.files.empty()) {
+		st::warn("tts: data/tts/catalog.json has no runtime, so no AI voices are offered");
+		return;
+	}
 	for (const auto &ev : root.value("engines").toArray()) {
 		QJsonObject o = ev.toObject();
 		Engine e;
@@ -133,6 +155,10 @@ std::string root_dir()
 std::string engine_dir(const Engine &e)
 {
 	return root_dir() + "/" + e.id;
+}
+std::string runtime_dir()
+{
+	return root_dir() + "/" + g_runtime.id;
 }
 std::string lexicon_dir()
 {
@@ -200,30 +226,54 @@ void load_state()
 }
 
 // installed.json: the SHA-256 of each file as it was checked when downloaded
-QJsonObject marker(const Engine &e)
+QJsonObject marker(const std::string &dir)
 {
-	QFile f(QString::fromStdString(engine_dir(e) + "/installed.json"));
+	QFile f(QString::fromStdString(dir + "/installed.json"));
 	if (!f.open(QIODevice::ReadOnly))
 		return {};
 	return QJsonDocument::fromJson(f.readAll()).object();
 }
 
-bool file_ok(const Engine &e, const File &x, const QJsonObject &m)
+bool file_ok(const std::string &dir, const File &x, const QJsonObject &m)
 {
-	QFileInfo fi(QString::fromStdString(engine_dir(e) + "/" + x.name));
+	QFileInfo fi(QString::fromStdString(dir + "/" + x.name));
 	return fi.exists() && fi.size() == x.size && m.value(QString::fromStdString(x.name)).toString().toStdString() == x.sha256;
 }
 
-// "ok": every file there and checked; "update": there, but the catalog has newer files; "": not there
+bool all_ok(const std::string &dir, const std::vector<File> &files)
+{
+	QJsonObject m = marker(dir);
+	if (m.isEmpty())
+		return false;
+	for (auto &x : files)
+		if (!file_ok(dir, x, m))
+			return false;
+	return true;
+}
+
+bool runtime_ok()
+{
+	return all_ok(runtime_dir(), g_runtime.files);
+}
+
+// what downloading this engine fetches now: its files, and the runtime if that isn't here yet
+int64_t download_bytes(const Engine &e)
+{
+	return e.bytes + (runtime_ok() ? 0 : g_runtime.bytes);
+}
+
+// "ok": every file there and checked, the runtime too; "update": there, but the catalog has newer
+// files, or the runtime is missing (it came with the installer before 1.0.0); "": not there
 std::string install_state(const Engine &e)
 {
-	QJsonObject m = marker(e);
+	std::string dir = engine_dir(e);
+	QJsonObject m = marker(dir);
 	if (m.isEmpty())
 		return "";
 	for (auto &x : e.files)
-		if (!file_ok(e, x, m))
+		if (!file_ok(dir, x, m))
 			return "update";
-	return "ok";
+	return runtime_ok() ? "ok" : "update";
 }
 
 // ------------------------------------------------------------------ the helper process
@@ -292,6 +342,10 @@ bool helper_start_locked(std::string &err)
 		err = "tts\\sintools-tts.exe is missing from the Sintools folder. Install Sintools again.";
 		return false;
 	}
+	if (!runtime_ok()) {
+		err = "The AI voices' runtime isn't downloaded. Download the voice again (Sintools settings → Alerts → AI Voices).";
+		return false;
+	}
 	SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
 	HANDLE in_r = nullptr, in_w = nullptr, out_r = nullptr, out_w = nullptr;
 	if (!CreatePipe(&in_r, &in_w, &sa, 0) || !CreatePipe(&out_r, &out_w, &sa, 1 << 20)) {
@@ -322,7 +376,10 @@ bool helper_start_locked(std::string &err)
 		si.lpAttributeList = attrs;
 	PROCESS_INFORMATION pi{};
 	std::wstring w = st::widen(exe);
-	std::wstring cmd = L"\"" + w + L"\" serve";
+	// (it loads its DLLs from the runtime's folder)
+	std::wstring rt = st::widen(runtime_dir());
+	std::replace(rt.begin(), rt.end(), L'/', L'\\');
+	std::wstring cmd = L"\"" + w + L"\" serve --runtime \"" + rt + L"\"";
 	std::wstring dir = w.substr(0, w.find_last_of(L"\\/"));
 	BOOL ok = CreateProcessW(w.c_str(), cmd.data(), nullptr, nullptr, TRUE,
 				 CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED |
@@ -453,7 +510,7 @@ std::string request(const Engine &e, const Voice &v, double speed, const std::st
 	std::snprintf(sp, sizeof sp, "%.3f", speed);
 	std::snprintf(nz, sizeof nz, "%.3f", e.noise);
 	std::snprintf(nw, sizeof nw, "%.3f", e.noise_w);
-	return "speak\t" + e.kind + "\t" + engine_dir(e) + "\t" + lexicon_dir() + "\t" + std::to_string(v.sid) + "\t" + sp +
+	return "speak\t" + e.kind + "\t" + engine_dir(e) + "\t" + runtime_dir() + "\t" + std::to_string(v.sid) + "\t" + sp +
 	       "\t" + (accent.empty() ? "-" : accent) + "\t" + (v.dialect.empty() ? "us" : v.dialect) + "\t" + nz + "\t" +
 	       nw + "\t" + text + "\n";
 }
@@ -587,46 +644,66 @@ double measure(const Engine &e)
 	return best;
 }
 
-void install_thread(const Engine &e, std::shared_ptr<Job> job)
+// Downloads what of files isn't in dir yet, checked, and notes each in dir/installed.json.
+bool fetch(const std::string &dir, const std::vector<File> &files, Job &job, std::string &err)
 {
-	std::string err;
-	std::string dir = engine_dir(e);
 	os_mkdirs(dir.c_str());
-	{
-		// the helper may have this engine's files open
-		std::lock_guard<std::mutex> g(g_h.mu);
-		helper_stop_locked();
-	}
-	QJsonObject m = marker(e), done;
-	int64_t skip = 0;
-	for (auto &x : e.files)
-		if (file_ok(e, x, m))
-			skip += x.size;
-	job->done = skip;
-	bool ok = true;
-	for (auto &x : e.files) {
-		if (file_ok(e, x, m)) {
+	QJsonObject m = marker(dir), done;
+	for (auto &x : files) {
+		if (file_ok(dir, x, m)) {
 			done[QString::fromStdString(x.name)] = QString::fromStdString(x.sha256);
 			continue;
 		}
 		{
 			std::lock_guard<std::mutex> g(g_mu);
-			job->stage = "Downloading";
+			job.stage = "Downloading";
 		}
-		if (!download(x, dir + "/" + x.name, *job, err)) {
-			ok = false;
-			break;
-		}
+		if (!download(x, dir + "/" + x.name, job, err))
+			return false;
 		done[QString::fromStdString(x.name)] = QString::fromStdString(x.sha256);
 		// (written after each file, so a cancelled download goes on from there next time)
 		QFile f(QString::fromStdString(dir + "/installed.json"));
 		if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
 			f.write(QJsonDocument(done).toJson());
 	}
+	QFile f(QString::fromStdString(dir + "/installed.json"));
+	if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		f.write(QJsonDocument(done).toJson());
+	return true;
+}
+
+int64_t have_bytes(const std::string &dir, const std::vector<File> &files)
+{
+	QJsonObject m = marker(dir);
+	int64_t n = 0;
+	for (auto &x : files)
+		if (file_ok(dir, x, m))
+			n += x.size;
+	return n;
+}
+
+std::mutex g_runtime_mu; // two voices downloading at once fetch the runtime once
+
+void install_thread(const Engine &e, std::shared_ptr<Job> job)
+{
+	std::string err;
+	std::string dir = engine_dir(e);
+	{
+		// the helper may have this engine's files (or the runtime's) open
+		std::lock_guard<std::mutex> g(g_h.mu);
+		helper_stop_locked();
+	}
+	bool need_rt = !runtime_ok();
+	job->done = have_bytes(dir, e.files) + (need_rt ? have_bytes(runtime_dir(), g_runtime.files) : 0);
+	bool ok = true;
+	if (need_rt) {
+		std::lock_guard<std::mutex> g(g_runtime_mu);
+		ok = fetch(runtime_dir(), g_runtime.files, *job, err);
+		if (ok)
+			st::info("tts: the AI voices' runtime (%s) downloaded", g_runtime.id.c_str());
+	}
+	ok = ok && fetch(dir, e.files, *job, err);
 	if (ok) {
-		QFile f(QString::fromStdString(dir + "/installed.json"));
-		if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-			f.write(QJsonDocument(done).toJson());
 		st::info("tts: %s downloaded (%.0f MB)", e.name.c_str(), e.bytes / 1e6);
 		{
 			std::lock_guard<std::mutex> g(g_mu);
@@ -660,7 +737,7 @@ QJsonObject engine_json(const Engine &e)
 	o["licenseUrl"] = QString::fromStdString(e.license_url);
 	o["credit"] = QString::fromStdString(e.credit);
 	o["speed"] = e.speed;
-	o["bytes"] = (double)e.bytes;
+	o["bytes"] = (double)download_bytes(e);
 	QJsonArray acc;
 	for (auto &a : e.accents)
 		acc.append(QString::fromStdString(a));
@@ -771,6 +848,11 @@ bool safe_name(const std::string &f)
 void load()
 {
 	read_catalog();
+	// runtimes of other versions, left by an older Sintools
+	if (!g_runtime.id.empty())
+		for (const QString &d : QDir(QString::fromStdString(root_dir())).entryList({"runtime-*"}, QDir::Dirs))
+			if (d.toStdString() != g_runtime.id)
+				QDir(QString::fromStdString(root_dir() + "/" + d.toStdString())).removeRecursively();
 	std::lock_guard<std::mutex> g(g_mu);
 	load_state();
 	std::string have;
@@ -879,7 +961,7 @@ st::HttpResp api(const st::HttpReq &r)
 			return json("{\"ok\":true}");
 		j = std::make_shared<Job>();
 		j->busy = true;
-		j->total = e->bytes;
+		j->total = download_bytes(*e);
 		j->stage = "Starting";
 		auto job = j;
 		cp::track_thread([e, job] { install_thread(*e, job); });
@@ -908,6 +990,10 @@ st::HttpResp api(const st::HttpReq &r)
 			helper_stop_locked(); // (it may have the files open)
 		}
 		bool ok = QDir(QString::fromStdString(engine_dir(*e))).removeRecursively();
+		// the runtime goes with the last voice
+		if (ok && std::none_of(g_engines.begin(), g_engines.end(),
+				       [](const Engine &x) { return !marker(engine_dir(x)).isEmpty(); }))
+			QDir(QString::fromStdString(runtime_dir())).removeRecursively();
 		std::lock_guard<std::mutex> g(g_mu);
 		g_my_speed.erase(e->id);
 		g_jobs.erase(e->id);

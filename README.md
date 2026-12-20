@@ -125,7 +125,8 @@ One alert at a time, in Paper (a red seal stamped beside a paper strip) or Onyx 
   - **Engines:** Supertonic 3 (145 MB, 10 voices), Kokoro (155 MB, 18 US, UK and Japanese voices), Piper Cori (114 MB) and Piper LibriTTS-R (79 MB, 6 voices). `data/tts/engines.json` lists them; `tools/tts/make-catalog.py` writes `catalog.json` with each file's pinned Hugging Face link, size and SHA-256, and `tools/tts/make-previews.py` the previews in `data/tts/previews/`.
   - **Voice Accent:** a preset for the AI voices: Natural, Japanese accent (light) or Japanese accent (strong). Kokoro and Supertonic have it. Light keeps English vowels with Japanese consonants; strong reads each word as Japanese would (katakana for Supertonic).
   - **Try the Voice** plays the chosen voice, speed and accent.
-  - They're spoken by `tts/sintools-tts.exe` (`src/tts/helper/`), a process of its own with sherpa-onnx (Apache-2.0) and ONNX Runtime (MIT) beside it, so their licences stay out of the GPL dll, their DLLs can't clash with another plugin's, and a model that crashes can't take OBS down. It starts when a voice first speaks and closes after 10 minutes unused. English words become phonemes through `data/tts/en-us.lex`/`en-gb.lex` (made with eSpeak NG); numbers, money, usernames and emoji are read sensibly (`frontend.cpp`).
+  - They're spoken by `tts/sintools-tts.exe` (`src/tts/helper/`), a process of its own that runs sherpa-onnx (Apache-2.0) and ONNX Runtime (MIT), so their licences stay out of the GPL dll, their DLLs can't clash with another plugin's, and a model that crashes can't take OBS down. It starts when a voice first speaks and closes after 10 minutes unused.
+  - **The runtime:** those two DLLs (23 MB) and `en-us.lex`/`en-gb.lex` (9 MB) aren't in the installer, which would then be too big for the site to serve (25 MiB a file); `tools/package.py` leaves the dictionaries out of `data/`. The first voice downloaded brings them into `tts/<runtime id>/` in the plugin's config folder, and removing the last voice removes them. `catalog.json`'s `runtime` pins them: our signed copies on the Sintools repo's release `ai-voices-runtime-1`. A new sherpa-onnx or a changed dictionary means a new release and runtime id; `tools/tts/make-catalog.py` checks the files. English words become phonemes through `data/tts/en-us.lex`/`en-gb.lex` (made with eSpeak NG); numbers, money, usernames and emoji are read sensibly (`frontend.cpp`).
 - **Sound** comes out of the source itself, with its own Audio Mixer fader. It's left out when an OBSPETS pet in the program scene will answer the alert.
 - Pause, Skip, Replay and Clear on the settings page, and Skip, Replay and Pause hotkeys per source.
 
@@ -229,7 +230,7 @@ The settings page asks sindruid.com for a newer version. Installed with the inst
 | `share-window.json` | The Share window: what it shows, its tracks, device, window, place and hotkey |
 | `..\sintools-chat\screen-mirror.json` | Pets and chat on your screen: the switches, the screen and the hotkey (shared with OBSPETS) |
 | `server.json` | The local page server's ports and keys (DPAPI), and Screen chat's switches |
-| `tts/` | The downloaded AI voices (one folder each, with `installed.json`: their checked SHA-256s), and `state.json`: the accent and each voice's speed on this PC |
+| `tts/` | The downloaded AI voices and their runtime (one folder each, with `installed.json`: their checked SHA-256s), and `state.json`: the accent and each voice's speed on this PC |
 
 Up to 0.3.0 the plugin was Sindruid Tools. Its settings move here from `plugin_config\sindruid-tools` the first time Sintools loads.
 
