@@ -25,5 +25,8 @@
 # Packaged setup .exe and zip (tools/package.py)
 /dist/
 
+# sherpa-onnx for the AI voices' process (CMakeLists.txt fetches it)
+/.deps
+
 # The code shared with the other Sintools plugins (copied in by the sync)
 !/obs-shared

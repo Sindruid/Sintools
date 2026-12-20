@@ -1,0 +1,233 @@
+// Sintools Ink Reveal (src/themes/ink.cpp): the native port of filters/ink-text.shader, the obs-shaderfilter
+// filter the menu scenes' text used. The Hex Wave transition drives u_reveal (0..1) in place of an
+// opacity fade: the text forms out of the ink, stroke cores first and edges last, through noise, and
+// newly inked areas start dark and "dry" to full brightness. At rest the edges can creep and a soft
+// sheen drifts across.
+//
+// u_shape 0: the source's own shape (text); 1: a tapered dry-brush stroke across the source (use a
+// Color Source) painted left to right; 2: a crisp hairline that draws out from the centre.
+// The filter keeps the source's size, so the extras that reach past the letters (roughness, the
+// underprint and its drips) can clip at the source's edges.
+// (OBS's effect parser: no local variable may share a uniform's name, so the uniforms are u_*. Texture
+// reads in loops use SampleLevel, which OBS compiles much faster.)
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 uv_pixel_interval;
+uniform float elapsed_time;
+
+uniform float u_reveal;
+uniform float u_shape;
+uniform float u_grain;
+uniform float u_brush;
+uniform float u_sheen;
+uniform float u_roughness;
+uniform float u_motion;
+uniform float4 u_print_color;
+uniform float u_print_offset;
+uniform float u_drips;
+uniform float u_seed;
+
+sampler_state textureSampler {
+	Filter    = Linear;
+	AddressU  = Border;
+	AddressV  = Border;
+	BorderColor = 00000000;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float hash12(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031);
+	p3 += dot(p3, float3(p3.y, p3.z, p3.x) + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(float2 p)
+{
+	float2 i = floor(p);
+	float2 f = frac(p);
+	float2 q = f * f * (3.0 - 2.0 * f);
+	float a = hash12(i);
+	float b = hash12(i + float2(1.0, 0.0));
+	float c = hash12(i + float2(0.0, 1.0));
+	float d = hash12(i + float2(1.0, 1.0));
+	return lerp(lerp(a, b, q.x), lerp(c, d, q.x), q.y);
+}
+
+float fbm3(float2 p)
+{
+	float s = 0.5 * vnoise(p);
+	p = float2(1.6 * p.x + 1.2 * p.y, -1.2 * p.x + 1.6 * p.y) + float2(7.3, 1.9);
+	s += 0.25 * vnoise(p);
+	p = float2(1.6 * p.x + 1.2 * p.y, -1.2 * p.x + 1.6 * p.y) + float2(7.3, 1.9);
+	s += 0.125 * vnoise(p);
+	return s / 0.875;
+}
+
+float alpha_at(float2 uv)
+{
+	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
+		return 0.0;
+	return image.SampleLevel(textureSampler, uv, 0).a;
+}
+
+float4 PSInk(VertData v_in) : TARGET
+{
+	float2 px = v_in.uv / uv_pixel_interval;
+	float t = elapsed_time * u_motion;
+	float2 sd = float2(u_seed * 3.7, u_seed * 1.3);
+
+	if (u_shape > 1.5) {
+		// Crisp hairline that draws outward from the centre.
+		float4 col = image.SampleLevel(textureSampler, float2(0.5, 0.5), 0);
+		float r = smoothstep(0.0, 1.0, u_reveal);
+		float half_len = r * 0.5;
+		float dx = abs(v_in.uv.x - 0.5);
+		float ends = smoothstep(half_len, half_len - 0.06 * max(r, 0.05), dx);
+		return float4(col.rgb, col.a * ends);
+	}
+	if (u_shape > 0.5) {
+		// Tapered dry-brush stroke across the source.
+		float4 col = image.SampleLevel(textureSampler, float2(0.5, 0.5), 0);
+		float x = v_in.uv.x;
+		float y = v_in.uv.y * 2.0 - 1.0;
+		float edge = 0.6 * vnoise(float2(x * 22.0, 3.0) + sd + float2(t * 0.15, 0.0)) + 0.4 * vnoise(float2(x * 70.0, 9.0) + sd);
+		float wd = (0.55 + 0.45 * smoothstep(0.0, 0.10, x)) * (1.0 - 0.75 * smoothstep(0.55, 1.0, x));
+		wd *= 0.62 + 0.38 * edge;
+		float bend = 0.12 * sin(x * 3.1 + 0.6);
+		float body = smoothstep(wd, wd - 0.12, abs(y - bend));
+		float bristle = 0.65 * vnoise(float2(x * 1.6, y * 15.0) + sd + float2(t * 0.05, 0.0)) + 0.35 * vnoise(float2(x * 9.0, y * 30.0) + sd);
+		float dry = smoothstep(0.40, 0.56, bristle + (1.0 - x) * 0.30 - 0.02);
+		float paint = smoothstep(x - 0.04, x + 0.04, u_reveal * 1.12 - 0.04 * vnoise(float2(y * 6.0, 1.0) + sd));
+		float density = 0.82 + 0.18 * fbm3(float2(x * 6.0, y * 2.0) + sd + t * 0.04);
+		float al = body * dry * paint * smoothstep(0.0, 0.025, x) * col.a;
+		return float4(col.rgb * density, al);
+	}
+
+	float2 ip = uv_pixel_interval;
+
+	// Bone layer: ragged, slowly creeping edges (sampled through a small noise displacement).
+	float2 wob = float2(vnoise(px * 0.11 + sd + float2(t * 0.17, 0.0)), vnoise(px * 0.11 + sd + float2(31.7, -t * 0.13))) - 0.5;
+	float2 uv = v_in.uv + wob * (2.0 * u_roughness) * ip;
+	float4 c = image.SampleLevel(textureSampler, uv, 0);
+	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)
+		c = float4(0.0, 0.0, 0.0, 0.0);
+	// Screen-print texture: uneven ink density, fine grain and a few tiny pits.
+	float dens = 0.74 + 0.26 * fbm3(px * 0.03 + sd + float2(0.0, t * 0.05));
+	dens *= 0.93 + 0.07 * vnoise(px * 0.9 + sd);
+	c.rgb *= lerp(1.0, dens, u_grain);
+	c.a *= lerp(1.0, smoothstep(0.06, 0.16, vnoise(px * 0.45 + sd * 2.0)), u_grain);
+	// Brush ink: dry-brush bristles where the strokes thin out, and a faint bleed into the paper.
+	float halo = 0.0;
+	if (u_brush > 0.0) {
+		float nr = 0.0;
+		float wide = 0.0;
+		for (int i = 0; i < 8; i++) {
+			float an = float(i) * 0.785398;
+			float2 dir = float2(cos(an), sin(an));
+			nr += alpha_at(uv + dir * 2.5 * ip);
+			wide += alpha_at(uv + dir * 6.0 * ip);
+		}
+		nr *= 0.125;
+		wide *= 0.125;
+		// bristle streaks run along the writing direction (left to right, rising a little)
+		float2 bp = float2(px.x + px.y * 0.22, px.y - px.x * 0.10);
+		float bristle2 = 0.6 * vnoise(float2(bp.x * 0.022, bp.y * 0.55) + sd) + 0.4 * vnoise(float2(bp.x * 0.05, bp.y * 1.4) + sd * 1.3);
+		float dry2 = u_brush * (0.42 * smoothstep(0.35, 0.9, 1.0 - nr) + 0.22 * smoothstep(0.45, 0.8, fbm3(px * 0.012 + sd + float2(t * 0.02, 0.0))));
+		c.a *= smoothstep(dry2 * 0.62 - 0.06, dry2 * 0.62 + 0.04, bristle2);
+		// thin ink is a touch lighter than the pooled ink in the thick parts
+		c.rgb += float3(0.07, 0.065, 0.06) * u_brush * (1.0 - nr) * bristle2;
+		halo = saturate(wide - c.a) * 0.16 * u_brush;
+	}
+	// Idle sheen: a soft band of light drifts across the letters every ~9 s.
+	if (u_sheen > 0.0) {
+		float span = 1.0 / uv_pixel_interval.x + 1.0 / uv_pixel_interval.y;
+		float pos = frac(t / 9.0 + u_seed * 0.013) * 2.2 - 0.6;
+		float band = exp(-pow((px.x + px.y * 0.5) / span - pos, 2.0) / 0.006);
+		c.rgb = lerp(c.rgb, float3(1.0, 1.0, 1.0), band * 0.35 * u_sheen);
+	}
+
+	// Red underprint, misregistered by u_print_offset and drifting slowly.
+	float2 off = float2(u_print_offset, u_print_offset * 0.8) + float2(sin(t * 0.23 + sd.x), cos(t * 0.19 + sd.y)) * (0.25 * u_print_offset);
+	float ar = 0.0;
+	float drip = 0.0;
+	if (u_print_offset > 0.01) {
+		float2 wob2 = float2(vnoise(px * 0.07 + sd + float2(-t * 0.11, 5.0)), vnoise(px * 0.07 + sd + float2(13.1, t * 0.09))) - 0.5;
+		ar = alpha_at(v_in.uv - off * ip + wob2 * (3.0 * u_roughness) * ip);
+		ar *= 0.80 + 0.20 * fbm3(px * 0.05 + sd + 4.0);
+
+		// Drips run down from the underprint, grow slowly, then fade and re-form elsewhere.
+		if (u_drips > 0.0) {
+			float colw = 13.0;
+			float ci = floor(px.x / colw);
+			float h = hash12(float2(ci, 3.1) + sd);
+			if (h < u_drips * 0.45) {
+				float period = 7.0 + 7.0 * hash12(float2(ci, 5.3) + sd);
+				float cyc = t / period + h * 7.0;
+				float ph = frac(cyc);
+				float cx = (ci + 0.5 + (hash12(float2(ci, floor(cyc))) - 0.5) * 0.5) * colw;
+				float dlen = 38.0 * (0.35 + 0.65 * hash12(float2(ci, floor(cyc) + 9.9))) * smoothstep(0.0, 0.75, ph);
+				float dfade = 1.0 - smoothstep(0.82, 1.0, ph);
+				float d = 999.0;
+				for (int k = 1; k <= 14; k++) {
+					float yy = 3.0 * float(k);
+					if (d > 998.0 && alpha_at((float2(cx, px.y - yy) - off) * ip) > 0.5)
+						d = yy;
+				}
+				if (d < dlen) {
+					float q = d / max(dlen, 1.0);
+					float w = lerp(2.4, 1.2, q) + 1.4 * exp(-(dlen - d) * (dlen - d) / 8.0);
+					drip = smoothstep(w + 0.8, w - 0.8, abs(px.x - cx)) * dfade * smoothstep(0.85, 1.0, u_reveal);
+				}
+			}
+		}
+	}
+	float red_a = saturate(max(ar, drip)) * u_print_color.a;
+
+	// Ink reveal: stroke cores first, then edges, through noise; the red follows the bone.
+	float vis = 1.0;
+	float dryness = 1.0;
+	if (u_reveal < 0.999) {
+		float inner = 0.0;
+		inner += alpha_at(uv + float2(4.0, 0.0) * ip) + alpha_at(uv - float2(4.0, 0.0) * ip);
+		inner += alpha_at(uv + float2(0.0, 4.0) * ip) + alpha_at(uv - float2(0.0, 4.0) * ip);
+		inner += alpha_at(uv + float2(3.0, 3.0) * ip) + alpha_at(uv - float2(3.0, 3.0) * ip);
+		inner += alpha_at(uv + float2(3.0, -3.0) * ip) + alpha_at(uv - float2(3.0, -3.0) * ip);
+		inner *= 0.125;
+		float kk = inner * 0.45 + fbm3(px * 0.03 + sd) * 0.55;
+		// a brush writes left to right
+		kk = lerp(kk, 1.02 - v_in.uv.x * 1.04 + 0.10 * (fbm3(px * 0.02 + sd) - 0.5) + 0.06 * inner, u_brush);
+		float thr = lerp(1.08, -0.12, u_reveal);
+		vis = smoothstep(thr - 0.05, thr + 0.05, kk);
+		dryness = smoothstep(thr, thr + 0.3, kk);
+		red_a *= smoothstep(0.35, 0.9, u_reveal) * smoothstep(thr - 0.25, thr - 0.1, kk + 0.15);
+	}
+	c.a = c.a + halo * (1.0 - c.a);
+	float top_a = c.a * vis;
+	float3 bone = c.rgb * lerp(0.25, 1.0, dryness);
+	float out_a = top_a + red_a * (1.0 - top_a);
+	float3 rgb = (bone * top_a + u_print_color.rgb * red_a * (1.0 - top_a)) / max(out_a, 1e-4);
+	return float4(rgb, out_a);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSInk(v_in);
+	}
+}

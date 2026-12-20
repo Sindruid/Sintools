@@ -1,6 +1,7 @@
 // Sintools Alerts' sounds (see audio.hpp).
 #include "audio.hpp"
 #include "util.hpp"
+#include "tts/tts.hpp"
 
 #include <QFile>
 
@@ -215,10 +216,16 @@ QStringList tts_voices()
 	return voices;
 }
 
-std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, int rate)
+std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, double speed)
 {
 	if (text.trimmed().isEmpty())
 		return nullptr;
+	speed = std::clamp(std::isfinite(speed) ? speed : 1.0, 0.5, 2.0);
+	if (tts::is_ai_voice(voice)) { // an AI voice (tts/); if it can't speak, Windows' default voice does
+		if (auto p = tts::render(text, voice, speed))
+			return p;
+		return tts_render(text, QString(), speed);
+	}
 	ComInit com;
 	Com<ISpVoice> v;
 	HRESULT made = CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, (void **)&v);
@@ -234,7 +241,8 @@ std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, int r
 				st::warn("alerts: couldn't use the voice %s; the default speaks", voice.toUtf8().constData());
 			return true;
 		});
-	v->SetRate(std::clamp(rate, -10, 10));
+	// (Windows' rate: 10 is about 3× normal, -10 a third, so 2× is about 6)
+	v->SetRate(std::clamp((int)std::lround(10 * std::log(speed) / std::log(3.0)), -10, 10));
 	v->SetVolume(100);
 	Com<IStream> mem;
 	if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &mem)))
@@ -384,7 +392,7 @@ QStringList tts_voices()
 	return {};
 }
 
-std::shared_ptr<Pcm> tts_render(const QString &, const QString &, int)
+std::shared_ptr<Pcm> tts_render(const QString &, const QString &, double)
 {
 	return nullptr;
 }

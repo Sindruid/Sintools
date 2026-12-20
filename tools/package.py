@@ -18,6 +18,7 @@ The zip is for installing by hand (its README.txt says how):
     README.txt, LICENSE.txt, SOURCE.txt          (tools/zip/, LICENSE)
     sintools/sintools.dll  (+ .pdb)              the build
     sintools/sintools-share.exe                  the Share window's own app (built beside the dll)
+    sintools/tts/...                             the AI voices' own app and its DLLs (built into tts/ beside the dll)
     sintools/bin/64bit/...dll, ...exe (+ .pdb)   the same, for OBS 32
     sintools/data/...                            data/ (locale, sounds, the chat, settings and update pages)
 
@@ -91,6 +92,18 @@ def find_helpers(dll):
     return out
 
 
+TTS_FILES = ("sintools-tts.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "THIRD-PARTY.txt")
+
+
+def find_tts(dll):
+    """The AI voices' app and its DLLs, in tts/ beside the built dll (CI signs them there)."""
+    d = os.path.join(os.path.dirname(dll), "tts")
+    for name in TTS_FILES:
+        if not os.path.isfile(os.path.join(d, name)):
+            die(f"there's no tts/{name} beside {dll}. Build the sintools-tts target (same CMake project).")
+    return d
+
+
 def check_dll(path):
     """A 64-bit (x64) Windows dll, or OBS won't load it."""
     with open(path, "rb") as f:
@@ -128,7 +141,7 @@ def find_iscc():
     return next((c for c in cands if c and os.path.isfile(c)), None)
 
 
-def stage(root, dll, pdb, texts, helpers=()):
+def stage(root, dll, pdb, texts, helpers=(), tts=None):
     """The files as they're installed: root/sintools/ (dll, pdb, data), the text files beside it."""
     if os.path.isdir(root):
         shutil.rmtree(root)
@@ -144,6 +157,10 @@ def stage(root, dll, pdb, texts, helpers=()):
             shutil.copy2(pdb, os.path.join(d, "sintools.pdb"))
         for h in helpers:  # (sintools.dll starts them from its own folder)
             shutil.copy2(h, os.path.join(d, os.path.basename(h)))
+    if tts:  # one copy, in sintools/tts/ (both dll copies find it there)
+        os.makedirs(os.path.join(dest, "tts"))
+        for name in TTS_FILES:
+            shutil.copy2(os.path.join(tts, name), os.path.join(dest, "tts", name))
     count = 0
     for base, dirs, files in os.walk(DATA):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
@@ -204,6 +221,7 @@ def main():
     check_dll(dll)
     warn_if_stale(dll)
     helpers = find_helpers(dll)
+    tts = find_tts(dll)
     pdb = None
     if not a.no_pdb:
         pdb = a.pdb or os.path.splitext(dll)[0] + ".pdb"
@@ -232,7 +250,7 @@ def main():
         "LICENSE.txt": crlf(open(os.path.join(PLUGIN, "LICENSE"), encoding="utf-8").read()),
     }
     root = os.path.join(dist, "stage")
-    count = stage(root, dll, pdb, texts, helpers)
+    count = stage(root, dll, pdb, texts, helpers, tts)
 
     out = os.path.join(dist, f"Sintools-{version}-windows-x64.zip")
     write_zip(out, root, list(texts))
@@ -253,6 +271,7 @@ def main():
     print(f"  dll: {dll}" + (f"\n  pdb: {pdb}" if pdb else "\n  pdb: (none)"))
     for h in helpers:
         print(f"  helper: {h}")
+    print(f"  tts: {tts}")
     print(f"  data: {count} files")
 
 

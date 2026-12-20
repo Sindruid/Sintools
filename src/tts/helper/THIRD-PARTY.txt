@@ -1,0 +1,18 @@
+Sintools' AI voices (sintools-tts.exe) use:
+
+sherpa-onnx 2.0.4 (sherpa-onnx-c-api.dll)
+  https://github.com/k2-fsa/sherpa-onnx
+  Copyright (c) Xiaomi Corporation and the sherpa-onnx authors
+  Licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
+ONNX Runtime (onnxruntime.dll)
+  https://github.com/microsoft/onnxruntime
+  Copyright (c) Microsoft Corporation
+  Licensed under the MIT License: https://github.com/microsoft/onnxruntime/blob/main/LICENSE
+
+The voice models aren't included. The settings page downloads them when asked, and shows each
+one's licence there:
+  Supertonic 3 (Supertone): OpenRAIL-M model, MIT code
+  Kokoro 82M (hexgrad): Apache-2.0
+  Piper "Cori" (Rhasspy): public-domain voice, MIT Piper
+  Piper "LibriTTS-R" (Rhasspy): CC BY 4.0; LibriTTS-R by Koizumi et al.

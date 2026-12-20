@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#0a0a0a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%230a0a0a%27/%3E%3Cpath d=%27M6 8h20v13H15l-6 5v-5H6z%27 fill=%27none%27 stroke=%27%23e24b1a%27 stroke-width=%272.4%27 stroke-linejoin=%27round%27/%3E%3Cpath d=%27M11 13h10M11 17h6%27 stroke=%27%23e24b1a%27 stroke-width=%272.2%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="tts.css">
 </head>
 <body>
 <header class="top">
@@ -15,7 +16,7 @@
 		<h1 class="title">Sintools</h1>
 	</div>
 	<div class="grow"></div>
-	<a class="feature-link" href="https://discord.gg/a9ysxCqfCK" target="_blank" rel="noopener" title="Ask for a feature on Discord" aria-label="Got a feature request? Ask on Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.009c.12.1.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.956-2.418 2.157-2.418 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419zm7.975 0c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.955-2.418 2.157-2.418 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419z"/></svg><span>Got a feature request?</span></a>
+	<a class="feature-link" href="https://discord.gg/a9ysxCqfCK" target="_blank" rel="noopener" title="Request a feature on Discord" aria-label="Feature requests on Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.009c.12.1.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.956-2.418 2.157-2.418 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419zm7.975 0c-1.183 0-2.157-1.086-2.157-2.42 0-1.333.955-2.418 2.157-2.418 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419z"/></svg><span>Feature request</span></a>
 	<span id="saved" class="saved" aria-live="polite"></span>
 	<span id="updateSlot"></span>
 </header>
@@ -27,122 +28,116 @@
 		<nav class="card nav" aria-label="Settings">
 			<div class="find">
 				<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10.4 10.4 3.4 3.4" stroke="currentColor" stroke-width="1.6"/></svg>
-				<input type="search" id="find" placeholder="Find a setting" autocomplete="off" spellcheck="false" aria-label="Find a setting" aria-controls="findResults">
+				<input type="search" id="find" placeholder="Search settings" autocomplete="off" spellcheck="false" aria-label="Search settings" aria-controls="findResults">
 				<kbd>/</kbd>
 			</div>
 			<div class="find-results" id="findResults" role="listbox" hidden></div>
 			<div class="pages" id="pages">
-				<button type="button" data-go="chat"><span class="pg-name">Chat+</span><span class="pg-sub">The chat dock</span></button>
+				<div class="nav-group">Stream Overlays</div>
+				<button type="button" data-go="alerts"><span class="pg-name">Alerts</span></button>
+				<button type="button" data-go="overlay"><span class="pg-name">Stream Chat</span></button>
+				<button type="button" data-go="goals"><span class="pg-name">Goals</span></button>
+				<button type="button" data-go="stats"><span class="pg-name">Stream Stats</span></button>
+				<button type="button" data-go="themes"><span class="pg-name">Backgrounds &amp; Transitions</span></button>
+
+				<div class="nav-group">Docks</div>
+				<button type="button" data-go="chat"><span class="pg-name">Chat+</span></button>
 				<div class="subnav" data-for="chat">
-					<a href="#sec-chats">Chats</a><a href="#sec-look">Look</a><a href="#sec-feed">Activity feed</a><a href="#sec-sound">Chat sound</a><a href="#sec-highlights">Highlights and hidden users</a>
+					<a href="#sec-chats">Channels</a><a href="#sec-look">Display</a><a href="#sec-feed">Activity Feed</a><a href="#sec-sound">Sound</a><a href="#sec-highlights">Highlights &amp; Hidden Users</a>
 				</div>
-				<button type="button" data-go="overlay"><span class="pg-name">Chat overlays</span><span class="pg-sub">Chat on stream, and Screen chat</span></button>
-				<button type="button" data-go="screenoverlay"><span class="pg-name">Screen overlay</span><span class="pg-sub">Anything over your game, just for you</span></button>
-				<button type="button" data-go="share"><span class="pg-name">Share window</span><span class="pg-sub">Your stream in Discord, with its sound</span></button>
-				<button type="button" data-go="alerts"><span class="pg-name">Alerts</span><span class="pg-sub">Follows, subs, raids and the rest</span></button>
-				<button type="button" data-go="activity"><span class="pg-name">Activity dock</span><span class="pg-sub">The events, away from chat</span></button>
-				<button type="button" data-go="goals"><span class="pg-name">Goals</span><span class="pg-sub">Goal bars for Twitch, Kick and YouTube together</span></button>
-				<button type="button" data-go="stats"><span class="pg-name">Stream stats</span><span class="pg-sub">Viewers, follows and more, on stream or your screen</span></button>
-				<button type="button" data-go="directmic"><span class="pg-name">Direct Mic</span><span class="pg-sub">Your mic from AudioCleaner</span></button>
+				<button type="button" data-go="activity"><span class="pg-name">Activity Dock</span></button>
+
+				<div class="nav-group">Game &amp; Tools</div>
+				<button type="button" data-go="screenoverlay"><span class="pg-name">Screen Overlay</span></button>
+				<button type="button" data-go="share"><span class="pg-name">Share Window</span></button>
+				<button type="button" data-go="directmic"><span class="pg-name">Direct Mic</span></button>
 			</div>
 		</nav>
 
 		<section class="card" id="account">
 			<div class="card-head">
-				<h2>Twitch, Kick and YouTube</h2>
+				<h2>Accounts</h2>
 			</div>
 			<div id="accounts"></div>
-			<p class="side-note" style="margin:12px 0 0">Chat+, Activity, Stream Info and Ads share this sign-in, and so does OBSPETS if you have it. It goes through <b>Stream Tools</b> on sindruid.com.</p>
+			<p class="side-note" style="margin:10px 0 0">Shared across Sintools and OBSPETS via <b>sindruid.com</b>.</p>
 		</section>
 
 		<section class="card" data-page="chat">
 			<div class="card-head">
-				<h2>Chat+ looks like this</h2>
+				<h2>Chat+ Preview</h2>
 			</div>
 			<div id="mini" class="mini"></div>
 			<div class="mini-foot">
 				<span id="dockState" class="grow"></span>
-				<button id="showDock" type="button" class="small" hidden>Show the Chat+ dock</button>
+				<button id="showDock" type="button" class="small" hidden>Open Chat+ Dock</button>
 			</div>
 		</section>
 	</aside>
 
 	<section class="content" id="chat">
+		<!-- ============================================================ Chat+ Dock -->
 		<section class="card" id="sec-chats" data-page="chat">
 			<div class="card-head">
-				<h2>Chats</h2>
-				<span class="muted small">All in one list, each line marked</span>
+				<h2>Channels</h2>
 			</div>
 			<div id="chats"></div>
 		</section>
 
 		<section class="card" id="sec-look" data-page="chat">
 			<div class="card-head">
-				<h2>Look</h2>
-				<span class="muted small">Of the Chat+ dock</span>
+				<h2>Display</h2>
 			</div>
 			<div class="set" data-k="textSize">
-				<div class="set-name">Text size</div>
-				<div class="set-hint">The size of chat lines in the dock.</div>
-				<div class="ctl slider"><input type="range" min="11" max="18" step="1" aria-label="Text size"><span class="value"></span></div>
+				<div class="set-name">Text Size</div>
+				<div class="ctl slider"><input type="range" min="11" max="18" step="1" aria-label="Text Size"><span class="value"></span></div>
 			</div>
 			<div class="set" data-k="timestamps">
-				<div class="set-name">Timestamps</div>
-				<div class="set-hint">The time in front of each line.</div>
+				<div class="set-name">Show Timestamps</div>
 				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
 			</div>
 			<div class="set" data-k="clock24">
-				<div class="set-name">24-hour clock</div>
-				<div class="set-hint">21:04 instead of 9:04.</div>
+				<div class="set-name">24-Hour Clock</div>
 				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
 			</div>
 			<div class="set" data-k="thirdPartyEmotes">
-				<div class="set-name">7TV, BTTV and FFZ emotes</div>
-				<div class="set-hint">Off: Twitch's and Kick's own emotes only.</div>
+				<div class="set-name">7TV, BTTV &amp; FFZ Emotes</div>
 				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
 			</div>
 			<div class="set" data-k="animatedEmotes">
-				<div class="set-name">Animated emotes</div>
-				<div class="set-hint">Off: emotes hold still, which is lighter on OBS.</div>
-				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
-			</div>
-			<div class="set" data-k="history">
-				<div class="set-name">Earlier messages</div>
-				<div class="set-hint">When Chat+ opens, show what was said before (up to a day back).</div>
-				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
-			</div>
-			<div class="set" data-k="liveStats">
-				<div class="set-name">Viewers and uptime</div>
-				<div class="set-hint">A line above chat while you're live. Asks Twitch and Kick once a minute.</div>
+				<div class="set-name">Animated Emotes</div>
 				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
 			</div>
 			<div class="set" data-k="hoverPause">
-				<div class="set-name">Pause while pointing at chat</div>
-				<div class="set-hint">Lines don't move under the mouse. Holding Shift does the same at any time.</div>
+				<div class="set-name">Pause Scroll on Hover</div>
+				<div class="set-hint">Hold Shift to pause anytime.</div>
+				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
+			</div>
+			<div class="set" data-k="liveStats">
+				<div class="set-name">Show Viewer Count &amp; Uptime</div>
+				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
+			</div>
+			<div class="set" data-k="history">
+				<div class="set-name">Load Recent Message History</div>
 				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
 			</div>
 			<details class="adv">
-				<summary>More</summary>
+				<summary>Advanced</summary>
 				<div class="rows">
 					<div class="set" data-k="maxLines">
-						<div class="set-name">Lines kept</div>
-						<div class="set-hint">While you follow chat. Scrolled up, it keeps up to four times as many.</div>
-						<div class="ctl slider"><input type="range" min="50" max="500" step="10" aria-label="Lines kept"><span class="value"></span></div>
+						<div class="set-name">Max Messages Kept</div>
+						<div class="ctl slider"><input type="range" min="50" max="500" step="10" aria-label="Max Messages Kept"><span class="value"></span></div>
 					</div>
 					<div class="set" data-k="scroll">
-						<div class="set-name">Scroll speed</div>
-						<div class="set-hint">How far one notch of the mouse wheel goes.</div>
-						<div class="ctl slider"><input type="range" min="0.5" max="6" step="0.25" aria-label="Scroll speed"><span class="value"></span></div>
+						<div class="set-name">Scroll Speed</div>
+						<div class="ctl slider"><input type="range" min="0.5" max="6" step="0.25" aria-label="Scroll Speed"><span class="value"></span></div>
 					</div>
 					<div class="set" data-k="alternate">
-						<div class="set-name">Alternate backgrounds</div>
-						<div class="set-hint">Every other line a shade lighter, easier to follow in a busy chat.</div>
+						<div class="set-name">Alternating Row Shading</div>
 						<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
 					</div>
 					<div class="set" data-k="deleted">
-						<div class="set-name">Deleted messages</div>
-						<div class="set-hint">Struck through, so mods see what went, or gone.</div>
-						<div class="ctl seg" data-choices="strike:Struck through,hide:Gone"></div>
+						<div class="set-name">Deleted Messages</div>
+						<div class="ctl seg" data-choices="strike:Strikethrough,hide:Hide"></div>
 					</div>
 				</div>
 			</details>
@@ -150,431 +145,411 @@
 
 		<section class="card" id="sec-feed" data-page="chat">
 			<div class="card-head">
-				<h2>Activity feed</h2>
-				<label class="toggle" data-k="activity" title="The activity feed on or off"><input type="checkbox"><span class="toggle-track"></span></label>
+				<h2>Activity Feed in Chat</h2>
+				<label class="toggle" data-k="activity" title="Show activity events in Chat+"><input type="checkbox" aria-label="Show activity events in Chat+"><span class="toggle-track"></span></label>
 			</div>
-			<p class="muted small" style="margin:-6px 0 12px">Short lines in chat for what Twitch's Activity Feed shows and chat doesn't. Subs, gifts, raids and redemptions show either way.</p>
 			<div class="set wide" data-k="activityKinds">
-				<div class="set-name">Show</div>
+				<div class="set-name">Included Events</div>
 				<div class="ctl chips"></div>
 			</div>
 			<div class="set" data-k="kickFollows">
-				<div class="set-name">Kick follows</div>
-				<div class="set-hint">Kick doesn't put follows in chat, so they come through sindruid.com. Needs the Kick sign-in, and works for your own channel only.</div>
+				<div class="set-name">Show Kick Follows</div>
+				<div class="set-hint">Requires Kick sign-in (own channel only).</div>
 				<div class="ctl"><label class="toggle"><input type="checkbox"><span class="toggle-track"></span></label></div>
 			</div>
 		</section>
 
 		<section class="card" id="sec-sound" data-page="chat">
 			<div class="card-head">
-				<h2>Chat sound</h2>
-				<span class="muted small">Only you hear it</span>
+				<h2>Chat Sound</h2>
+				<span class="muted small">Monitoring device only</span>
 			</div>
-			<p class="muted small" style="margin:-6px 0 12px">A soft chime when someone chats. It plays on OBS's audio monitoring device (Settings → Advanced → Audio), never on stream or in recordings.</p>
 			<div class="set" data-k="sound">
-				<div class="set-name">When</div>
+				<div class="set-name">Play Sound</div>
 				<div class="set-hint" id="soundHint"></div>
-				<div class="ctl seg" data-choices="off:Off,quiet:After a quiet spell,all:Every message"></div>
+				<div class="ctl seg" data-choices="off:Off,quiet:After Quiet,all:Every Message"></div>
 			</div>
 			<div class="set" data-k="soundQuiet">
-				<div class="set-name">Quiet for at least</div>
-				<div class="set-hint">The first message after chat was quiet this long chimes.</div>
+				<div class="set-name">Quiet Period</div>
+				<div class="set-hint">How long chat must be silent before the next sound.</div>
 				<div class="ctl seg" data-choices="30:30s,60:1m,120:2m,300:5m,600:10m"></div>
 			</div>
 			<div class="set" data-k="soundFile">
-				<div class="set-name">Sound</div>
-				<div class="set-hint">Tap: one soft, muffled tap. Low ping: two lower taps.</div>
-				<div class="ctl seg" data-choices="tap:Tap,low:Low ping"></div>
+				<div class="set-name">Sound Effect</div>
+				<div class="ctl seg" data-choices="tap:Tap,low:Low Ping"></div>
 			</div>
 			<div class="set" data-k="soundVolume">
 				<div class="set-name">Volume</div>
-				<div class="set-hint">Let go of the slider to hear it.</div>
 				<div class="ctl"><div class="slider"><input type="range" min="0" max="200" step="5" aria-label="Chat sound volume"><span class="value"></span></div><button type="button" class="small" id="testSound">Test</button></div>
 			</div>
 		</section>
 
 		<section class="card" id="sec-highlights" data-page="chat">
 			<div class="card-head">
-				<h2>Highlights and hidden users</h2>
+				<h2>Highlights &amp; Hidden Users</h2>
 			</div>
 			<div class="set wide" data-k="highlights">
-				<div class="set-name">Highlight words</div>
-				<div class="set-hint">A line with any of these gets an amber background. Words or phrases, separated by commas. Lines that mention you are always highlighted.</div>
-				<div class="ctl"><input type="text" placeholder="giveaway, clip it" spellcheck="false" autocomplete="off" aria-label="Highlight words"></div>
+				<div class="set-name">Highlight Keywords</div>
+				<div class="set-hint">Comma-separated. Mentions are always highlighted.</div>
+				<div class="ctl"><input type="text" placeholder="giveaway, clip it" spellcheck="false" autocomplete="off" aria-label="Highlight Keywords"></div>
 			</div>
-			<p class="muted small pane-intro" style="margin-top:12px">Hidden users: their messages don't show in Chat+. Names, separated by commas. Your stream's chat has its own list, under <b>Chat overlays → Filters</b>, so you can hide someone on stream and still see them here.</p>
 			<div class="set wide" data-k="hide">
-				<div class="set-name">Hidden users · every platform</div>
-				<div class="set-hint">Bots never set off the chat sound anyway.</div>
-				<div class="ctl"><input type="text" placeholder="nightbot, streamelements" spellcheck="false" autocomplete="off" aria-label="Hidden users on every platform"></div>
+				<div class="set-name">Hide Users (All Platforms)</div>
+				<div class="set-hint">Chat+ only. Stream Chat has its own filter list.</div>
+				<div class="ctl"><input type="text" placeholder="nightbot, streamelements" spellcheck="false" autocomplete="off" aria-label="Hide Users on All Platforms"></div>
 			</div>
 			<div class="set wide" data-k="hideTwitch">
-				<div class="set-name">Hidden on Twitch</div>
-				<div class="set-hint">Only their Twitch messages.</div>
-				<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" aria-label="Hidden users on Twitch"></div>
+				<div class="set-name">Hide on Twitch</div>
+				<div class="ctl"><input type="text" placeholder="username1, username2" spellcheck="false" autocomplete="off" aria-label="Hide on Twitch"></div>
 			</div>
 			<div class="set wide" data-k="hideKick">
-				<div class="set-name">Hidden on Kick</div>
-				<div class="set-hint">Only their Kick messages.</div>
-				<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" aria-label="Hidden users on Kick"></div>
+				<div class="set-name">Hide on Kick</div>
+				<div class="ctl"><input type="text" placeholder="username1, username2" spellcheck="false" autocomplete="off" aria-label="Hide on Kick"></div>
 			</div>
 			<div class="set wide" data-k="hideYoutube">
-				<div class="set-name">Hidden on YouTube</div>
-				<div class="set-hint">Only their YouTube messages. Their handle, with or without the @.</div>
-				<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" aria-label="Hidden users on YouTube"></div>
+				<div class="set-name">Hide on YouTube</div>
+				<div class="ctl"><input type="text" placeholder="@handle1, @handle2" spellcheck="false" autocomplete="off" aria-label="Hide on YouTube"></div>
 			</div>
 		</section>
 
+		<!-- ============================================================ Stream Chat (overlay) -->
 		<section class="card" id="overlay" data-page="overlay">
 			<div class="card-head">
-				<h2>Chat overlays</h2>
-				<span class="muted small">Chat on your stream, and on your own screen</span>
-			</div>
-			<div class="seg tabs" id="ovTabs" role="tablist" aria-label="Which chat overlay">
-				<button type="button" role="tab" data-tab="stream">On stream</button>
-				<button type="button" role="tab" data-tab="screen">Screen chat <span class="muted">· only you</span></button>
+				<h2>Stream Chat</h2>
+				<span class="muted small">Sintools Chat source</span>
 			</div>
 
-			<div data-pane="stream">
-				<p class="muted small pane-intro">For every <b>Sintools Chat</b> source (in OBS: <b>+</b> under Sources). Every one of them looks like this, unless you untick <b>Use the shared look</b> in its Properties. No browser: Sintools draws it. <span id="ovShared"></span></p>
-				<p class="cl-shared" id="clShared" hidden></p>
-				<div class="cl-target" id="clTarget" hidden>
-					<div class="set wide">
-						<div class="set-name">Which chat</div>
-						<div class="set-hint" id="clTargetHint"></div>
-						<div class="ctl seg" id="clTargetPick" role="radiogroup" aria-label="Which chat's look to change"></div>
-					</div>
-					<div class="cl-own" id="clOwn" hidden>
-						<span id="clOwnText"></span>
-						<span class="grow"></span>
-						<button type="button" class="small" id="clShare" title="This chat's look becomes the shared look, and it uses the shared look from now on">Make this the shared look</button>
-						<button type="button" class="small ghost" id="clFollow" title="This chat drops its own look and uses the shared look">Use the shared look</button>
-					</div>
-				</div>
-				<div class="al-prev cl-prev">
-					<div class="al-prev-bar">
-						<span class="muted small" id="clPrevLabel">Made-up chat in this look</span>
-						<span class="grow"></span>
-						<button type="button" class="small" id="clReset" title="Every look setting back to how it came">Reset the look</button>
-					</div>
-					<div class="al-prev-img"><img id="clPrev" alt="Made-up chat in the shared look"></div>
-				</div>
-				<div class="seg tabs" id="clTabs" role="tablist" aria-label="Chat look settings">
-					<button type="button" role="tab" data-tab="look">Look</button>
-					<button type="button" role="tab" data-tab="size">Size</button>
-					<button type="button" role="tab" data-tab="names">Names and badges</button>
-					<button type="button" role="tab" data-tab="msgs">Messages</button>
-					<button type="button" role="tab" data-tab="screen">Layout</button>
-					<button type="button" role="tab" data-tab="activity">Activity</button>
-					<button type="button" role="tab" data-tab="filters">Filters</button>
-				</div>
-				<div id="clRows"></div>
-			</div>
+			<div id="clScreenMirror"></div>
 
-			<div data-pane="screen">
-				<div id="smRows"></div>
-				<p class="muted small pane-intro" style="margin-top:14px"><b>Or in another app:</b> a chat link for overlay apps like <a href="https://github.com/baffler/Transparent-Twitch-Chat-Overlay" target="_blank" rel="noopener">Transparent Twitch Chat Overlay</a> (tick <b>Custom URL</b>).</p>
-				<div class="set">
-					<div class="set-name">Enable chat URL</div>
-					<div class="set-hint" id="scHint"></div>
-					<div class="ctl"><label class="toggle" title="Chat URL on or off"><input type="checkbox" id="scOn" aria-label="Enable chat URL"><span class="toggle-track"></span></label></div>
+			<p class="cl-shared" id="clShared" hidden></p>
+			<div class="cl-target" id="clTarget" hidden>
+				<div class="set wide">
+					<div class="set-name">Edit Style For</div>
+					<div class="set-hint" id="clTargetHint"></div>
+					<div class="ctl seg" id="clTargetPick" role="radiogroup" aria-label="Edit Style For"></div>
 				</div>
-				<div class="set wide" id="scLinkRow" hidden>
-					<div class="set-name">Link</div>
-					<div class="ctl"><input type="text" id="scUrl" readonly spellcheck="false" aria-label="Screen chat link"><button type="button" class="small primary" id="scCopy">Copy</button><button type="button" class="small" id="scTry" title="Opens it with made-up messages">Try it</button></div>
-				</div>
-				<div class="set" id="scModRow" hidden>
-					<div class="set-name">Moderate from it</div>
-					<div class="set-hint">A second link that lets you click messages to moderate.</div>
-					<div class="ctl"><label class="toggle" title="Moderating from Screen chat on or off"><input type="checkbox" id="scMod" aria-label="Moderate from Screen chat"><span class="toggle-track"></span></label></div>
-				</div>
-				<div class="set wide" id="scModLinkRow" hidden>
-					<div class="set-name">Moderation link</div>
-					<div class="set-hint"><b>Keep this off stream:</b> it can moderate your chat. Use it instead of the first link. <b>New link</b> stops the old one.</div>
-					<div class="ctl"><input type="password" id="scModUrl" readonly spellcheck="false" aria-label="Screen chat moderation link"><button type="button" class="small primary" id="scModCopy">Copy</button><button type="button" class="small" id="scModTry" title="Opens it with made-up messages (nothing is sent)">Try it</button><button type="button" class="small" id="scModNew">New link</button></div>
-				</div>
-				<div class="set">
-					<div class="set-name">Look</div>
-					<div class="set-hint" id="ownHint"></div>
-					<div class="ctl seg" id="scOwn"><button type="button" data-v="0">Same as on stream</button><button type="button" data-v="1">Its own</button></div>
+				<div class="cl-own" id="clOwn" hidden>
+					<span id="clOwnText"></span>
+					<span class="grow"></span>
+					<button type="button" class="small" id="clShare">Set as Shared Style</button>
+					<button type="button" class="small ghost" id="clFollow">Use Shared Style</button>
 				</div>
 			</div>
 
-			<div id="ovRows">
+			<div class="al-prev cl-prev">
+				<div class="al-prev-bar">
+					<span class="muted small" id="clPrevLabel">Preview</span>
+				</div>
+				<div class="al-prev-img"><img id="clPrev" alt="Stream chat preview"></div>
+			</div>
+
+			<div class="seg tabs" id="clTabs" role="tablist" aria-label="Stream chat settings">
+				<button type="button" role="tab" data-tab="look">Style</button>
+				<button type="button" role="tab" data-tab="size">Size</button>
+				<button type="button" role="tab" data-tab="screen">Layout</button>
+				<button type="button" role="tab" data-tab="names">Names &amp; Badges</button>
+				<button type="button" role="tab" data-tab="msgs">Messages</button>
+				<button type="button" role="tab" data-tab="activity">Activity</button>
+				<button type="button" role="tab" data-tab="filters">Filters</button>
+			</div>
+			<div id="clRows"></div>
+			<div class="ac-foot">
+				<button type="button" class="small ghost" id="clReset">Reset Style</button>
+			</div>
+		</section>
+
+		<section class="card" id="ovUrlCard" data-page="overlay">
+			<div class="card-head">
+				<h2>External Chat URL</h2>
+				<span class="muted small">For apps like Transparent Twitch Chat Overlay</span>
+			</div>
+			<div class="set">
+				<div class="set-name">Enable External Chat URL</div>
+				<div class="set-hint" id="scHint"></div>
+				<div class="ctl"><label class="toggle" title="Enable External Chat URL"><input type="checkbox" id="scOn" aria-label="Enable External Chat URL"><span class="toggle-track"></span></label></div>
+			</div>
+			<div class="set wide" id="scLinkRow" hidden>
+				<div class="set-name">Chat URL</div>
+				<div class="ctl"><input type="text" id="scUrl" readonly spellcheck="false" aria-label="Chat URL"><button type="button" class="small primary" id="scCopy">Copy</button><button type="button" class="small" id="scTry">Test</button></div>
+			</div>
+			<div class="set" id="scModRow" hidden>
+				<div class="set-name">Enable Moderation URL</div>
+				<div class="ctl"><label class="toggle" title="Enable Moderation URL"><input type="checkbox" id="scMod" aria-label="Enable Moderation URL"><span class="toggle-track"></span></label></div>
+			</div>
+			<div class="set wide" id="scModLinkRow" hidden>
+				<div class="set-name">Moderation URL</div>
+				<div class="set-hint">Keep private — allows clicking messages to moderate.</div>
+				<div class="ctl"><input type="password" id="scModUrl" readonly spellcheck="false" aria-label="Moderation URL"><button type="button" class="small primary" id="scModCopy">Copy</button><button type="button" class="small" id="scModTry">Test</button><button type="button" class="small" id="scModNew">Regenerate</button></div>
+			</div>
+			<div class="set" id="scOwnRow" hidden>
+				<div class="set-name">URL Style</div>
+				<div class="ctl seg" id="scOwn"><button type="button" data-v="0">Match Stream</button><button type="button" data-v="1">Custom</button></div>
+			</div>
+			<div id="ovRows" hidden>
 				<div class="set" data-ov="look">
-					<div class="set-name">Chips</div>
-					<div class="set-hint">Text only has no chips, just a soft shadow behind the lines.</div>
-					<div class="ctl seg" data-choices="paper:Light,ink:Dark,bare:Text only"></div>
+					<div class="set-name">Theme</div>
+					<div class="ctl seg" data-choices="paper:Paper,ink:Ink,bare:Text Only"></div>
 				</div>
 				<div class="set" data-ov="size">
-					<div class="set-name">Text size</div>
-					<div class="set-hint">In px.</div>
-					<div class="ctl slider"><input type="range" min="12" max="40" step="1" aria-label="Overlay text size"><span class="value"></span></div>
+					<div class="set-name">Text Size</div>
+					<div class="ctl slider"><input type="range" min="12" max="40" step="1" aria-label="External chat text size"><span class="value"></span></div>
 				</div>
 				<div class="set" data-ov="max">
-					<div class="set-name">Messages on screen</div>
-					<div class="set-hint">The oldest goes when a new one comes.</div>
-					<div class="ctl slider"><input type="range" min="3" max="30" step="1" aria-label="Messages on screen"><span class="value"></span></div>
+					<div class="set-name">Max Messages</div>
+					<div class="ctl slider"><input type="range" min="3" max="30" step="1" aria-label="Max Messages"><span class="value"></span></div>
 				</div>
 				<div class="set" data-ov="fade">
-					<div class="set-name">Fade out after</div>
-					<div class="set-hint">Old messages go away by themselves.</div>
+					<div class="set-name">Fade Out After</div>
 					<div class="ctl seg" data-choices="0:Never,30:30s,60:1m,120:2m,300:5m"></div>
 				</div>
 				<div class="set" data-ov="align">
-					<div class="set-name">Side</div>
-					<div class="set-hint">Which edge the lines hug.</div>
+					<div class="set-name">Alignment</div>
 					<div class="ctl seg" data-choices="left:Left,right:Right"></div>
 				</div>
-				<div class="set" data-ov="commands">
-					<div class="set-name">Show !commands</div>
-					<div class="set-hint">Messages that start with !, like !discord.</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Show !commands"><span class="toggle-track"></span></label></div>
+				<div class="set" data-ov="commands" data-invert>
+					<div class="set-name">Hide !Commands</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Hide !Commands"><span class="toggle-track"></span></label></div>
 				</div>
 			</div>
+		</section>
 
-			<p class="muted small" data-pane="screen" style="margin:10px 0 0">Game Capture never picks these up. Display Capture can.</p>
+		<!-- ============================================================ Screen Overlay (Game Overlays) -->
+		<section class="card" id="screenmirror" data-page="screenoverlay">
+			<div class="card-head">
+				<h2>Live Scene Mirror</h2>
+				<span class="muted small">Click-through · hidden from capture</span>
+			</div>
+			<div id="smRows"></div>
 		</section>
 
 		<section class="card" id="screenoverlay" data-page="screenoverlay">
 			<div class="card-head">
-				<h2>Screen overlay</h2>
-				<span class="muted small">A click-through window over your game</span>
+				<h2>Custom Overlay Window</h2>
+				<span class="muted small">Draggable window over your game</span>
 			</div>
-			<p class="muted small pane-intro">Show your chat, a web page or any OBS source on top of your game, where only you can see it.</p>
 			<div id="soRows"></div>
 		</section>
 
+		<!-- ============================================================ Share Window -->
 		<section class="card" id="share" data-page="share">
 			<div class="card-head">
-				<h2>Share window</h2>
-				<span class="muted small">Your stream as a window, for Discord</span>
+				<h2>Share Window</h2>
+				<span class="muted small">Dedicated OBS window for Discord</span>
 			</div>
-			<p class="muted small pane-intro">A window of what OBS shows, with your stream's sound. In Discord, share this window instead of your screen: Discord gets only its sound, never your desktop, OBS's monitoring or your chat sounds, and you don't hear it twice.</p>
 			<div id="shRows"></div>
 		</section>
 
 		<section class="card" id="share-sound" data-page="share">
 			<div class="card-head">
-				<h2>Its sound</h2>
-				<span class="muted small">OBS's audio tracks, added or taken away</span>
+				<h2>Share Audio</h2>
 			</div>
-			<p class="muted small pane-intro">Add your stream's track. Take away a track that has only your mic on it, because Discord already sends your voice. Nothing in OBS changes.</p>
 			<div id="shSound"></div>
 		</section>
 
+		<!-- ============================================================ Alerts -->
 		<section class="card" id="alerts" data-page="alerts">
 			<div class="card-head">
 				<h2>Alerts</h2>
 				<span id="alState" class="muted small"></span>
-				<button type="button" class="small" id="alPause" title="Alerts wait in line until you resume">Pause</button>
-				<button type="button" class="small" id="alSkip" title="The alert on screen goes now">Skip</button>
-				<button type="button" class="small" id="alReplay" title="The last real alert again">Replay</button>
+				<button type="button" class="small" id="alPause">Pause Alerts</button>
+				<button type="button" class="small" id="alSkip">Skip Alert</button>
+				<button type="button" class="small" id="alReplay">Replay Last</button>
 			</div>
-			<p class="muted small pane-intro">For every <b>Sintools Alerts</b> source (in OBS: <b>+</b> under Sources). Paper or Onyx is the look of every source: picking it here switches them all. Each source has hotkeys for Skip, Replay and Pause in Settings → Hotkeys. Test alerts show on stream if the source is in your live scene.<span id="alLookMixed" hidden> <b>Your sources don't all have the same look</b> (one was changed in its Properties): pick one to put them all on it.</span></p>
+			<p class="note warn" id="alLookMixed" hidden style="margin:0 0 12px">Your Sintools Alerts sources use different themes. Pick one in Style → Theme to sync them all.</p>
+
+			<div id="alScreenMirror"></div>
 
 			<div class="al-prev">
 				<div class="al-prev-bar">
-					<div class="seg" id="alLookPick"><button type="button" data-v="paper">Paper</button><button type="button" data-v="onyx">Onyx</button></div>
-					<select id="alPrevKind" aria-label="Which alert the preview shows"></select>
+					<select id="alPrevKind" aria-label="Preview alert type"></select>
 					<span class="grow"></span>
-					<button type="button" class="small primary" id="alTestPrev">Test on stream</button>
+					<button type="button" class="small primary" id="alTestPrev">Test on Stream</button>
 				</div>
-				<div class="al-prev-img"><img id="alPrev" alt="The alert as it looks once it has come in"></div>
+				<div class="al-prev-img"><img id="alPrev" alt="Alert preview"></div>
 				<div class="al-audio" id="alAudio" aria-live="polite" hidden></div>
 			</div>
 
 			<div class="seg tabs" id="alTabs" role="tablist" aria-label="Alert settings">
-				<button type="button" role="tab" data-tab="events">Alerts</button>
-				<button type="button" role="tab" data-tab="look">Look</button>
-					<button type="button" role="tab" data-tab="size">Size</button>
-				<button type="button" role="tab" data-tab="sound">Sound and voice</button>
-				<button type="button" role="tab" data-tab="rules">Timing and filters</button>
-				<button type="button" role="tab" data-tab="tips">Tips and donations</button>
-			</div>
-
-			<div data-alpane="tips">
-				<p class="muted small pane-intro">Tips from other sites, as alerts and in the Activity dock. Turn on the ones you use. Tokens stay on this PC, encrypted.</p>
-				<div id="tipSvcs"></div>
-				<div class="tip-foot">
-					<p class="muted small">Ko-fi, Buy Me a Coffee, Fourthwall and Throne send tips through <b>sindruid.com</b>. It keeps the name, amount and message for a day, and only this PC can read them.</p>
-					<button type="button" class="small ghost" id="tipNewUrl" hidden>New addresses</button>
-				</div>
+				<button type="button" role="tab" data-tab="events">Events</button>
+				<button type="button" role="tab" data-tab="look">Style</button>
+				<button type="button" role="tab" data-tab="sound">Audio &amp; TTS</button>
+				<button type="button" role="tab" data-tab="rules">Queue &amp; Filters</button>
+				<button type="button" role="tab" data-tab="tips">Tips &amp; Donations</button>
 			</div>
 
 			<div data-alpane="events">
-				<p class="muted small pane-intro">Each kind of alert: on or off, what it says, its sound, picture and voice. Pick a sound in its row, or drop a sound file (or a picture) on it. Follows, redemptions, hype trains, power-ups, charity and shoutouts need the Twitch sign-in; Kick follows need the Kick sign-in.</p>
 				<div id="alEvents"></div>
 			</div>
 
 			<div data-alpane="look">
-				<p class="muted small pane-intro">For every source with the <b id="alLookName">Paper</b> look.</p>
+				<div class="set">
+					<div class="set-name">Theme</div>
+					<div class="set-hint">Applies to every Sintools Alerts source.</div>
+					<div class="ctl"><div class="seg" id="alLookPick" role="radiogroup" aria-label="Alerts Theme"><button type="button" data-v="paper">Paper</button><button type="button" data-v="onyx">Onyx</button></div></div>
+				</div>
 				<div class="set" data-alook="accent">
-					<div class="set-name">Accent</div>
-					<div class="set-hint" data-hint-paper="The seal and the bold words." data-hint-onyx="The short rule under the name."></div>
-					<div class="ctl"><input type="color" aria-label="Accent colour"></div>
+					<div class="set-name">Accent Color</div>
+					<div class="ctl"><input type="color" aria-label="Accent Color"></div>
 				</div>
 				<div class="set" data-alook="text">
-					<div class="set-name">Text</div>
-					<div class="set-hint">The name and the message.</div>
-					<div class="ctl"><input type="color" aria-label="Text colour"></div>
+					<div class="set-name">Text Color</div>
+					<div class="ctl"><input type="color" aria-label="Text Color"></div>
 				</div>
 				<div class="set" data-alook="bg">
-					<div class="set-name">Background</div>
-					<div class="set-hint" data-hint-paper="The paper strip, and the seal's letters." data-hint-onyx="The scrim's colour."></div>
-					<div class="ctl"><input type="color" aria-label="Background colour"></div>
+					<div class="set-name">Background Color</div>
+					<div class="ctl"><input type="color" aria-label="Background Color"></div>
 				</div>
 				<div class="set" data-alook="scrim">
-					<div class="set-name">Scrim</div>
-					<div class="set-hint">The dark glow behind the text, so it reads over a bright game. 0: none.</div>
-					<div class="ctl slider"><input type="range" min="0" max="100" step="5" aria-label="Scrim"><span class="value"></span></div>
+					<div class="set-name">Backdrop Scrim</div>
+					<div class="ctl slider"><input type="range" min="0" max="100" step="5" aria-label="Backdrop Scrim"><span class="value"></span></div>
 				</div>
 				<div class="set" data-alook="scale">
-					<div class="set-name">Size</div>
-					<div class="set-hint">Everything at once. Make the source bigger in its Properties if it gets cut off.</div>
-					<div class="ctl slider"><input type="range" min="50" max="200" step="5" aria-label="Size"><span class="value"></span></div>
+					<div class="set-name">Scale</div>
+					<div class="ctl slider"><input type="range" min="50" max="200" step="5" aria-label="Scale"><span class="value"></span></div>
 				</div>
 				<div class="set" data-alook="halign">
-					<div class="set-name">Across</div>
-					<div class="set-hint">Where it sits in the source.</div>
+					<div class="set-name">Horizontal Alignment</div>
 					<div class="ctl seg" data-choices="left:Left,center:Center,right:Right"></div>
 				</div>
 				<div class="set" data-alook="valign">
-					<div class="set-name">Up and down</div>
-					<div class="set-hint">A picture goes above the card.</div>
+					<div class="set-name">Vertical Alignment</div>
 					<div class="ctl seg" data-choices="top:Top,middle:Middle,bottom:Bottom"></div>
 				</div>
 				<div class="set" data-alook="anim">
-					<div class="set-name">Motion</div>
-					<div class="set-hint" data-hint-paper="Full: the seal stamps down and the strip wipes in." data-hint-onyx="Full: the name settles, the rule draws out, the rest fades in."></div>
+					<div class="set-name">Animation</div>
 					<div class="ctl seg" data-choices="full:Full,fade:Fade,none:None"></div>
 				</div>
 				<div class="set" data-alook="speed">
-					<div class="set-name">Speed</div>
-					<div class="set-hint">Of coming in and going out.</div>
-					<div class="ctl slider"><input type="range" min="25" max="300" step="25" aria-label="Speed"><span class="value"></span></div>
+					<div class="set-name">Animation Speed</div>
+					<div class="ctl slider"><input type="range" min="25" max="300" step="25" aria-label="Animation Speed"><span class="value"></span></div>
 				</div>
 				<div class="set" data-alook="font">
-					<div class="set-name">Name font</div>
-					<div class="set-hint">Any font installed on this PC, by its name. Empty: the look's own (Zhi Mang Xing for Paper, Cormorant Garamond for Onyx, both built in).</div>
-					<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" maxlength="80" placeholder="the look's own" aria-label="Name font"></div>
+					<div class="set-name">Name Font</div>
+					<div class="ctl"><input type="text" list="goFonts" spellcheck="false" autocomplete="off" maxlength="80" placeholder="Theme default" aria-label="Name Font"></div>
 				</div>
 				<div class="set">
-					<div class="set-name">Start over</div>
-					<div class="set-hint">This look's colours, size, place and motion back to the defaults.</div>
-					<div class="ctl"><button type="button" class="small ghost" id="alLookReset">Reset this look</button></div>
+					<div class="set-name">Reset <span id="alLookName">Paper</span> Theme</div>
+					<div class="ctl"><button type="button" class="small ghost" id="alLookReset">Reset Theme</button></div>
 				</div>
 			</div>
 
 			<div data-alpane="sound">
 				<div class="set" data-al="sound">
-					<div class="set-name">Alert sounds</div>
-					<div class="set-hint">On this source's own fader in the Audio Mixer. Each alert has its own sound: pick them in the Alerts tab.</div>
-					<div class="ctl"><button type="button" class="small" data-go-tab="events">Edit sounds</button><label class="toggle"><input type="checkbox" aria-label="Alert sounds"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Enable Alert Sounds</div>
+					<div class="ctl"><button type="button" class="small" data-go-tab="events">Per-Event Sounds</button><label class="toggle"><input type="checkbox" aria-label="Enable Alert Sounds"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-al="volume">
-					<div class="set-name">Volume</div>
-					<div class="set-hint">Every alert's sound. An alert's own volume goes on top.</div>
-					<div class="ctl slider"><input type="range" min="0" max="100" step="5" aria-label="Alert volume"><span class="value"></span></div>
+					<div class="set-name">Master Volume</div>
+					<div class="ctl slider"><input type="range" min="0" max="100" step="5" aria-label="Master Volume"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="petCheck">
-					<div class="set-name">Let an OBSPETS pet answer</div>
-					<div class="set-hint">No alert sound when a pet in the live scene makes its own for that alert.</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Let an OBSPETS pet answer"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Skip Sound When a Pet Reacts</div>
+					<div class="set-hint">When an OBSPETS pet in the live scene plays its own sound.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Skip Sound When a Pet Reacts"><span class="toggle-track"></span></label></div>
 				</div>
+				<div class="set-group">Text-to-Speech</div>
 				<div class="set" data-al="ttsVoice">
-					<div class="set-name">Voice</div>
-					<div class="set-hint"><span class="al-tts-count" id="alTtsCount"></span> <span id="alVoiceHint">Reads out the messages of the alerts with <b>Read it out</b> on (under <b>Edit</b> in the Alerts tab), after the sound. A Windows voice: add more in Windows Settings → Time &amp; language → Speech.</span></div>
-					<div class="ctl"><button type="button" class="small" data-go-tab="events">Choose alerts</button><select aria-label="Voice"></select></div>
+					<div class="set-name">TTS Voice</div>
+					<div class="set-hint"><span class="al-tts-count" id="alTtsCount"></span> <span id="alVoiceHint"></span></div>
+					<div class="ctl"><button type="button" class="small" data-go-tab="events" data-focus="tts">Choose Events</button><select aria-label="TTS Voice"></select></div>
 				</div>
-				<div class="set" data-al="ttsRate">
-					<div class="set-name">Voice speed</div>
-					<div class="set-hint">0 is normal.</div>
-					<div class="ctl slider"><input type="range" min="-10" max="10" step="1" aria-label="Voice speed"><span class="value"></span></div>
+				<div class="set" id="ttsAccentRow">
+					<div class="set-name">Voice Accent</div>
+					<div class="set-hint" id="ttsAccentHint">A preset for the AI voices that have it.</div>
+					<div class="ctl"><select id="ttsAccent" aria-label="Voice Accent"></select></div>
+				</div>
+				<div class="set" id="ttsTryRow">
+					<div class="set-name">Try the Voice</div>
+					<div class="set-hint" id="ttsTryHint">Hear the TTS Voice, Speed and Accent above.</div>
+					<div class="ctl tts-try"><input type="text" id="ttsTryText" maxlength="300" aria-label="Text to try" value="Thanks for the follow, PixelWizard42! Let's go!"><button type="button" class="small primary" id="ttsTryPlay">Play</button></div>
+				</div>
+				<div class="set" data-al="ttsSpeed">
+					<div class="set-name">TTS Speed</div>
+					<div class="set-hint">1× is the voice's normal pace.</div>
+					<div class="ctl slider"><input type="range" min="0.5" max="2" step="0.05" aria-label="TTS Speed"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="ttsVolume">
-					<div class="set-name">Voice volume</div>
-					<div class="set-hint">Also on the source's fader.</div>
-					<div class="ctl slider"><input type="range" min="0" max="100" step="5" aria-label="Voice volume"><span class="value"></span></div>
+					<div class="set-name">TTS Volume</div>
+					<div class="ctl slider"><input type="range" min="0" max="100" step="5" aria-label="TTS Volume"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="ttsMax">
-					<div class="set-name">Longest read out</div>
-					<div class="set-hint">Characters. The rest isn't read.</div>
-					<div class="ctl slider"><input type="range" min="10" max="500" step="10" aria-label="Longest read out"><span class="value"></span></div>
+					<div class="set-name">Max TTS Characters</div>
+					<div class="ctl slider"><input type="range" min="10" max="500" step="10" aria-label="Max TTS Characters"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="ttsName">
-					<div class="set-name">Say the name first</div>
-					<div class="set-hint">"Kurobune: a year of ink."</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Say the name first"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Read Username Before Message</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Read Username Before Message"><span class="toggle-track"></span></label></div>
 				</div>
+				<div class="set-group" id="ttsAi">AI Voices</div>
+				<p class="tts-intro">Free, natural-sounding voices that run on your PC: no account, nothing sent online. Listen first, then download the one you like (one click) and pick it in <b>TTS Voice</b> above.</p>
+				<div class="tts-engines" id="ttsEngines"></div>
 			</div>
 
 			<div data-alpane="rules">
 				<div class="set" data-al="hold">
-					<div class="set-name">Stays for</div>
-					<div class="set-hint">A long message adds up to 4 s, and a voice keeps it up until it's done. An alert can have its own.</div>
-					<div class="ctl slider"><input type="range" min="1" max="30" step="0.5" aria-label="Stays for"><span class="value"></span></div>
+					<div class="set-name">Display Duration</div>
+					<div class="ctl slider"><input type="range" min="1" max="30" step="0.5" aria-label="Display Duration"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="gap">
-					<div class="set-name">Gap between alerts</div>
-					<div class="set-hint">After one goes, before the next comes.</div>
-					<div class="ctl slider"><input type="range" min="0" max="10" step="0.5" aria-label="Gap between alerts"><span class="value"></span></div>
+					<div class="set-name">Delay Between Alerts</div>
+					<div class="ctl slider"><input type="range" min="0" max="10" step="0.5" aria-label="Delay Between Alerts"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="queue">
-					<div class="set-name">Most waiting</div>
-					<div class="set-hint">When a gift bomb or a raid brings more than this, the oldest waiting ones go.</div>
-					<div class="ctl slider"><input type="range" min="1" max="200" step="1" aria-label="Most waiting"><span class="value"></span></div>
+					<div class="set-name">Max Queue Size</div>
+					<div class="ctl slider"><input type="range" min="1" max="200" step="1" aria-label="Max Queue Size"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="msgs">
-					<div class="set-name">Viewers' messages</div>
-					<div class="set-hint">A sub's, a cheer's or a redemption's message under the alert. Each alert can leave its out too.</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Viewers' messages"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Show Viewer Messages</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Show Viewer Messages"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-al="msgMax">
-					<div class="set-name">Longest message</div>
-					<div class="set-hint">Characters. Longer ones end in "…".</div>
-					<div class="ctl slider"><input type="range" min="0" max="500" step="10" aria-label="Longest message"><span class="value"></span></div>
+					<div class="set-name">Max Message Length</div>
+					<div class="ctl slider"><input type="range" min="0" max="500" step="10" aria-label="Max Message Length"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="hideLinks">
-					<div class="set-name">Leave links out</div>
-					<div class="set-hint">Of messages, shown and read.</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Leave links out"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Strip Links from Messages</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Strip Links from Messages"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set wide" data-al="blocked">
-					<div class="set-name">Blocked words</div>
-					<div class="set-hint">A name or message with any of these shows as "Someone", with no message and no voice. Words or parts of words, separated by commas.</div>
-					<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" placeholder="slur, scam site" aria-label="Blocked words"></div>
+					<div class="set-name">Blocked Words</div>
+					<div class="set-hint">Comma-separated. Matching alerts anonymize the name and hide the message.</div>
+					<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" placeholder="word1, word2" aria-label="Blocked Words"></div>
 				</div>
 				<div class="set">
-					<div class="set-name">Waiting alerts</div>
-					<div class="set-hint" id="alQueueHint">Drop the alerts that haven't shown yet.</div>
-					<div class="ctl"><button type="button" class="small" id="alClear">Clear</button></div>
+					<div class="set-name">Alert Queue</div>
+					<div class="ctl"><button type="button" class="small" id="alClear">Clear Queue</button></div>
 				</div>
-				<div class="set">
-					<div class="set-name">Start over</div>
-					<div class="set-hint">Every alert setting back to the defaults, and the uploaded sounds and pictures deleted.</div>
-					<div class="ctl"><button type="button" class="small ghost" id="alResetAll">Reset alerts</button></div>
+			</div>
+
+			<div data-alpane="tips">
+				<div id="tipSvcs"></div>
+				<div class="tip-foot">
+					<p class="muted small">Webhook services route through <b>sindruid.com</b> (encrypted to this PC).</p>
+					<button type="button" class="small ghost" id="tipNewUrl" hidden>Regenerate URLs</button>
 				</div>
+			</div>
+			<div class="ac-foot">
+				<button type="button" class="small ghost danger" id="alResetAll" title="Restores defaults and deletes uploaded media">Reset All Alerts</button>
 			</div>
 		</section>
 
+		<!-- ============================================================ Activity Dock -->
 		<section class="card" id="activity" data-page="activity">
 			<div class="card-head">
-				<h2>Activity dock</h2>
-				<button type="button" class="small" id="acShow">Show the dock</button>
-				<button type="button" class="small primary" id="acTest">Test event</button>
+				<h2>Activity Dock</h2>
+				<button type="button" class="small" id="acShow">Open Dock</button>
+				<button type="button" class="small primary" id="acTest">Test Event</button>
 			</div>
 
 			<div class="seg tabs" id="acTabs" role="tablist" aria-label="Activity dock settings">
 				<button type="button" role="tab" data-tab="events">Events</button>
 				<button type="button" role="tab" data-tab="feed">Feed</button>
-				<button type="button" role="tab" data-tab="look">Look</button>
-					<button type="button" role="tab" data-tab="size">Size</button>
+				<button type="button" role="tab" data-tab="look">Display</button>
 				<button type="button" role="tab" data-tab="sound">Sound</button>
 			</div>
 
 			<div data-acpane="events">
-				<div class="ac-ev ac-ev-head muted small"><span></span><span>Event</span><span>Colour</span><span>Min</span><span>Highlight at</span><span>Sound</span></div>
+				<div class="ac-ev ac-ev-head muted small"><span></span><span>Event</span><span>Color</span><span>Min</span><span>Highlight</span><span>Sound</span></div>
 				<div id="acEvents"></div>
 			</div>
 
@@ -589,175 +564,173 @@
 				</div>
 				<div class="set" data-ac="youtube">
 					<div class="set-name">YouTube</div>
-					<div class="set-hint">Super Chats, Super Stickers, members, gifted memberships, Jewels and new subscribers, while you're live. Your own channel: the one Sintools or OBSPETS is signed in to.</div>
 					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="YouTube"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="newestTop">
-					<div class="set-name">Newest</div>
-					<div class="ctl seg" data-choices="true:On top,false:At the bottom"></div>
+					<div class="set-name">Sort Order</div>
+					<div class="ctl seg" data-choices="true:Newest First,false:Oldest First"></div>
 				</div>
 				<div class="set" data-ac="keep">
-					<div class="set-name">Keep</div>
+					<div class="set-name">Max Events Kept</div>
 					<div class="ctl seg" data-choices="100:100,250:250,500:500,1000:1,000,2500:2,500,5000:5,000"></div>
 				</div>
 				<div class="set" data-ac="onLive">
-					<div class="set-name">When you go live</div>
-					<div class="ctl seg" data-choices="0:Nothing,1:Add a divider,2:Clear"></div>
+					<div class="set-name">On Stream Start</div>
+					<div class="ctl seg" data-choices="0:Keep,1:Add Divider,2:Clear"></div>
 				</div>
 				<div class="set" data-ac="persist">
-					<div class="set-name">Keep after restart</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Keep after restart"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Keep History Across Restarts</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Keep History Across Restarts"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="unread">
-					<div class="set-name">Mark new events unread</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Mark new events unread"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Highlight Unread Events</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Highlight Unread Events"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="groupGifts">
-					<div class="set-name">List gift bomb recipients</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="List gift bomb recipients"><span class="toggle-track"></span></label></div>
+					<div class="set-name">List Gift Bomb Recipients</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="List Gift Bomb Recipients"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set">
-					<div class="set-name">Feed</div>
-					<div class="ctl"><button type="button" class="small" id="acRead">Mark all read</button><button type="button" class="small" id="acClear">Clear</button></div>
+					<div class="set-name">Feed Actions</div>
+					<div class="ctl"><button type="button" class="small" id="acRead">Mark All Read</button><button type="button" class="small" id="acClear">Clear Feed</button></div>
 				</div>
 			</div>
 
 			<div data-acpane="look">
 				<div class="set" data-ac="textSize">
-					<div class="set-name">Text size</div>
-					<div class="ctl slider"><input type="range" min="8" max="24" step="1" aria-label="Text size"><span class="value"></span></div>
+					<div class="set-name">Text Size</div>
+					<div class="ctl slider"><input type="range" min="8" max="24" step="1" aria-label="Text Size"><span class="value"></span></div>
 				</div>
 				<div class="set" data-ac="density">
-					<div class="set-name">Spacing</div>
+					<div class="set-name">Row Spacing</div>
 					<div class="ctl seg" data-choices="0:Compact,1:Normal,2:Roomy"></div>
 				</div>
 				<div class="set" data-ac="time">
-					<div class="set-name">Time</div>
-					<div class="ctl seg" data-choices="0:Off,1:12-hour,2:24-hour,3:Time ago"></div>
+					<div class="set-name">Timestamps</div>
+					<div class="ctl seg" data-choices="0:Off,1:12-Hour,2:24-Hour,3:Relative"></div>
 				</div>
 				<div class="set" data-ac="icon">
-					<div class="set-name">Platform icon</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Platform icon"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Platform Icon</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Platform Icon"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="tag">
-					<div class="set-name">Event tag</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Event tag"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Event Badge</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Event Badge"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="bar">
-					<div class="set-name">Colour bar</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Colour bar"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Color Accent Bar</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Color Accent Bar"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="altRows">
-					<div class="set-name">Alternate rows</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Alternate rows"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Alternating Row Shading</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Alternating Row Shading"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="messages">
-					<div class="set-name">Messages</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Messages"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Show Messages</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Show Messages"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="msgLines">
-					<div class="set-name">Message lines</div>
+					<div class="set-name">Max Message Lines</div>
 					<div class="ctl seg" data-choices="1:1,2:2,3:3,5:5,0:All"></div>
 				</div>
 				<div class="set" data-ac="toolbar">
-					<div class="set-name">Toolbar</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Toolbar"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Show Toolbar</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Show Toolbar"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" data-ac="bg">
-					<div class="set-name">Background</div>
-					<div class="ctl"><input type="color" aria-label="Background colour"><button type="button" class="small ghost" data-theme>OBS theme</button></div>
+					<div class="set-name">Background Color</div>
+					<div class="ctl"><input type="color" aria-label="Background Color"><button type="button" class="small ghost" data-theme>OBS Theme</button></div>
 				</div>
 				<div class="set" data-ac="text">
-					<div class="set-name">Text</div>
-					<div class="ctl"><input type="color" aria-label="Text colour"><button type="button" class="small ghost" data-theme>OBS theme</button></div>
+					<div class="set-name">Text Color</div>
+					<div class="ctl"><input type="color" aria-label="Text Color"><button type="button" class="small ghost" data-theme>OBS Theme</button></div>
 				</div>
 			</div>
 
 			<div data-acpane="sound">
 				<div class="set" data-ac="sound">
-					<div class="set-name">Sound</div>
-					<div class="set-hint">Only you hear it. Pick which events under Events.</div>
-					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Activity sound"><span class="toggle-track"></span></label></div>
+					<div class="set-name">Enable Activity Sound</div>
+					<div class="set-hint">Monitoring device only. Toggle per-event sounds in Events.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Enable Activity Sound"><span class="toggle-track"></span></label></div>
 				</div>
 				<div class="set" id="acSoundPick">
-					<div class="set-name">File</div>
+					<div class="set-name">Sound Effect</div>
 					<div class="set-hint" id="acSoundName"></div>
-					<div class="ctl"><div class="seg"><button type="button" data-v="chime">Chime</button><button type="button" data-v="low">Low</button><button type="button" data-v="*">Your own…</button></div><input type="file" accept=".wav,audio/wav,audio/x-wav" hidden id="acSoundUp"></div>
+					<div class="ctl"><div class="seg"><button type="button" data-v="chime">Chime</button><button type="button" data-v="low">Low</button><button type="button" data-v="*">Custom…</button></div><input type="file" accept=".wav,audio/wav,audio/x-wav" hidden id="acSoundUp"></div>
 				</div>
 				<div class="set" data-ac="volume">
 					<div class="set-name">Volume</div>
-					<div class="ctl"><div class="slider"><input type="range" min="0" max="100" step="5" aria-label="Activity sound volume"><span class="value"></span></div><button type="button" class="small" id="acPlay">Play</button></div>
+					<div class="ctl"><div class="slider"><input type="range" min="0" max="100" step="5" aria-label="Activity sound volume"><span class="value"></span></div><button type="button" class="small" id="acPlay">Test</button></div>
 				</div>
 				<div class="set" data-ac="soundGap">
-					<div class="set-name">At most every</div>
-					<div class="ctl slider"><input type="range" min="0" max="10" step="0.5" aria-label="At most every"><span class="value"></span></div>
+					<div class="set-name">Sound Cooldown</div>
+					<div class="ctl slider"><input type="range" min="0" max="10" step="0.5" aria-label="Sound Cooldown"><span class="value"></span></div>
 				</div>
 			</div>
 
 			<div class="ac-foot">
-				<button type="button" class="small ghost" id="acReset">Reset the Activity dock</button>
+				<button type="button" class="small ghost" id="acReset">Reset Activity Dock</button>
 			</div>
 		</section>
 
+		<!-- ============================================================ Goals -->
 		<section class="card" id="goals" data-page="goals">
 			<div class="card-head">
 				<h2>Goals</h2>
 				<span class="chip" id="goLive"></span>
 				<div class="go-new">
-					<button type="button" class="small primary" id="goNew" aria-haspopup="menu" aria-expanded="false">New goal</button>
+					<button type="button" class="small primary" id="goNew" aria-haspopup="menu" aria-expanded="false">+ New Goal</button>
 					<div class="go-menu" id="goNewMenu" role="menu" hidden>
-						<button type="button" role="menuitem" data-preset="follow"><b>Followers</b><span>Twitch and Kick follows</span></button>
-						<button type="button" role="menuitem" data-preset="sub"><b>Subs</b><span>Subs, gifts and YouTube members</span></button>
-						<button type="button" role="menuitem" data-preset="tip"><b>Bits and Kicks</b><span>Cheers and Kicks, one each</span></button>
-						<button type="button" role="menuitem" data-preset="money"><b>Support ($)</b><span>Subs, Bits, Kicks, Super Chats and charity as money</span></button>
-						<button type="button" role="menuitem" data-preset="raid"><b>Raids</b><span>Raiders and hosts</span></button>
-						<button type="button" role="menuitem" data-preset="custom"><b>Your own</b><span>Counts nothing by itself: add to it from the dock</span></button>
+						<button type="button" role="menuitem" data-preset="follow"><b>Followers</b><span>Twitch &amp; Kick follows</span></button>
+						<button type="button" role="menuitem" data-preset="sub"><b>Subs</b><span>Subs, gifts &amp; YouTube members</span></button>
+						<button type="button" role="menuitem" data-preset="tip"><b>Bits &amp; Kicks</b><span>Cheers and Kicks</span></button>
+						<button type="button" role="menuitem" data-preset="money"><b>Support ($)</b><span>Subs, Bits, Kicks, Super Chats &amp; charity</span></button>
+						<button type="button" role="menuitem" data-preset="raid"><b>Raids</b><span>Raids and hosts</span></button>
+						<button type="button" role="menuitem" data-preset="custom"><b>Manual</b><span>Updated manually via Goals dock, settings, or hotkeys</span></button>
 					</div>
 				</div>
 			</div>
-			<p class="muted small pane-intro">Each goal counts Twitch, Kick and YouTube together and keeps its progress when OBS closes. Show one with a <b>Sintools Goal</b> source (in OBS: <b>+</b> under Sources); the same goal looks the same in every scene. Add to a goal by hand from the <b>Goals</b> dock (Docks → Sintools), or with the source's hotkeys.</p>
 
-			<div class="go-list" id="goList" role="tablist" aria-label="Your goals"></div>
-			<div class="go-none muted small" id="goNone" hidden>No goals yet. Pick <b>New goal</b> to make one.</div>
+			<div class="go-list" id="goList" role="tablist" aria-label="Goals"></div>
+			<div class="go-none muted small" id="goNone" hidden>No goals yet. Click <b>+ New Goal</b> to create one.</div>
 
 			<div id="goEditor" hidden>
 				<div class="al-prev go-prev">
 					<div class="al-prev-bar go-ctl">
-						<button type="button" class="small" id="goMinus" title="Take one step off">&minus;</button>
-						<button type="button" class="small" id="goPlus" title="Add one step">+</button>
+						<button type="button" class="small" id="goMinus">&minus;</button>
+						<button type="button" class="small" id="goPlus">+</button>
 						<input type="text" inputmode="decimal" id="goAmount" placeholder="Amount" aria-label="Amount to add" spellcheck="false" autocomplete="off">
 						<button type="button" class="small" id="goAdd">Add</button>
-						<button type="button" class="small ghost" id="goSet">Set to…</button>
-						<button type="button" class="small ghost" id="goReset">Start over</button>
+						<button type="button" class="small ghost" id="goSet">Set…</button>
+						<button type="button" class="small ghost" id="goReset">Reset</button>
 						<span class="grow"></span>
 						<span class="muted small num" id="goNow"></span>
-						<button type="button" class="small" id="goTest" title="A made-up contribution for a few seconds; it isn't counted">Test</button>
-						<button type="button" class="small primary" id="goParty" title="The goal-reached celebration, on every source showing this goal">Celebrate</button>
+						<button type="button" class="small" id="goTest">Test</button>
+						<button type="button" class="small primary" id="goParty">Celebrate</button>
 					</div>
-					<div class="al-prev-img go-prev-img"><img id="goPrev" alt="The goal as its source draws it now"></div>
+					<div class="al-prev-img go-prev-img"><img id="goPrev" alt="Goal preview"></div>
 					<div class="go-split muted small" id="goSplit"></div>
 				</div>
 
 				<div class="seg tabs" id="goTabs" role="tablist" aria-label="Goal settings">
-					<button type="button" role="tab" data-tab="count">What counts</button>
 					<button type="button" role="tab" data-tab="goal">Goal</button>
-					<button type="button" role="tab" data-tab="look">Look</button>
-					<button type="button" role="tab" data-tab="size">Size</button>
+					<button type="button" role="tab" data-tab="count">Counting</button>
+					<button type="button" role="tab" data-tab="look">Style</button>
 					<button type="button" role="tab" data-tab="text">Text</button>
-					<button type="button" role="tab" data-tab="motion">Motion and sound</button>
+					<button type="button" role="tab" data-tab="motion">Effects &amp; Sound</button>
 				</div>
-				<div data-gopane="count" id="goCount"></div>
 				<div data-gopane="goal" id="goGoal"></div>
+				<div data-gopane="count" id="goCount"></div>
 				<div data-gopane="look" id="goLook"></div>
 				<div data-gopane="text" id="goText"></div>
 				<div data-gopane="motion" id="goMotion"></div>
 
 				<div class="ac-foot go-foot">
-					<button type="button" class="small ghost" id="goUp" title="Earlier in the list">Move up</button>
-					<button type="button" class="small ghost" id="goDown" title="Later in the list">Move down</button>
+					<button type="button" class="small ghost" id="goUp">Move Up</button>
+					<button type="button" class="small ghost" id="goDown">Move Down</button>
 					<span class="grow"></span>
 					<button type="button" class="small ghost" id="goDup">Duplicate</button>
-					<button type="button" class="small ghost danger" id="goDel">Delete goal</button>
+					<button type="button" class="small ghost danger" id="goDel">Delete Goal</button>
 				</div>
 			</div>
 			<input type="file" accept=".wav,audio/wav,audio/x-wav" hidden id="goSoundUp">
@@ -766,52 +739,52 @@
 			</datalist>
 		</section>
 
+		<!-- ============================================================ Stream Stats -->
 		<section class="card" id="stats" data-page="stats">
 			<div class="card-head">
-				<h2>Stream stats</h2>
+				<h2>Stream Stats</h2>
 				<span class="chip" id="stLive"></span>
 			</div>
-			<p class="muted small pane-intro">Your viewers, follows, subs and more on Twitch, Kick and YouTube, added up or each on its own line. Put it on stream, on your screen over your game (only you see it), or both. It starts counting again each time you go live.</p>
 
 			<div class="al-prev">
 				<div class="al-prev-bar">
-					<span class="muted small" id="stPrevLabel">Made-up numbers while you're offline</span>
+					<span class="muted small" id="stPrevLabel">Preview</span>
 					<span class="grow"></span>
 					<span class="muted small num" id="stSince"></span>
-					<button type="button" class="small ghost" id="stReset" title="New followers, subs, chat and the rest start from zero">Start over</button>
+					<button type="button" class="small ghost" id="stReset">Reset Counts</button>
 				</div>
-				<div class="al-prev-img"><img id="stPrev" alt="Your stream stats as they look now"></div>
+				<div class="al-prev-img"><img id="stPrev" alt="Stream stats preview"></div>
 			</div>
 
 			<div class="st-where">
 				<div class="st-place">
 					<div class="st-place-head">
-						<b>On stream</b>
-						<label class="toggle" title="Every Sintools Stats source shows it"><input type="checkbox" id="stStream" aria-label="Show on stream"><span class="toggle-track"></span></label>
+						<b>Show on Stream</b>
+						<label class="toggle" title="Show on Stream"><input type="checkbox" id="stStream" aria-label="Show on Stream"><span class="toggle-track"></span></label>
 					</div>
 					<p class="muted small" id="stStreamHint"></p>
 					<div class="st-btns">
-						<button type="button" class="small primary" id="stAdd">Add to this scene</button>
+						<button type="button" class="small primary" id="stAdd">Add to Scene</button>
 					</div>
 				</div>
 				<div class="st-place">
 					<div class="st-place-head">
-						<b>On your screen</b>
-						<label class="toggle" title="A small window over your game"><input type="checkbox" id="stScreen" aria-label="Show on your screen"><span class="toggle-track"></span></label>
+						<b>Show on Your Screen</b>
+						<label class="toggle" title="Show on Your Screen"><input type="checkbox" id="stScreen" aria-label="Show on Your Screen"><span class="toggle-track"></span></label>
 					</div>
 					<p class="muted small" id="stScreenHint"></p>
 					<div class="st-btns">
-						<button type="button" class="small" id="stMove">Move it</button>
-						<button type="button" class="small ghost" id="stCorner">Back to the corner</button>
+						<button type="button" class="small" id="stMove">Move Window</button>
+						<button type="button" class="small ghost" id="stCorner">Reset Position</button>
 					</div>
 				</div>
 			</div>
 
 			<div class="seg tabs" id="stTabs" role="tablist" aria-label="Stream stats settings">
-				<button type="button" role="tab" data-tab="what">What it shows</button>
+				<button type="button" role="tab" data-tab="what">Metrics</button>
 				<button type="button" role="tab" data-tab="layout">Layout</button>
-				<button type="button" role="tab" data-tab="look">Look</button>
-				<button type="button" role="tab" data-tab="screen">On your screen</button>
+				<button type="button" role="tab" data-tab="look">Style</button>
+				<button type="button" role="tab" data-tab="screen">Screen Window</button>
 			</div>
 			<div data-stpane="what" id="stWhat"></div>
 			<div data-stpane="layout" id="stLayout"></div>
@@ -819,27 +792,100 @@
 			<div data-stpane="screen" id="stScreenPane"></div>
 			<div class="ac-foot">
 				<span class="grow"></span>
-				<button type="button" class="small ghost" id="stDefaults">Default look</button>
+				<button type="button" class="small ghost" id="stDefaults">Reset Settings</button>
 			</div>
 		</section>
 
+		<!-- ============================================================ Backgrounds & Transitions -->
+		<section class="card" id="themes" data-page="themes">
+			<div class="card-head">
+				<h2>Backgrounds &amp; Transitions</h2>
+				<span class="chip" id="thChip"></span>
+			</div>
+			<p class="muted small th-lead">Animated backgrounds for your Starting Soon, Be Right Back and Ending scenes, with a scene transition made to match. Pick a theme and set it up in one click.</p>
+
+			<div class="th-gallery" id="thGallery"></div>
+
+			<div class="th-setup">
+				<div class="th-step" id="thStepScenes">
+					<span class="th-dot"></span>
+					<div class="th-step-body">
+						<b>Menu scenes</b>
+						<p class="muted small" id="thScenesHint"></p>
+						<div class="chips" id="thScenePick"></div>
+					</div>
+				</div>
+				<div class="th-step" id="thStepWave">
+					<span class="th-dot"></span>
+					<div class="th-step-body">
+						<b>Scene transition</b>
+						<p class="muted small" id="thWaveHint"></p>
+					</div>
+					<div class="th-step-btns">
+						<button type="button" class="small" id="thUseWave">Use Hex Wave</button>
+						<button type="button" class="small ghost" id="thPreviewWave" title="Opens Hex Wave's Properties in OBS, with OBS's own preview of it">Preview in OBS</button>
+					</div>
+				</div>
+				<div class="th-step opt" id="thStepOwn">
+					<span class="th-dot"></span>
+					<div class="th-step-body">
+						<b>Your own scenes</b>
+						<p class="muted small" id="thOwnHint"></p>
+					</div>
+					<div class="th-step-btns">
+						<button type="button" class="small" id="thAddBackdrop">Add Backdrop</button>
+					</div>
+				</div>
+				<div class="th-go">
+					<p class="muted small" id="thLive" hidden></p>
+					<span class="grow"></span>
+					<button type="button" class="primary" id="thSetup">Set Up</button>
+				</div>
+			</div>
+
+			<div class="seg tabs" id="thTabs" role="tablist" aria-label="Backgrounds and transitions settings">
+				<button type="button" role="tab" data-tab="look">Look</button>
+				<button type="button" role="tab" data-tab="sound">Sound</button>
+				<button type="button" role="tab" data-tab="text">Text</button>
+				<button type="button" role="tab" data-tab="count">Countdown</button>
+			</div>
+			<div data-thpane="look" id="thLook"></div>
+			<div data-thpane="sound" id="thSound"></div>
+			<div data-thpane="text" id="thText"></div>
+			<div data-thpane="count" id="thCount">
+				<div class="th-count">
+					<div class="th-count-now num" id="thCountNow">--:--</div>
+					<div class="th-count-btns">
+						<button type="button" class="small" data-count="5">5 min</button>
+						<button type="button" class="small" data-count="10">10 min</button>
+						<button type="button" class="small" data-count="15">15 min</button>
+						<button type="button" class="small ghost" data-add="1">+1</button>
+						<button type="button" class="small ghost" data-add="-1">−1</button>
+						<button type="button" class="small ghost" id="thCountStop">Stop</button>
+					</div>
+				</div>
+				<p class="muted small" id="thCountHint"></p>
+			</div>
+		</section>
+
+		<!-- ============================================================ Direct Mic -->
 		<section class="card" id="directmic" data-page="directmic">
 			<div class="card-head">
 				<h2>Direct Mic</h2>
 				<span class="chip" id="dmState"></span>
 				<span class="chip">Unreleased</span>
 			</div>
-			<p class="muted small" style="margin:-6px 0 12px">Your mic from <b>AudioCleaner</b> straight into OBS: about 20–35 ms less latency than its virtual cable. AudioCleaner isn't released yet.</p>
+			<p class="muted small" style="margin:-6px 0 12px">Direct shared-memory mic feed from <b>AudioCleaner</b> (~20–35 ms lower latency than a virtual cable).</p>
 			<ol class="dm-steps">
 				<li>Start AudioCleaner.</li>
-				<li><button type="button" class="small" id="dmAdd">Add to audio mixer</button><span id="dmMixer" hidden></span></li>
-				<li>Remove your old mic from OBS, so you aren't heard twice. Copy its filters over first if it has any.</li>
+				<li><button type="button" class="small" id="dmAdd">Add to Audio Mixer</button><span id="dmMixer" hidden></span></li>
+				<li>Remove your old mic source from OBS (copy any filters first).</li>
 			</ol>
 			<div class="note" id="dmStatus">Checking…</div>
 		</section>
 
 		<footer class="foot">
-			<button id="reset" type="button" class="ghost small">Reset Chat+ to defaults</button>
+			<button id="reset" type="button" class="ghost small" data-page="chat">Reset Chat+ to Defaults</button>
 			<span class="grow"></span>
 			<span id="version" class="muted small"></span>
 			<button type="button" class="ghost small" data-uninstall>Uninstall…</button>
@@ -856,7 +902,10 @@
 <script src="screen-mirror.js"></script>
 <script src="share.js"></script>
 <script src="goals.js"></script>
+<script src="hex-preview.js"></script>
+<script src="themes.js"></script>
 <script src="stats.js"></script>
 <script src="tips.js"></script>
+<script src="tts.js"></script>
 </body>
 </html>

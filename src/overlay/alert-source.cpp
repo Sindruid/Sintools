@@ -29,6 +29,7 @@
 #include "util.hpp"
 #include "async.hpp"
 #include "tips/tips.hpp"
+#include "tts/tts.hpp"
 #include "youtube/youtube.hpp"
 
 #include <obs-frontend-api.h>
@@ -92,7 +93,8 @@ struct AlertCfg {
 	double volume = .64; // (felt loudness: squared)
 	bool pet_check = true;
 	QString voice;
-	int tts_rate = 0, tts_max = 150;
+	double tts_speed = 1; // × normal
+	int tts_max = 150;
 	double tts_volume = .64;
 	bool tts_name = true, paused = false;
 	LookCfg paper, onyx;
@@ -150,7 +152,7 @@ AlertCfg read_alerts()
 	c.volume = vol(o.value("volume").toInt(80));
 	c.pet_check = o.value("petCheck").toBool(true);
 	c.voice = o.value("ttsVoice").toString();
-	c.tts_rate = o.value("ttsRate").toInt(0);
+	c.tts_speed = std::clamp(o.value("ttsSpeed").toDouble(1), 0.5, 2.0);
 	c.tts_volume = vol(o.value("ttsVolume").toInt(60));
 	c.tts_max = std::clamp(o.value("ttsMax").toInt(150), 10, 500);
 	c.tts_name = o.value("ttsName").toBool(true);
@@ -949,9 +951,10 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	{
 		std::weak_ptr<Ui> w = weak_from_this();
 		QString voice = cfg.a.voice;
-		int rate = cfg.a.tts_rate, g = gen;
-		cp::run_bg(cp::Pool::Images, [w, text, voice, rate, id, g] {
-			auto pcm = tts_render(text, voice, rate);
+		double speed = cfg.a.tts_speed;
+		int g = gen;
+		cp::run_bg(cp::Pool::Images, [w, text, voice, speed, id, g] {
+			auto pcm = tts_render(text, voice, speed);
 			cp::post_ui([w, pcm, id, g] {
 				auto u = w.lock();
 				if (!u || !pcm)
@@ -1648,35 +1651,32 @@ struct AlertSrc {
 	{
 		obs_properties_t *p = obs_properties_create();
 		obs_properties_add_text(p, "note",
-					"Alerts drawn by Sintools (no browser), with their sound on this source's own "
-					"fader. What each alert says, its sound, picture and voice, and each look's colours, "
-					"size and place are on the settings page (Tools → Sintools: Settings → Alerts). "
-					"An empty channel is the one you're signed in to. Follows, redemptions, hype trains, "
-					"power-ups, charity and shoutouts are the signed-in Twitch channel's; Kick follows "
-					"the signed-in Kick channel's.",
+					"Native OBS alerts with audio on this source's fader. Configure text, sounds, images, "
+					"TTS, colors, and placement in Tools → Sintools: Settings → Alerts. "
+					"Leave channel empty to use your signed-in account.",
 					OBS_TEXT_INFO);
-		obs_properties_add_button2(p, "open", "Open the alert settings",
+		obs_properties_add_button2(p, "open", "Open Alert Settings",
 					   [](obs_properties_t *, obs_property_t *, void *) {
 						   st::open_settings("alerts");
 						   return false;
 					   },
 					   nullptr);
-		obs_properties_add_bool(p, "twitch_on", "Twitch alerts");
-		obs_properties_add_text(p, "channel", "Twitch channel", OBS_TEXT_DEFAULT);
-		obs_properties_add_bool(p, "kick_on", "Kick alerts");
-		obs_properties_add_text(p, "kick", "Kick channel", OBS_TEXT_DEFAULT);
-		obs_properties_add_bool(p, "youtube_on", "YouTube alerts (Super Chats and members)");
-		obs_properties_add_bool(p, "tips_on", "Tips and donations");
-		obs_property_t *sty = obs_properties_add_list(p, "style", "Look", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-		obs_property_list_add_string(sty, "Paper (a red seal and a paper strip)", "paper");
-		obs_property_list_add_string(sty, "Onyx (a centered serif name on a dark scrim)", "onyx");
-		obs_properties_add_path(p, "sound", "This source's sound for every alert (empty: the settings page's)",
+		obs_properties_add_bool(p, "twitch_on", "Twitch Alerts");
+		obs_properties_add_text(p, "channel", "Twitch Channel", OBS_TEXT_DEFAULT);
+		obs_properties_add_bool(p, "kick_on", "Kick Alerts");
+		obs_properties_add_text(p, "kick", "Kick Channel", OBS_TEXT_DEFAULT);
+		obs_properties_add_bool(p, "youtube_on", "YouTube Alerts (Super Chats & Members)");
+		obs_properties_add_bool(p, "tips_on", "Tips & Donations");
+		obs_property_t *sty = obs_properties_add_list(p, "style", "Theme", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+		obs_property_list_add_string(sty, "Paper (red seal and paper strip)", "paper");
+		obs_property_list_add_string(sty, "Onyx (centered serif name on dark scrim)", "onyx");
+		obs_properties_add_path(p, "sound", "Override Alert Sound (empty: the settings page's)",
 					OBS_PATH_FILE, "Sound (*.wav *.mp3 *.m4a *.flac *.ogg)", nullptr);
-		obs_properties_add_text(p, "pet", "OBSPETS pet whose answer replaces the sound (empty: any in the program scene)",
+		obs_properties_add_text(p, "pet", "Pet Whose Reaction Replaces the Sound (empty: any in the live scene)",
 					OBS_TEXT_DEFAULT);
 		obs_properties_add_int(p, "width", "Width", 300, 4096, 10);
 		obs_properties_add_int(p, "height", "Height", 100, 4096, 10);
-		obs_properties_add_bool(p, "test", "Made-up alerts (for placing it)");
+		obs_properties_add_bool(p, "test", "Show Test Alerts");
 		return p;
 	}
 };
@@ -1761,6 +1761,8 @@ std::string tts_voices_json()
 	QJsonArray a;
 	for (const QString &v : tts_voices())
 		a.append(v);
+	for (const auto &v : QJsonDocument::fromJson(QByteArray::fromStdString(tts::voices_json())).array())
+		a.append(v); // the downloaded AI voices, as {"id","label","group"}
 	return QJsonDocument(a).toJson(QJsonDocument::Compact).toStdString();
 }
 

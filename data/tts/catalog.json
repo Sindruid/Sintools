@@ -1,0 +1,430 @@
+{
+ "about": "Sintools' AI voices: what the settings page offers to download (Alerts -> Text-to-Speech -> AI Voices). Edit this file, then run tools/tts/make-catalog.py to write catalog.json, which adds each engine's files, sizes and checksums. speed: seconds of speech made a second, measured with sintools-tts on a Ryzen 9 5900X (4 threads; tools/tts/make-previews.py prints it). previews: data/tts/previews/<engine>-<voice>.mp3, made by tools/tts/make-previews.py.",
+ "speedRef": "a Ryzen 9 5900X",
+ "accents": [
+  {
+   "id": "",
+   "label": "Natural"
+  },
+  {
+   "id": "light",
+   "label": "Japanese accent (light)",
+   "hint": "English vowels kept, Japanese consonants."
+  },
+  {
+   "id": "strong",
+   "label": "Japanese accent (strong)",
+   "hint": "Every word as Japanese says it (サンクス, フォロー)."
+  }
+ ],
+ "engines": [
+  {
+   "id": "supertonic",
+   "kind": "supertonic",
+   "name": "Supertonic 3",
+   "by": "Supertone",
+   "blurb": "Clear and natural, and by far the fastest of the natural-sounding voices. 10 voices.",
+   "license": "OpenRAIL-M model (MIT code)",
+   "licenseUrl": "https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE",
+   "credit": "",
+   "speed": 8.8,
+   "accents": [
+    "light",
+    "strong"
+   ],
+   "voices": [
+    {
+     "id": "f1",
+     "sid": 0,
+     "label": "Female 1",
+     "dialect": "us"
+    },
+    {
+     "id": "f2",
+     "sid": 1,
+     "label": "Female 2",
+     "dialect": "us"
+    },
+    {
+     "id": "f3",
+     "sid": 2,
+     "label": "Female 3",
+     "dialect": "us"
+    },
+    {
+     "id": "f4",
+     "sid": 3,
+     "label": "Female 4",
+     "dialect": "us"
+    },
+    {
+     "id": "f5",
+     "sid": 4,
+     "label": "Female 5",
+     "dialect": "us"
+    },
+    {
+     "id": "m1",
+     "sid": 5,
+     "label": "Male 1",
+     "dialect": "us"
+    },
+    {
+     "id": "m2",
+     "sid": 6,
+     "label": "Male 2",
+     "dialect": "us"
+    },
+    {
+     "id": "m3",
+     "sid": 7,
+     "label": "Male 3",
+     "dialect": "us"
+    },
+    {
+     "id": "m4",
+     "sid": 8,
+     "label": "Male 4",
+     "dialect": "us"
+    },
+    {
+     "id": "m5",
+     "sid": 9,
+     "label": "Male 5",
+     "dialect": "us"
+    }
+   ],
+   "files": [
+    {
+     "name": "duration_predictor.int8.onnx",
+     "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/duration_predictor.int8.onnx",
+     "size": 3700147,
+     "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+    },
+    {
+     "name": "text_encoder.int8.onnx",
+     "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/text_encoder.int8.onnx",
+     "size": 36416150,
+     "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+    },
+    {
+     "name": "vector_estimator.int8.onnx",
+     "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/vector_estimator.int8.onnx",
+     "size": 78400833,
+     "sha256": "20cd86fa5c6effedfda0e7cffe5b0569ca401c440a0c3a1d72bf39286c0db3fd"
+    },
+    {
+     "name": "vocoder.int8.onnx",
+     "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/vocoder.int8.onnx",
+     "size": 25991073,
+     "sha256": "e923d60f53f95eb1ce235f1dc33ec56d9c057823c96fa6f8acf98f32b0da6152"
+    },
+    {
+     "name": "tts.json",
+     "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/tts.json",
+     "size": 8253,
+     "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+    },
+    {
+     "name": "unicode_indexer.bin",
+     "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/unicode_indexer.bin",
+     "size": 262144,
+     "sha256": "8402ca48e5189a8950138580b0fff64db6f072f24ac07cd54ba8b2fbb9883b30"
+    },
+    {
+     "name": "voice.bin",
+     "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/voice.bin",
+     "size": 517168,
+     "sha256": "67d5209b0ee8ce6c74105ffbe12fe6a7628aea3b4ba2fcb308a4a67938a93ce8"
+    },
+    {
+     "name": "LICENSE",
+     "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4/LICENSE",
+     "size": 1070,
+     "sha256": "0dfe0d0ba84416fe3879d9a34f4909d8d0137c78d1e95834177b0414ac096fa2"
+    }
+   ],
+   "bytes": 145296838
+  },
+  {
+   "id": "kokoro",
+   "kind": "kokoro",
+   "name": "Kokoro",
+   "by": "hexgrad",
+   "blurb": "The most expressive. US, UK and Japanese voices. Speaks about as fast as it talks, so long messages start a moment late on slower PCs.",
+   "license": "Apache-2.0",
+   "licenseUrl": "https://huggingface.co/hexgrad/Kokoro-82M",
+   "credit": "",
+   "speed": 1.1,
+   "accents": [
+    "light",
+    "strong"
+   ],
+   "voices": [
+    {
+     "id": "af_heart",
+     "sid": 3,
+     "label": "Heart (US, female)",
+     "dialect": "us"
+    },
+    {
+     "id": "af_bella",
+     "sid": 2,
+     "label": "Bella (US, female)",
+     "dialect": "us"
+    },
+    {
+     "id": "af_nicole",
+     "sid": 6,
+     "label": "Nicole (US, female, soft)",
+     "dialect": "us"
+    },
+    {
+     "id": "af_sarah",
+     "sid": 9,
+     "label": "Sarah (US, female)",
+     "dialect": "us"
+    },
+    {
+     "id": "af_aoede",
+     "sid": 1,
+     "label": "Aoede (US, female)",
+     "dialect": "us"
+    },
+    {
+     "id": "am_michael",
+     "sid": 16,
+     "label": "Michael (US, male)",
+     "dialect": "us"
+    },
+    {
+     "id": "am_fenrir",
+     "sid": 14,
+     "label": "Fenrir (US, male)",
+     "dialect": "us"
+    },
+    {
+     "id": "am_puck",
+     "sid": 18,
+     "label": "Puck (US, male)",
+     "dialect": "us"
+    },
+    {
+     "id": "am_echo",
+     "sid": 12,
+     "label": "Echo (US, male)",
+     "dialect": "us"
+    },
+    {
+     "id": "bf_emma",
+     "sid": 21,
+     "label": "Emma (UK, female)",
+     "dialect": "gb"
+    },
+    {
+     "id": "bf_isabella",
+     "sid": 22,
+     "label": "Isabella (UK, female)",
+     "dialect": "gb"
+    },
+    {
+     "id": "bm_george",
+     "sid": 26,
+     "label": "George (UK, male)",
+     "dialect": "gb"
+    },
+    {
+     "id": "bm_fable",
+     "sid": 25,
+     "label": "Fable (UK, male)",
+     "dialect": "gb"
+    },
+    {
+     "id": "jf_alpha",
+     "sid": 37,
+     "label": "Alpha (Japanese, female)",
+     "dialect": "us"
+    },
+    {
+     "id": "jf_gongitsune",
+     "sid": 38,
+     "label": "Gongitsune (Japanese, female)",
+     "dialect": "us"
+    },
+    {
+     "id": "jf_nezumi",
+     "sid": 39,
+     "label": "Nezumi (Japanese, female)",
+     "dialect": "us"
+    },
+    {
+     "id": "jf_tebukuro",
+     "sid": 40,
+     "label": "Tebukuro (Japanese, female)",
+     "dialect": "us"
+    },
+    {
+     "id": "jm_kumo",
+     "sid": 41,
+     "label": "Kumo (Japanese, male)",
+     "dialect": "us"
+    }
+   ],
+   "files": [
+    {
+     "name": "model.int8.onnx",
+     "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/model.int8.onnx",
+     "size": 114202993,
+     "sha256": "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e"
+    },
+    {
+     "name": "voices.bin",
+     "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/voices.bin",
+     "size": 28200960,
+     "sha256": "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29"
+    },
+    {
+     "name": "tokens.txt",
+     "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/tokens.txt",
+     "size": 687,
+     "sha256": "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425"
+    },
+    {
+     "name": "lexicon-us-en.txt",
+     "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/lexicon-us-en.txt",
+     "size": 5956885,
+     "sha256": "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14"
+    },
+    {
+     "name": "lexicon-gb-en.txt",
+     "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/lexicon-gb-en.txt",
+     "size": 6366635,
+     "sha256": "c4cbb37316f62210dff52718a7afcaae24f50c032cc75ab47ae67b831d1049e7"
+    },
+    {
+     "name": "LICENSE",
+     "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/LICENSE",
+     "size": 11358,
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+   ],
+   "bytes": 154739518
+  },
+  {
+   "id": "piper-cori",
+   "kind": "piper",
+   "name": "Piper: Cori",
+   "by": "Bryce Beattie, with Piper",
+   "blurb": "A clear British reader, and light on your PC.",
+   "license": "Public-domain voice (MIT Piper)",
+   "licenseUrl": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high",
+   "credit": "",
+   "speed": 6.0,
+   "noise": 0.667,
+   "noiseW": 0.8,
+   "accents": [],
+   "voices": [
+    {
+     "id": "cori",
+     "sid": 0,
+     "label": "Cori (UK, female)",
+     "dialect": "gb"
+    }
+   ],
+   "files": [
+    {
+     "name": "model.onnx",
+     "url": "https://huggingface.co/csukuangfj/vits-piper-en_GB-cori-high/resolve/37f6efb503f5dc22de01bad04c9a118a99111096/en_GB-cori-high.onnx",
+     "size": 114219480,
+     "sha256": "006bb4db48e066f7f1be91d218db3b76617a707196271694ca6455d7bbd13842"
+    },
+    {
+     "name": "tokens.txt",
+     "url": "https://huggingface.co/csukuangfj/vits-piper-en_GB-cori-high/resolve/37f6efb503f5dc22de01bad04c9a118a99111096/tokens.txt",
+     "size": 940,
+     "sha256": "ef3a7e4a8d1af0c9d4dc45aaae1a6242ebe24a7ed6f3d025a49eb29682784c6d"
+    },
+    {
+     "name": "MODEL_CARD",
+     "url": "https://huggingface.co/csukuangfj/vits-piper-en_GB-cori-high/resolve/37f6efb503f5dc22de01bad04c9a118a99111096/MODEL_CARD",
+     "size": 468,
+     "sha256": "136e7bd168b6c35b4a5df01a0253297e5773b5775ceae0af5160f264aa58208f"
+    }
+   ],
+   "bytes": 114220888
+  },
+  {
+   "id": "piper-libritts",
+   "kind": "piper",
+   "name": "Piper: LibriTTS-R",
+   "by": "Rhasspy, with LibriTTS-R",
+   "blurb": "Six reading voices in one small download. The lightest on your PC.",
+   "license": "CC BY 4.0",
+   "licenseUrl": "https://www.openslr.org/141/",
+   "credit": "LibriTTS-R by Koizumi et al. (CC BY 4.0)",
+   "speed": 29.8,
+   "noise": 0.333,
+   "noiseW": 0.333,
+   "accents": [],
+   "voices": [
+    {
+     "id": "f1",
+     "sid": 675,
+     "label": "Female 1",
+     "dialect": "us"
+    },
+    {
+     "id": "f2",
+     "sid": 180,
+     "label": "Female 2",
+     "dialect": "us"
+    },
+    {
+     "id": "f3",
+     "sid": 240,
+     "label": "Female 3 (lower)",
+     "dialect": "us"
+    },
+    {
+     "id": "m1",
+     "sid": 600,
+     "label": "Male 1 (deep)",
+     "dialect": "us"
+    },
+    {
+     "id": "m2",
+     "sid": 225,
+     "label": "Male 2",
+     "dialect": "us"
+    },
+    {
+     "id": "m3",
+     "sid": 900,
+     "label": "Male 3",
+     "dialect": "us"
+    }
+   ],
+   "files": [
+    {
+     "name": "model.onnx",
+     "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-libritts_r-medium/resolve/fe872db7e697e9f2a45d09328953f1fd2a9df630/en_US-libritts_r-medium.onnx",
+     "size": 78581047,
+     "sha256": "acd9425049d887a4d04681010c3b2ed143898b824e5bc1f2ef6ddaee4b11ad0e"
+    },
+    {
+     "name": "tokens.txt",
+     "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-libritts_r-medium/resolve/fe872db7e697e9f2a45d09328953f1fd2a9df630/tokens.txt",
+     "size": 954,
+     "sha256": "620e1aecf1a68fea3ba5850d137b0138fa2037c9b372dad13b95a2a215d0849a"
+    },
+    {
+     "name": "MODEL_CARD",
+     "url": "https://huggingface.co/csukuangfj/vits-piper-en_US-libritts_r-medium/resolve/fe872db7e697e9f2a45d09328953f1fd2a9df630/MODEL_CARD",
+     "size": 279,
+     "sha256": "0ccde6927e5bb4d743f4ea39618a9387ba18cca3351220a8a9cfdbc68b30fcb9"
+    }
+   ],
+   "bytes": 78582280
+  }
+ ]
+}

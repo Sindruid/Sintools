@@ -279,7 +279,7 @@ struct Dock::Impl {
 					reset(id);
 			});
 			m.addSeparator();
-			m.addAction("Test (shows a made-up one, not counted)", [id] { page_do(id.toStdString(), "test", 0); });
+			m.addAction("Show Test Progress (not counted)", [id] { page_do(id.toStdString(), "test", 0); });
 			m.addAction("Celebrate", [id] { page_do(id.toStdString(), "celebrate", 0); });
 			if (auto g = goal(id); g && g->follow_total)
 				m.addAction("Sync follower totals now", [] { sync_follows(); });

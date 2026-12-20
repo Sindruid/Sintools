@@ -557,7 +557,7 @@ void Panel::Impl::build()
 		head->setSpacing(6);
 		head->addWidget(label(body, "<b>Settings</b>"), 1);
 		m.allset = button(body, "All settings ↗", nullptr,
-				  "Sintools' settings page, in your browser: channels, look, activity feed, chat sound, sign-in");
+				  "Sintools' settings page, in your browser: channels, display, activity feed, chat sound, accounts");
 		m.x = button(body, "×", "x", "Close (Esc)");
 		head->addWidget(m.allset);
 		head->addWidget(m.x);
@@ -613,9 +613,10 @@ void Panel::Impl::build()
 		r->addWidget(m.feed_off);
 		b->addWidget(m.feed);
 
-		t(body, b, "Screen overlay (chat over your game, only you see it)",
-		  "This chat on your own screen, on top of your game: clicks go through it, and it's left out of your "
-		  "stream and screenshots. Move it to place it; right-click it there to lock it.");
+		t(body, b, "Custom Overlay Window (over your game, only you see it)",
+		  "A window on your own screen, on top of your game: clicks go through it, and it's left out of your "
+		  "stream and screenshots. It shows what Settings → Screen Overlay → Content says (chat by default). "
+		  "Move it to place it; right-click it there to lock it.");
 		r = row(b);
 		m.scr_on = button(body, "On");
 		m.scr_off = button(body, "Off");

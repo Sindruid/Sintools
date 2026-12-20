@@ -1,10 +1,4 @@
-// The settings page's Goals section (src/goals/goals.hpp is the plugin's side):
-//   GET  /settings/api/goals            the goals and their progress
-//   POST /settings/api/goals            {"goal": {"id": ..., keys}} | {"twitch": true, "kickChannel": ...}
-//   POST /settings/api/goals/new?preset=, /delete?id=, /move?id=&by=, /sound?id= (a .wav as the body)
-//   POST /settings/api/goals/do?id=&what=add|set|reset|test|celebrate|sync|dup&n=
-//   GET  /settings/api/goals/preview?id=&w=   the goal as its Sintools Goal source draws it now (PNG)
-// The controls are built from SCHEMA below, so every setting looks and behaves the same.
+// Goals settings (src/goals/goals.hpp).
 'use strict';
 
 (() => {
@@ -15,10 +9,14 @@
 	const card = $('#goals');
 	if (!card) return;
 
-	let data = null;    // the plugin's last answer: {goals: [...], state: {...}, twitch, kick, ...}
-	let sel = null;     // the goal being edited
+	let data = null;
+	let sel = null;
 	let busy = 0, chain = Promise.resolve();
-	let tab = (() => { try { return localStorage.getItem('goalsTab') || 'count'; } catch { return 'count'; } })();
+	const VALID_TABS = new Set(['goal', 'count', 'look', 'text', 'motion']);
+	let tab = (() => {
+		try { const t = localStorage.getItem('goalsTab'); return VALID_TABS.has(t) ? t : 'goal'; }
+		catch { return 'goal'; }
+	})();
 	try { sel = localStorage.getItem('goalsSel'); } catch { /* no storage */ }
 
 	async function api(path, { method = 'GET', query = {}, body, raw } = {}) {
@@ -33,138 +31,137 @@
 		return j;
 	}
 
+	let savedTimer = null;
 	function saved(kind, text) {
 		const s = $('#saved');
 		if (!s) return;
+		clearTimeout(savedTimer);
 		s.className = 'saved ' + kind;
 		s.textContent = text;
-		if (kind === 'ok') setTimeout(() => s.classList.add('fade'), 1600);
+		if (kind === 'ok') savedTimer = setTimeout(() => s.classList.add('fade'), 1600);
 	}
 
-	let toastTimer = null;
+	let toastTimer = null, toastHideTimer = null;
 	function toast(text, err = false) {
 		const t = $('#toast');
+		if (!t) return;
+		clearTimeout(toastTimer);
+		clearTimeout(toastHideTimer);
 		t.textContent = text;
 		t.className = 'toast' + (err ? ' err' : '');
 		t.hidden = false;
-		clearTimeout(toastTimer);
-		toastTimer = setTimeout(() => { t.classList.add('out'); setTimeout(() => { t.hidden = true; }, 400); }, 3200);
+		toastTimer = setTimeout(() => {
+			t.classList.add('out');
+			toastHideTimer = setTimeout(() => { t.hidden = true; }, 400);
+		}, 3200);
 	}
 
-	const goal = () => data?.goals.find(g => g.id === sel) || null;
+	const goal = () => data?.goals?.find(g => g.id === sel) || null;
 	const stateOf = id => data?.state?.[id] || {};
 	const shown = () => !card.hidden && document.visibilityState === 'visible';
 
-	// ------------------------------------------------------------ the schema
-
-	// kind rows of "What counts": [id, label, unit per platform (null: that platform hasn't it), hint]
 	const KINDS = [
-		['follow', 'Follows', ['each', 'each', 'each'], 'One per follow. YouTube: a new subscriber (only those who show their subscriptions).'],
-		['sub', 'Subs', ['each', 'each', 'each'], 'Subs, resubs and gifted subs (a gift bomb counts each sub). YouTube: new members, milestones and gifted memberships.'],
-		['tip', 'Bits, Kicks, Super Chats', ['per Bit', 'per Kick', 'per 1'], 'Cheers and power-ups in Bits, Kicks, and Super Chats and Super Stickers by their amount in the currency they came in.'],
-		['raid', 'Raids', ['each', 'each', null], 'Twitch raids and Kick hosts: one each, or their viewers (below).'],
-		['redeem', 'Redemptions', ['each', 'each', null], 'Channel-point rewards. Only some rewards? List them below.'],
-		['charity', 'Charity', ['per 1', null, null], "Twitch Charity donations, by their amount."],
+		['follow', 'Follows', ['each', 'each', 'each'], 'Follows & public YouTube subscribers'],
+		['sub', 'Subs', ['each', 'each', 'each'], 'Subs, resubs, gifts & YouTube members'],
+		['tip', 'Bits, Kicks & Super Chats', ['per Bit', 'per Kick', 'per 1'], 'Cheers, power-ups, Kicks & Super Chats. Super Chats count in their own currency, not converted.'],
+		['raid', 'Raids', ['each', 'each', null], 'Twitch raids & Kick hosts'],
+		['redeem', 'Redemptions', ['each', 'each', null], 'Channel point rewards'],
+		['charity', 'Charity', ['per 1', null, null], 'Twitch Charity donations, in their own currency (not converted)'],
 	];
 	const PF = [['twitch', 'Twitch'], ['kick', 'Kick'], ['youtube', 'YouTube']];
 
-	// Each setting: [key, label, type, options]. Types: toggle, seg (choices "v:Label,..."), range
-	// (min, max, step, unit), color, text, num, hint (a line of text), group (a heading).
-	// opts.show(g): shown only when true. opts.hint: under the label.
 	const SCHEMA = {
+		goal: [
+			['name', 'Goal Name', 'text', { max: 80 }],
+			['target', 'Target Amount', 'num', { min: 0.01, step: 'any' }],
+			['atEnd', 'When Target Reached', 'seg', { choices: '0:Stay Full,1:Restart at 0' }],
+			['reset', 'Reset Each Stream', 'toggle', { asInt: true, hint: 'Skipped after a reconnect within 30 min.' }],
+			['_ms', 'Milestones', 'milestones'],
+			['barTo', 'Bar Fill Target', 'seg', { choices: '0:Full Target,1:Next Milestone', show: g => g.milestones.length && g.atEnd === 0 }],
+			['step', 'Manual Step Amount', 'num', { min: 0.01, step: 'any' }],
+			['_numbers', 'Number Formatting', 'group'],
+			['format', 'Format', 'seg', { choices: '0:Number,1:Currency' }],
+			['prefix', 'Prefix', 'text', { placeholder: '$', max: 8, short: true }],
+			['suffix', 'Suffix', 'text', { placeholder: ' subs', max: 24, short: true }],
+			['decimals', 'Decimal Places', 'seg', { choices: '-1:Auto,0:0,1:1,2:2' }],
+			['compact', 'Abbreviate Numbers (1.2K)', 'toggle'],
+		],
 		count: [
-			['_kinds', 'Counts', 'kinds'],
-			['resubs', 'Resubs count', 'toggle', { hint: 'And YouTube member milestones.', show: g => anyW(g, 'sub') }],
-			['tiers', 'Tier 2 and 3 subs', 'seg', { choices: '0:Count 1,1:Sub points,2:By price', hint: 'Sub points: Tier 2 counts 2 and Tier 3 counts 6, like Twitch\'s. By price: 2 and 5, for a money goal.', show: g => anyW(g, 'sub') }],
-			['raidViewers', 'A raid counts', 'seg', { choices: 'false:One,true:Its viewers', show: g => anyW(g, 'raid') }],
-			['reward', 'Only these rewards', 'text', { hint: 'Part of the reward\'s name, commas between. Empty: every reward.', placeholder: 'Every reward', show: g => anyW(g, 'redeem') }],
-			['followTotal', 'Start from your follower count', 'toggle', { hint: 'The follows part is your channels\' follower totals, kept in sync every few minutes. Twitch needs the sign-in; Kick\'s comes from kick.com when it answers.', show: g => anyW(g, 'follow') }],
-			['liveOnly', 'Only while you\'re live', 'toggle', { hint: 'Nothing counts while OBS isn\'t streaming.' }],
-			['_from', 'Where from', 'group'],
+			['_kinds', 'Event Weights', 'kinds'],
+			['resubs', 'Include Resubs & Milestones', 'toggle', { show: g => anyW(g, 'sub') }],
+			['tiers', 'Tier 2 & 3 Sub Value', 'seg', { choices: '0:1 Each,1:Sub Points (2/6),2:By Price (2/5)', show: g => anyW(g, 'sub') }],
+			['raidViewers', 'Raid Value', 'seg', { choices: 'false:Per Raid,true:Per Viewer', show: g => anyW(g, 'raid') }],
+			['reward', 'Filter Rewards', 'text', { hint: 'Comma-separated; matches part of the reward name.', placeholder: 'All rewards', max: 300, show: g => anyW(g, 'redeem') }],
+			['followTotal', 'Sync Channel Follower Total', 'toggle', { show: g => anyW(g, 'follow') }],
+			['liveOnly', 'Count Only While Live', 'toggle'],
+			['_from', 'Connected Channels (All Goals)', 'group'],
 			['_channels', '', 'channels'],
 		],
-		goal: [
-			['name', 'Name', 'text', { hint: 'In the Goals dock and the source\'s list.', max: 80 }],
-			['target', 'Target', 'num', { min: 0.01, step: 'any' }],
-			['_ms', 'Milestones', 'milestones'],
-			['barTo', 'The bar fills to', 'seg', { choices: '0:The target,1:The next milestone', show: g => g.milestones.length && g.atEnd === 0, hint: 'The next milestone: it fills up for each one in turn.' }],
-			['atEnd', 'When it\'s reached', 'seg', { choices: '0:It stays full,1:It starts over', hint: 'It stays full and keeps counting, or starts again from 0 ({laps} counts the times).' }],
-			['reset', 'Start over each stream', 'toggle', { hint: 'Back to 0 when you go live, unless you were live in the last 30 minutes (a restart or a dropped stream isn\'t a new one).' }],
-			['step', 'One step', 'num', { min: 0.01, step: 'any', hint: 'What − and + add, in the dock, the source\'s hotkeys and above.' }],
-			['_numbers', 'Numbers', 'group'],
-			['format', 'Show as', 'seg', { choices: '0:A number,1:Money' }],
-			['prefix', 'Before', 'text', { placeholder: '$', max: 8, short: true }],
-			['suffix', 'After', 'text', { placeholder: ' subs', max: 24, short: true }],
-			['decimals', 'Decimals', 'seg', { choices: '-1:Auto,0:0,1:1,2:2' }],
-			['compact', 'Short numbers', 'toggle', { hint: '1.2K, 3.4M.' }],
-		],
 		look: [
-			['_themes', 'Start from', 'themes'],
-			['style', 'Style', 'seg', { choices: 'bar:Bar,inside:Text inside,side:One line,ring:Ring' }],
+			['_themes', 'Preset', 'themes'],
+			['style', 'Layout Style', 'seg', { choices: 'bar:Bar,inside:Text Inside,side:Single Line,ring:Ring' }],
 			['thickness', 'Thickness', 'range', { min: 2, max: 120, step: 1, unit: 'px' }],
-			['radius', 'Roundness', 'range', { min: 0, max: 100, step: 5, unit: '%', hint: 'A ring\'s ends are square at 0.' }],
-			['inset', 'Inset', 'range', { min: 0, max: 16, step: 1, unit: 'px', hint: 'Room between the track and the fill.' }],
+			['radius', 'Corner Radius', 'range', { min: 0, max: 100, step: 5, unit: '%' }],
+			['inset', 'Fill Inset', 'range', { min: 0, max: 16, step: 1, unit: 'px' }],
 			['_fill', 'Fill', 'group'],
-			['split', 'Each platform in its colour', 'toggle', { hint: 'Twitch\'s, Kick\'s and YouTube\'s parts side by side, so you see where it came from.' }],
-			['fill', 'Colour', 'color', { show: g => !g.split }],
-			['gradient', 'Gradient', 'toggle', { show: g => !g.split }],
-			['fill2', 'To', 'color', { show: g => !g.split && g.gradient }],
-			['twitchC', 'Twitch', 'color', { show: g => g.split || g.legend }],
-			['kickC', 'Kick', 'color', { show: g => g.split || g.legend }],
-			['youtubeC', 'YouTube', 'color', { show: g => g.split || g.legend }],
-			['manualC', 'Added by hand', 'color', { show: g => g.split || g.legend }],
-			['_track', 'Track', 'group'],
-			['track', 'Colour', 'color'],
-			['trackA', 'Opacity', 'range', { min: 0, max: 100, step: 2, unit: '%' }],
-			['outline', 'Outline', 'range', { min: 0, max: 8, step: 1, unit: 'px' }],
-			['outlineC', 'Outline colour', 'color', { show: g => g.outline > 0 }],
-			['outlineA', 'Outline opacity', 'range', { min: 0, max: 100, step: 5, unit: '%', show: g => g.outline > 0 }],
-			['ticks', 'Milestone marks', 'toggle', { show: g => g.milestones.length }],
-			['tickLabels', 'Their names under the bar', 'toggle', { show: g => g.milestones.length && g.ticks && g.style !== 'ring' }],
-			['_text', 'Text', 'group'],
+			['split', 'Color-Code by Platform', 'toggle'],
+			['fill', 'Fill Color', 'color', { show: g => !g.split }],
+			['gradient', 'Use Gradient', 'toggle', { show: g => !g.split }],
+			['fill2', 'Gradient End Color', 'color', { show: g => !g.split && g.gradient }],
+			['twitchC', 'Twitch Color', 'color', { show: g => g.split || g.legend }],
+			['kickC', 'Kick Color', 'color', { show: g => g.split || g.legend }],
+			['youtubeC', 'YouTube Color', 'color', { show: g => g.split || g.legend }],
+			['manualC', 'Manual Color', 'color', { show: g => g.split || g.legend }],
+			['_text', 'Typography', 'group'],
 			['font', 'Font', 'font'],
-			['weight', 'Weight', 'seg', { choices: '400:Regular,500:Medium,600:Semibold,700:Bold,900:Black' }],
-			['textSize', 'Size', 'range', { min: 10, max: 96, step: 1, unit: 'px' }],
-			['text', 'Colour', 'color'],
-			['shadow', 'Shadow', 'toggle', { hint: 'Keeps it readable over a bright game.' }],
-			['_panel', 'Panel behind it', 'group'],
-			['panel', 'Panel', 'toggle'],
-			['panelC', 'Colour', 'color', { show: g => g.panel }],
-			['panelA', 'Opacity', 'range', { min: 0, max: 100, step: 2, unit: '%', show: g => g.panel }],
-			['panelPad', 'Padding', 'range', { min: 0, max: 60, step: 1, unit: 'px', show: g => g.panel }],
-			['panelRadius', 'Corners', 'range', { min: 0, max: 60, step: 1, unit: 'px', show: g => g.panel }],
-			['_fx', 'Effects', 'group'],
-			['glow', 'Glow', 'range', { min: 0, max: 100, step: 5, unit: '%' }],
-			['gloss', 'Gloss', 'toggle', { hint: 'Lighter at the top, like a tube.' }],
-			['shine', 'Shine', 'toggle', { hint: 'A light sweeps over the fill now and then.' }],
-			['stripes', 'Moving stripes', 'toggle'],
+			['textSize', 'Text Size', 'range', { min: 10, max: 96, step: 1, unit: 'px' }],
+			['text', 'Text Color', 'color'],
+			['weight', 'Font Weight', 'seg', { choices: '400:Regular,500:Medium,600:Semibold,700:Bold,900:Black' }],
+			['shadow', 'Text Shadow', 'toggle'],
+			['_track', 'Track', 'group'],
+			['track', 'Track Color', 'color'],
+			['trackA', 'Track Opacity', 'range', { min: 0, max: 100, step: 2, unit: '%' }],
+			['outline', 'Outline Width', 'range', { min: 0, max: 8, step: 1, unit: 'px' }],
+			['outlineC', 'Outline Color', 'color', { show: g => g.outline > 0 }],
+			['outlineA', 'Outline Opacity', 'range', { min: 0, max: 100, step: 5, unit: '%', show: g => g.outline > 0 }],
+			['ticks', 'Show Milestone Ticks', 'toggle', { show: g => g.milestones.length }],
+			['tickLabels', 'Show Milestone Labels', 'toggle', { show: g => g.milestones.length && g.ticks && g.style !== 'ring' }],
+			['_panel', 'Background Panel', 'group'],
+			['panel', 'Show Background Panel', 'toggle'],
+			['panelC', 'Panel Color', 'color', { show: g => g.panel }],
+			['panelA', 'Panel Opacity', 'range', { min: 0, max: 100, step: 2, unit: '%', show: g => g.panel }],
+			['panelPad', 'Panel Padding', 'range', { min: 0, max: 60, step: 1, unit: 'px', show: g => g.panel }],
+			['panelRadius', 'Panel Corner Radius', 'range', { min: 0, max: 60, step: 1, unit: 'px', show: g => g.panel }],
+			['_fx', 'Visual Effects', 'group'],
+			['glow', 'Fill Glow', 'range', { min: 0, max: 100, step: 5, unit: '%' }],
+			['gloss', 'Glossy Highlight', 'toggle'],
+			['shine', 'Animated Shine Sweep', 'toggle'],
+			['stripes', 'Animated Stripes', 'toggle'],
 		],
 		text: [
-			['title', 'Title', 'text', { wide: true, placeholder: 'Nothing', max: 200 }],
-			['numbers', 'Numbers', 'text', { wide: true, placeholder: 'Nothing', max: 200 }],
-			['foot', 'Under the bar', 'text', { wide: true, placeholder: 'Nothing', max: 200 }],
-			['_vars', '', 'hint', { text: 'Put in: {current} {target} {left} {percent} {total} {goal} {laps} {next} {nextAt} {last} {lastAmount} {twitch} {kick} {youtube} {manual}. Text in [square brackets] is left out when a {thing} in it is empty, like [Next: {next}] or [Last: {last}].' }],
-			['legend', 'Each platform\'s part', 'toggle', { hint: 'Under the bar: Twitch 34 · Kick 12 · YouTube 4.' }],
-			['align', 'Text', 'seg', { choices: '0:Title left numbers right,1:Centred', show: g => g.style !== 'ring' && g.style !== 'side' }],
-			['reachedText', 'When it\'s reached', 'text', { wide: true, placeholder: 'The numbers stay', max: 120, hint: 'Shown in place of the numbers for a few seconds.' }],
+			['title', 'Title Template', 'text', { wide: true, placeholder: 'None', max: 200 }],
+			['numbers', 'Counter Template', 'text', { wide: true, placeholder: 'None', max: 200 }],
+			['foot', 'Footer Template', 'text', { wide: true, placeholder: 'None', max: 200 }],
+			['reachedText', 'Goal Reached Text', 'text', { wide: true, placeholder: 'None', hint: 'Replaces the counter for a few seconds.', max: 120 }],
+			['_vars', '', 'hint', { text: 'Variables: {current} {target} {left} {percent} {total} {goal} {laps} {next} {nextAt} {last} {lastAmount} {twitch} {kick} {youtube} {manual}. Text in [brackets] hides when its variable is empty, e.g. [Next: {next}].' }],
+			['align', 'Text Alignment', 'seg', { choices: '0:Left & Right,1:Centered', show: g => g.style !== 'ring' && g.style !== 'side' }],
+			['legend', 'Show Platform Breakdown', 'toggle'],
 		],
 		motion: [
-			['speed', 'Speed', 'range', { min: 25, max: 300, step: 5, unit: '%', hint: 'How fast the fill and the numbers move.' }],
-			['popups', '+5 rises from the bar', 'toggle', { hint: 'With who it was.' }],
-			['hideIdle', 'Shown', 'seg', { choices: '0:Always,10:10 s after a change,30:30 s after,60:A minute after', hint: 'Hidden the rest of the time: it fades in when something counts.' }],
-			['_party', 'When it\'s reached', 'group'],
-			['celebrate', 'Celebrate', 'toggle', { hint: 'A flash, and the text above.' }],
-			['confetti', 'Confetti', 'toggle', { show: g => g.celebrate }],
-			['milestoneFx', 'Milestones too', 'toggle', { hint: 'A smaller flash and the sound.', show: g => g.celebrate && g.milestones.length }],
-			['_sound', 'Sound', 'sound', { show: g => g.celebrate }],
-			['volume', 'Volume', 'range', { min: 0, max: 100, step: 5, unit: '%', show: g => g.celebrate && g.sound !== 'none' }],
-			['_soundHint', '', 'hint', { text: 'The sound comes out of the Sintools Goal source itself (its own fader in the Audio Mixer), and only from one in your live scene.' }],
+			['popups', 'Floating Contribution Popups', 'toggle'],
+			['hideIdle', 'Auto-Hide When Idle', 'seg', { choices: '0:Always Visible,10:After 10s,30:After 30s,60:After 1m' }],
+			['speed', 'Animation Speed', 'range', { min: 25, max: 300, step: 5, unit: '%' }],
+			['_party', 'Celebration', 'group'],
+			['celebrate', 'Celebrate on Goal Reached', 'toggle'],
+			['_sound', 'Celebration Sound', 'sound', { show: g => g.celebrate, hint: 'Plays from the Sintools Goal source in your live scene (its own Audio Mixer fader).' }],
+			['volume', 'Sound Volume', 'range', { min: 0, max: 100, step: 5, unit: '%', show: g => g.celebrate && g.sound !== 'none' }],
+			['confetti', 'Show Confetti', 'toggle', { show: g => g.celebrate }],
+			['milestoneFx', 'Celebrate Milestones', 'toggle', { show: g => g.celebrate && g.milestones.length }],
 		],
 	};
 
 	const anyW = (g, k) => PF.some(([p]) => (g.count?.[k]?.[p] || 0) > 0);
 
-	// Looks to start from: each sets only the look
 	const THEMES = {
 		clean: ['Clean', { style: 'bar', font: 'Segoe UI', weight: 600, textSize: 26, thickness: 12, radius: 0, inset: 0, fill: '#e24b1a', gradient: false, split: false, legend: false, track: '#ffffff', trackA: 12, outline: 0, text: '#ffffff', shadow: true, panel: false, glow: 0, gloss: false, shine: false, stripes: false }],
 		platforms: ['Platforms', { split: true, legend: true, twitchC: '#9146ff', kickC: '#53fc18', youtubeC: '#ff0033', manualC: '#8a8f98', track: '#ffffff', trackA: 12, glow: 0, gloss: false, shine: false, stripes: false }],
@@ -176,11 +173,11 @@
 		ring: ['Ring', { style: 'ring', font: 'Bahnschrift', weight: 600, textSize: 34, thickness: 12, fill: '#e24b1a', gradient: false, split: false, track: '#ffffff', trackA: 12, radius: 0, inset: 0, outline: 0, text: '#ffffff', shadow: true, panel: false, glow: 0, gloss: false, shine: false, stripes: false }],
 	};
 
-	// ------------------------------------------------------------ saving
-
 	function change(patch) {
 		const g = goal();
 		if (!g) return;
+		for (const k of Object.keys(patch)) delete livePending[k];
+		if (!Object.keys(livePending).length) clearTimeout(liveTimer);
 		Object.assign(g, patch);
 		render();
 		send({ goal: { id: g.id, ...patch } });
@@ -206,15 +203,17 @@
 
 	async function act(what, n, done) {
 		const g = goal();
-		if (!g) return;
+		if (!g) return false;
 		try {
 			await api('goals/do', { method: 'POST', query: { id: g.id, what, n: n ?? 0 } });
 			if (done) toast(done);
 			setTimeout(poll, 250);
-		} catch (e) { toast(e.status ? e.message : "Can't reach OBS", true); }
+			return true;
+		} catch (e) {
+			toast(e.status ? e.message : "Can't reach OBS", true);
+			return false;
+		}
 	}
-
-	// ------------------------------------------------------------ building the panes
 
 	function row(name, hint, ctl, { wide = false, key = '' } = {}) {
 		const d = document.createElement('div');
@@ -242,7 +241,7 @@
 					el.textContent = o.text;
 				} else if (type === 'toggle') {
 					el = row(label, o.hint, `<label class="toggle"><input type="checkbox" aria-label="${esc(label)}"><span class="toggle-track"></span></label>`, { key });
-					el.querySelector('input').onchange = e => change({ [key]: e.target.checked });
+					el.querySelector('input').onchange = e => change({ [key]: o.asInt ? (e.target.checked ? 1 : 0) : e.target.checked });
 				} else if (type === 'seg') {
 					const seg = document.createElement('div');
 					seg.className = 'seg';
@@ -261,7 +260,8 @@
 					el = row(label, o.hint, `<div class="slider"><input type="range" min="${o.min}" max="${o.max}" step="${o.step}" aria-label="${esc(label)}"><span class="value"></span></div>`, { key });
 					const r = el.querySelector('input');
 					const paint = () => {
-						r.style.setProperty('--pct', ((+r.value - o.min) / (o.max - o.min) * 100) + '%');
+						const pct = Math.max(0, Math.min(100, ((+r.value - o.min) / (o.max - o.min)) * 100));
+						r.style.setProperty('--pct', pct + '%');
 						r.parentElement.querySelector('.value').textContent = r.value + (o.unit === '%' ? '%' : o.unit ? ' ' + o.unit : '');
 					};
 					r.oninput = () => { paint(); const g = goal(); if (g) { g[key] = +r.value; schedulePreview(60); livePatch({ [key]: +r.value }); } };
@@ -290,9 +290,9 @@
 				} else if (type === 'channels') {
 					el = buildChannels();
 				} else if (type === 'milestones') {
-					el = row(label, 'Marks on the way to the target, with a name if you like ("Hat on at 25"). Reaching one can celebrate too.', '<div class="go-ms"></div>', { key, wide: true });
+					el = row(label, '', '<div class="go-ms"></div>', { key, wide: true });
 				} else if (type === 'themes') {
-					el = row(label, 'Sets the look only; what counts and the texts stay.', '<div class="chips go-themes"></div>', { key, wide: true });
+					el = row(label, '', '<div class="chips go-themes"></div>', { key, wide: true });
 					const chips = el.querySelector('.chips');
 					for (const [id, [name, patch]] of Object.entries(THEMES)) {
 						const b = document.createElement('button');
@@ -303,10 +303,10 @@
 						chips.append(b);
 					}
 				} else if (type === 'sound') {
-					el = row(label, '', '<div class="seg go-snd"><button type="button" data-v="none">None</button><button type="button" data-v="chime">Confetti</button><button type="button" data-v="*">Your own…</button></div><button type="button" class="small" data-play>Try it</button>', { key });
+					el = row(label, o.hint || '', '<div class="seg go-snd"><button type="button" data-v="none">None</button><button type="button" data-v="chime">Chime</button><button type="button" data-v="*">Custom…</button></div><button type="button" class="small" data-play>Test</button>', { key });
 					for (const b of el.querySelectorAll('.go-snd button'))
 						b.onclick = () => (b.dataset.v === '*' ? $('#goSoundUp').click() : change({ sound: b.dataset.v }));
-					el.querySelector('[data-play]').onclick = () => act('celebrate', 0, 'Celebrating on every source that shows this goal.');
+					el.querySelector('[data-play]').onclick = () => act('celebrate', 0, 'Celebration triggered.');
 				}
 				el._show = o.show;
 				el._key = key;
@@ -317,7 +317,6 @@
 		}
 	}
 
-	// While a slider or colour moves: the preview follows without saving each step
 	let liveTimer = null, livePending = {};
 	function livePatch(p) {
 		Object.assign(livePending, p);
@@ -335,14 +334,14 @@
 	function buildKinds() {
 		const wrap = document.createElement('div');
 		wrap.className = 'go-kinds';
-		wrap.innerHTML = `<div class="go-k go-k-head muted small"><span>Counts</span>${PF.map(([, n]) => `<span>${n}</span>`).join('')}</div>`;
+		wrap.innerHTML = `<div class="go-k go-k-head muted small"><span>Event</span>${PF.map(([, n]) => `<span>${n}</span>`).join('')}</div>`;
 		for (const [id, label, units, hint] of KINDS) {
 			const r = document.createElement('div');
 			r.className = 'go-k';
 			r.dataset.kind = id;
 			r.innerHTML = `<div class="go-k-name" title="${esc(hint)}">${esc(label)}<span class="muted small">${esc(hint)}</span></div>` +
 				PF.map(([p, n], i) => units[i] === null ? '<span class="go-k-na muted small">—</span>' :
-					`<label class="go-w"><input type="number" min="0" step="any" data-pf="${p}" placeholder="Off" aria-label="${esc(label)} on ${n}: what one counts as"><span>${esc(units[i])}</span></label>`).join('');
+					`<label class="go-w"><input type="number" min="0" step="any" data-pf="${p}" placeholder="Off" aria-label="${esc(label)} on ${n}"><span>${esc(units[i])}</span></label>`).join('');
 			for (const inp of r.querySelectorAll('input')) {
 				inp.onchange = () => {
 					const v = Math.max(0, +inp.value || 0);
@@ -355,18 +354,18 @@
 			}
 			wrap.append(r);
 		}
-		const p = document.createElement('p');
-		p.className = 'muted small go-hint';
-		p.textContent = 'What one counts as on each platform: 1 counts it once, 0 or empty leaves it out. For a money goal, put what you get for each (a Twitch sub 2.50, a Bit 0.01). Hover a name for what it covers.';
-		wrap.append(p);
+		const note = document.createElement('p');
+		note.className = 'muted small go-hint';
+		note.textContent = 'Value per event; blank = off. For a money goal, enter what each is worth (e.g. Bit 0.01, sub 2.50).';
+		wrap.append(note);
 		return wrap;
 	}
 
 	function buildChannels() {
 		const wrap = document.createElement('div');
 		wrap.className = 'go-chans';
-		const one = (pf, name, chanKey, placeholder, hint) => {
-			const d = row(name, hint, `${chanKey ? `<input type="text" spellcheck="false" autocomplete="off" placeholder="${placeholder}" aria-label="${name} channel">` : ''}<label class="toggle"><input type="checkbox" aria-label="${name}"><span class="toggle-track"></span></label>`, { key: '_' + pf });
+		const one = (pf, name, chanKey, placeholder) => {
+			const d = row(name, '', `${chanKey ? `<input type="text" spellcheck="false" autocomplete="off" placeholder="${placeholder}" aria-label="${name} channel">` : ''}<label class="toggle"><input type="checkbox" aria-label="${name}"><span class="toggle-track"></span></label>`, { key: '_' + pf });
 			d.querySelector('input[type=checkbox]').onchange = e => { data[pf] = e.target.checked; send({ [pf]: e.target.checked }); };
 			const t = d.querySelector('input[type=text]');
 			if (t) {
@@ -377,31 +376,31 @@
 			}
 			wrap.append(d);
 		};
-		one('twitch', 'Twitch', 'twitchChannel', 'Signed-in channel', 'Follows, redemptions, power-ups and charity come from the signed-in channel.');
-		one('kick', 'Kick', 'kickChannel', 'Signed-in channel', 'Follows come from the signed-in channel.');
-		one('youtube', 'YouTube', null, '', 'Super Chats, memberships and new subscribers, once Sintools or OBSPETS is signed in to YouTube.');
-		const p = document.createElement('p');
-		p.className = 'muted small go-hint';
-		p.textContent = 'For every goal. Goals keep counting while no source shows them.';
-		wrap.append(p);
+		one('twitch', 'Twitch', 'twitchChannel', 'Signed-in channel');
+		one('kick', 'Kick', 'kickChannel', 'Signed-in channel');
+		one('youtube', 'YouTube', null, '');
 		return wrap;
 	}
 
 	function renderMilestones(host, g) {
 		const list = g.milestones || [];
+		const key = JSON.stringify([g.id, list]);
+		if (host.contains(document.activeElement) || host.dataset.key === key) return;
+		host.dataset.key = key;
 		host.replaceChildren(...list.map((m, i) => {
 			const d = document.createElement('div');
 			d.className = 'go-m';
-			d.innerHTML = `<input type="number" min="0" step="any" value="${esc(m.at)}" aria-label="At"><input type="text" maxlength="60" spellcheck="false" placeholder="Name (optional)" value="${esc(m.label)}" aria-label="Name"><button type="button" class="small ghost" aria-label="Remove">✕</button>`;
+			d.innerHTML = `<input type="number" min="0" step="any" placeholder="Amount" value="${esc(m.at)}" aria-label="Milestone amount"><input type="text" maxlength="60" spellcheck="false" placeholder="Label (optional)" value="${esc(m.label)}" aria-label="Milestone label"><button type="button" class="small ghost" aria-label="Remove milestone">✕</button>`;
 			const [at, lab] = d.querySelectorAll('input');
 			const put = () => {
 				const ms = list.map(x => ({ ...x }));
 				ms[i] = { at: Math.max(0, +at.value || 0), label: lab.value };
+				host.dataset.key = '';
 				change({ milestones: ms.filter(x => x.at > 0) });
 			};
 			at.onchange = put;
 			lab.onchange = put;
-			d.querySelector('button').onclick = () => change({ milestones: list.filter((_, j) => j !== i) });
+			d.querySelector('button').onclick = () => { host.dataset.key = ''; change({ milestones: list.filter((_, j) => j !== i) }); };
 			return d;
 		}));
 		if (list.length < 12) {
@@ -412,26 +411,23 @@
 			b.onclick = () => {
 				const last = list.length ? list[list.length - 1].at : 0;
 				const at = Math.min(g.target * 0.99, last + Math.max(g.step, Math.round(g.target / 4)));
+				host.dataset.key = '';
 				change({ milestones: [...list, { at: +at.toFixed(2), label: '' }] });
 			};
 			host.append(b);
 		}
 	}
 
-	// ------------------------------------------------------------ showing it
-
-
-	// A split goal's bar in the list: each platform's share, in its colour (as the source draws it)
 	function splitBg(g, s) {
 		const parts = [['twitch', g.twitchC], ['kick', g.kickC], ['youtube', g.youtubeC], ['manual', g.manualC]]
 			.map(([k, c]) => [Math.max(0, s[k] || 0), c]).filter(([v]) => v > 0);
 		const sum = parts.reduce((a, [v]) => a + v, 0);
-		if (!sum)
-			return g.twitchC;
+		if (!sum) return g.twitchC;
 		let at = 0;
 		const stops = parts.map(([v, c]) => { const a = at; at += v / sum * 100; return `${c} ${a}% ${at}%`; });
 		return `linear-gradient(90deg, ${stops.join(', ')})`;
 	}
+
 	function renderList() {
 		const list = $('#goList');
 		const gs = data?.goals || [];
@@ -467,7 +463,7 @@
 	}
 
 	function render() {
-		if (!data) return;
+		if (!data?.goals) return;
 		if (sel && !goal()) sel = null;
 		if (!sel && data.goals.length) sel = data.goals[0].id;
 		renderList();
@@ -481,13 +477,13 @@
 		for (const el of $$('[data-gopane]')) el.hidden = el.dataset.gopane !== tab;
 		for (const pane of $$('[data-gopane]')) {
 			for (const el of pane.children) {
-				const key = el._key, type = el._type, o = el._o || {};
+				const key = el._key, type = el._type;
 				if (!key) continue;
 				el.hidden = el._show ? !el._show(g) : false;
 				const v = g[key];
 				if (type === 'toggle') el.querySelector('input').checked = !!v;
 				else if (type === 'seg') for (const b of el.querySelectorAll('.seg button')) b.classList.toggle('on', String(v) === b.dataset.v);
-				else if (type === 'range') { const r = el.querySelector('input'); if (document.activeElement !== r) { r.value = v; r._paint?.(); } }
+				else if (type === 'range') { const r = el.querySelector('input'); if (document.activeElement !== r) { r.value = v ?? el._o.min; r._paint?.(); } }
 				else if (type === 'color') { const c = el.querySelector('input'); if (document.activeElement !== c) c.value = v || '#ffffff'; }
 				else if (type === 'text' || type === 'font' || type === 'num') { const t = el.querySelector('input'); if (document.activeElement !== t) t.value = v ?? ''; }
 				else if (type === 'milestones') renderMilestones(el.querySelector('.go-ms'), g);
@@ -495,7 +491,7 @@
 					const own = !!stateOf(g.id).ownSound;
 					for (const b of el.querySelectorAll('.go-snd button')) {
 						b.classList.toggle('on', b.dataset.v === '*' ? own : b.dataset.v === g.sound);
-						if (b.dataset.v === '*') b.textContent = own ? 'Your own (replace…)' : 'Your own…';
+						if (b.dataset.v === '*') b.textContent = own ? 'Replace…' : 'Custom…';
 					}
 				} else if (type === 'kinds') {
 					for (const r of el.querySelectorAll('.go-k[data-kind]')) {
@@ -510,6 +506,7 @@
 				} else if (type === 'channels') {
 					for (const [pf, ck] of [['twitch', 'twitchChannel'], ['kick', 'kickChannel'], ['youtube', null]]) {
 						const set = el.querySelector(`[data-go="_${pf}"]`);
+						set.classList.toggle('off', !data[pf]);
 						set.querySelector('input[type=checkbox]').checked = !!data[pf];
 						const t = set.querySelector('input[type=text]');
 						if (t && document.activeElement !== t) { t.value = data[ck] || ''; t.disabled = !data[pf]; }
@@ -521,7 +518,6 @@
 					}
 				}
 			}
-			// a group heading with nothing shown under it goes too
 			let head = null, any = false;
 			const close = () => { if (head) head.hidden = !any; };
 			for (const el of pane.children) {
@@ -529,6 +525,9 @@
 			}
 			close();
 		}
+		const idx = data.goals.findIndex(x => x.id === g.id);
+		$('#goUp').disabled = idx <= 0;
+		$('#goDown').disabled = idx < 0 || idx >= data.goals.length - 1;
 		renderNow();
 	}
 
@@ -538,11 +537,11 @@
 		const s = stateOf(g.id);
 		$('#goNow').textContent = s.shown ? s.shown + (s.laps > 0 ? ` ×${s.laps}` : '') : '';
 		const parts = [];
-		for (const [k, n] of [['twitch', 'Twitch'], ['kick', 'Kick'], ['youtube', 'YouTube'], ['manual', 'By hand']])
+		for (const [k, n] of [['twitch', 'Twitch'], ['kick', 'Kick'], ['youtube', 'YouTube'], ['manual', 'Manual']])
 			if (Math.abs(s[k] || 0) > 1e-9) parts.push(`${n} ${fmtNum(g, s[k])}`);
 		if (s.lastName) parts.push(`Last: ${s.lastName} (${fmtNum(g, s.lastAmount)})`);
 		$('#goSplit').textContent = parts.join('  ·  ');
-		$('#goMinus').title = `Take ${fmtNum(g, g.step)} off`;
+		$('#goMinus').title = `Subtract ${fmtNum(g, g.step)}`;
 		$('#goPlus').title = `Add ${fmtNum(g, g.step)}`;
 	}
 
@@ -554,14 +553,11 @@
 	function select(id) {
 		sel = id;
 		try { localStorage.setItem('goalsSel', id); } catch { /* no storage */ }
-		lastPrevKey = '';
 		render();
 		schedulePreview(0);
 	}
 
-	// ------------------------------------------------------------ the live preview
-
-	let prevTimer = null, prevBusy = false, prevUrl = null, lastPrevKey = '';
+	let prevTimer = null, prevBusy = false, prevUrl = null;
 	function schedulePreview(ms = 110) {
 		clearTimeout(prevTimer);
 		prevTimer = setTimeout(preview, ms);
@@ -581,12 +577,10 @@
 				img.src = url;
 				img.style.maxWidth = (w * 0.85) + 'px';
 			}
-		} catch { /* OBS closed: settings.js says so */ }
+		} catch { /* OBS closed */ }
 		prevBusy = false;
-		schedulePreview(); // (about 9 a second while it's on screen: it moves)
+		schedulePreview();
 	}
-
-	// ------------------------------------------------------------ talking to OBS
 
 	async function poll() {
 		if (busy) return;
@@ -598,7 +592,7 @@
 				if (first) build();
 				render();
 			}
-		} catch { /* settings.js shows the banner */ }
+		} catch { /* OBS closed */ }
 	}
 
 	function bind() {
@@ -620,9 +614,9 @@
 				try {
 					const j = await api('goals/new', { method: 'POST', query: { preset: b.dataset.preset } });
 					data = j.goals;
-					tab = 'count';
+					tab = 'goal';
 					select(j.id);
-					toast('Made. Add a Sintools Goal source to a scene to show it.');
+					toast('Goal created. Add a Sintools Goal source to show it in OBS.');
 				} catch (e) { toast(e.status ? e.message : "Can't reach OBS", true); }
 			};
 		}
@@ -641,25 +635,26 @@
 			const g = goal();
 			if (!g) return;
 			const s = stateOf(g.id);
-			const v = prompt(`${g.name}: what is it at now?`, String(+(s.total || 0).toFixed(2)));
+			const v = prompt(`Set "${g.name}" progress to:`, String(+(s.total || 0).toFixed(2)));
 			if (v === null) return;
 			const n = parseFloat(v.replace(',', '.'));
 			if (isFinite(n)) act('set', n);
 		};
-		$('#goReset').onclick = () => { const g = goal(); if (g && confirm(`Put ${g.name} back to 0?`)) act('reset'); };
+		$('#goReset').onclick = () => { const g = goal(); if (g && confirm(`Reset "${g.name}" progress to 0?`)) act('reset'); };
 		$('#goTest').onclick = () => act('test');
-		$('#goParty').onclick = () => act('celebrate', 0, 'Celebrating on every source that shows this goal.');
+		$('#goParty').onclick = () => act('celebrate', 0, 'Celebration triggered.');
 		$('#goDup').onclick = async () => {
 			const g = goal();
 			if (!g) return;
-			await act('dup');
+			if (!(await act('dup'))) return;
 			await poll();
 			const last = data.goals[data.goals.length - 1];
 			if (last) select(last.id);
+			toast('Goal duplicated.');
 		};
 		$('#goDel').onclick = async () => {
 			const g = goal();
-			if (!g || !confirm(`Delete ${g.name}? Its progress goes too, and sources showing it show nothing.`)) return;
+			if (!g || !confirm(`Delete "${g.name}" and its progress?`)) return;
 			try {
 				data = (await api('goals/delete', { method: 'POST', query: { id: g.id } })).goals;
 				sel = null;
@@ -680,7 +675,7 @@
 			up.value = '';
 			const g = goal();
 			if (!f || !g) return;
-			if (f.size > 24 * 1024 * 1024) { toast('That file is over 24 MB.', true); return; }
+			if (f.size > 24 * 1024 * 1024) { toast('Audio file must be under 24 MB.', true); return; }
 			saved('busy', 'Uploading…');
 			try {
 				data = (await api('goals/sound', { method: 'POST', query: { id: g.id }, raw: f })).goals;
@@ -692,7 +687,6 @@
 
 	bind();
 	poll();
-	// the numbers move while you watch: ask often while Goals is on screen
 	setInterval(() => { if (shown()) poll(); }, 1500);
 	schedulePreview(300);
 })();

@@ -1081,14 +1081,18 @@ std::string state_ui()
 	const auto srcs = audio_sources();
 	QJsonArray tracks;
 	for (int t = 1; t <= MAX_TRACKS; t++) {
-		QJsonArray names;
+		QJsonArray names, mics; // mics: the ones that look like a mic (the page marks them)
 		for (const auto &a : srcs)
-			if (a.mixers & (1u << (t - 1)))
+			if (a.mixers & (1u << (t - 1))) {
 				names.append(QString::fromStdString(a.name));
+				if (a.mic)
+					mics.append(QString::fromStdString(a.name));
+			}
 		tracks.append(QJsonObject{{"n", t},
 					  {"name", QString::fromStdString(track_name(t))},
 					  {"stream", t == st_t},
-					  {"sources", names}});
+					  {"sources", names},
+					  {"mics", mics}});
 	}
 	o["tracks"] = tracks;
 	// what Discord hears: each live source's tracks added up (+1 heard, 0 cancelled, -1 heard upside down)
@@ -1191,7 +1195,7 @@ std::string patch_ui(const std::string &json)
 				mix.push_back(t);
 		}
 		if (std::none_of(mix.begin(), mix.end(), [](int t) { return t > 0; }) && !mix.empty())
-			g_notice = "Add at least one track: taking tracks away alone leaves only their sound, upside down.";
+			g_notice = "Include at least one track before subtracting another.";
 		else
 			g_cfg.mix = mix;
 		sound = true;
@@ -1200,7 +1204,7 @@ std::string patch_ui(const std::string &json)
 		g_cfg.device = p["device"].toString().toStdString();
 		g_dev_at = -100;
 		if (!g_cfg.device.empty() && g_cfg.device == monitor_device_id())
-			g_notice = "That's OBS's monitoring device, so you'll hear the share too.";
+			g_notice = "This is OBS's monitoring device — you will hear the shared audio locally.";
 	}
 	if (has("sync"))
 		g_cfg.sync = p["sync"].toBool();
@@ -1279,7 +1283,7 @@ void set_menu_action(void *action)
 void load()
 {
 	read_settings();
-	g_hk = obs_hotkey_register_frontend("sintools.share_window.toggle", "Sintools: open or close the Share window",
+	g_hk = obs_hotkey_register_frontend("sintools.share_window.toggle", "Sintools: open or close the Share Window",
 					    [](void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) { on_hotkey(pressed); },
 					    nullptr);
 	if (g_hk_data)

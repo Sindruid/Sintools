@@ -423,7 +423,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		QStringList out;
 		auto who = [](const QString &c) { return c.isEmpty() ? QString("your") : c + "'s"; };
 		if (cfg.test) {
-			out << "Showing made-up chat. Untick \"Made-up chat\" to show yours.";
+			out << "Showing test chat. Untick \"Show Test Messages\" to show live chat.";
 		} else {
 			if (!tw_on.isEmpty())
 				out << (tw_up ? "Showing " + who(tw_on) + " Twitch chat." : "Connecting to " + who(tw_on) + " Twitch chat…");
@@ -1663,114 +1663,114 @@ struct ChatSrc {
 		if (!status.empty())
 			intro += "\n" + status;
 		obs_properties_add_text(p, "note", intro.c_str(), OBS_TEXT_INFO);
-		obs_properties_add_bool(p, "twitch_on", "Twitch chat");
-		obs_properties_add_text(p, "channel", "Twitch channel", OBS_TEXT_DEFAULT);
-		obs_properties_add_bool(p, "kick_on", "Kick chat");
-		obs_properties_add_text(p, "kick", "Kick channel", OBS_TEXT_DEFAULT);
-		obs_property_t *yt = obs_properties_add_bool(p, "youtube", "YouTube chat (signed in with Sintools or OBSPETS)");
+		obs_properties_add_bool(p, "twitch_on", "Twitch Chat");
+		obs_properties_add_text(p, "channel", "Twitch Channel", OBS_TEXT_DEFAULT);
+		obs_properties_add_bool(p, "kick_on", "Kick Chat");
+		obs_properties_add_text(p, "kick", "Kick Channel", OBS_TEXT_DEFAULT);
+		obs_property_t *yt = obs_properties_add_bool(p, "youtube", "YouTube Chat (signed in with Sintools or OBSPETS)");
 		obs_property_set_long_description(yt, "Your own YouTube live chat, which Sintools or OBSPETS reads while you're live.");
 		obs_properties_add_int(p, "width", "Width", 100, 8192, 10);
 		obs_properties_add_int(p, "height", "Height", 50, 8192, 10);
-		obs_property_t *sc = obs_properties_add_int_slider(p, "chat_scale", "Scale (%)", 25, 400, 5);
+		obs_property_t *sc = obs_properties_add_int_slider(p, "chat_scale", "Source Scale (%)", 25, 400, 5);
 		obs_property_set_long_description(sc, "The whole chat bigger or smaller (text, emotes, badges, boxes), in the same width and height. 100% is as the look draws it.");
-		obs_properties_add_bool(p, "test", "Made-up chat (for placing it and trying looks)");
+		obs_properties_add_bool(p, "test", "Show Test Messages");
 
-		obs_property_t *fo = obs_properties_add_bool(p, "follow", "Use the shared look");
-		std::string other = other_loaded() ? std::string(" It's shared with ") + other_title() + "." : std::string();
+		obs_property_t *fo = obs_properties_add_bool(p, "follow", "Use Shared Style");
+		std::string other = other_loaded() ? std::string(" Shared with ") + other_title() + "." : std::string();
 		obs_property_set_long_description(
-			fo, ("One look for every Sintools Chat, changed in " + g_cfg.look_settings_name + "." + other +
-			     " Untick to give this chat a look of its own.")
+			fo, ("Shared across every Sintools Chat source, edited in " + g_cfg.look_settings_name + "." + other +
+			     " Untick to customize this source separately.")
 				    .c_str());
-		obs_properties_add_button(p, "open_settings", "Change the shared look", [](obs_properties_t *, obs_property_t *, void *) {
+		obs_properties_add_button(p, "open_settings", "Edit Shared Style", [](obs_properties_t *, obs_property_t *, void *) {
 			if (g_cfg.open_look_settings)
 				g_cfg.open_look_settings();
 			return false;
 		});
 
 		obs_properties_t *look = obs_properties_create();
-		obs_property_t *th = obs_properties_add_list(look, "theme", "Look", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+		obs_property_t *th = obs_properties_add_list(look, "theme", "Theme", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 		obs_property_list_add_string(th, "Paper (ink text on paper chips)", "paper");
 		obs_property_list_add_string(th, "Ink (bone text on dark chips)", "ink");
 		obs_property_list_add_string(th, "Custom (your font, colors and box)", "custom");
-		obs_properties_add_int_slider(look, "size", "Text size (px)", 8, 120, 1);
+		obs_properties_add_int_slider(look, "size", "Text Size (px)", 8, 120, 1);
 		obs_property_t *fl = obs_properties_add_list(look, "font", "Font", OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
 		for (const QString &f : QFontDatabase::families())
 			if (!QFontDatabase::isPrivateFamily(f))
 				obs_property_list_add_string(fl, f.toUtf8().constData(), f.toUtf8().constData());
 		obs_properties_add_bool(look, "bold", "Bold");
 		obs_properties_add_bool(look, "italic", "Italic");
-		obs_properties_add_color(look, "text_color", "Text color");
-		obs_properties_add_int_slider(look, "outline", "Outline (px)", 0, 12, 1);
-		obs_properties_add_color(look, "outline_color", "Outline color");
-		obs_properties_add_bool(look, "shadow", "Shadow");
+		obs_properties_add_color(look, "text_color", "Text Color");
+		obs_properties_add_int_slider(look, "outline", "Text Outline (px)", 0, 12, 1);
+		obs_properties_add_color(look, "outline_color", "Outline Color");
+		obs_properties_add_bool(look, "shadow", "Drop Shadow");
 		obs_property_t *bg = obs_properties_add_list(look, "bg", "Background", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 		obs_property_list_add_string(bg, "None", "none");
-		obs_property_list_add_string(bg, "A box behind each message", "box");
-		obs_property_list_add_string(bg, "One panel behind them all", "panel");
-		obs_properties_add_color_alpha(look, "bg_color", "Background color");
-		obs_properties_add_int_slider(look, "radius", "Corner radius (px)", 0, 60, 1);
+		obs_property_list_add_string(bg, "Per Message", "box");
+		obs_property_list_add_string(bg, "Panel", "panel");
+		obs_properties_add_color_alpha(look, "bg_color", "Background Color");
+		obs_properties_add_int_slider(look, "radius", "Corner Radius (px)", 0, 60, 1);
 		obs_properties_add_int_slider(look, "padding", "Padding (px)", 0, 60, 1);
-		obs_properties_add_int_slider(look, "gap", "Space between messages (px)", 0, 60, 1);
-		obs_property_t *nc = obs_properties_add_list(look, "name_colors", "Names", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-		obs_property_list_add_string(nc, "Each chatter's own color", "twitch");
-		obs_property_list_add_string(nc, "One color", "one");
-		obs_properties_add_color(look, "name_color", "Name color");
-		obs_properties_add_bool(look, "readable", "Keep names readable");
-		obs_properties_add_bool(look, "name_line", "Name on its own line");
-		obs_properties_add_bool(look, "colon", "Colon after the name");
-		obs_properties_add_bool(look, "badges", "Badges");
-		obs_properties_add_bool(look, "pronouns", "Pronouns (pronouns.alejo.io)");
-		obs_properties_add_bool(look, "roles", "Mark the broadcaster, mods and VIPs");
-		obs_properties_add_color(look, "role_color", "Mark color");
-		obs_properties_add_bool(look, "mentions", "Messages that name you stand out");
-		obs_properties_add_color(look, "mention_color", "Mention color");
-		obs_properties_add_bool(look, "highlights", "Channel-point highlights stand out");
-		obs_properties_add_bool(look, "first", "\"First chat\" label");
-		obs_properties_add_bool(look, "replies", "Show what a reply answers");
-		obs_properties_add_bool(look, "me_color", "/me in the chatter's color");
-		obs_properties_add_bool(look, "emotes_7tv", "7TV emotes");
-		obs_properties_add_bool(look, "emotes_bttv", "BTTV emotes");
-		obs_properties_add_bool(look, "emotes_ffz", "FFZ emotes");
-		obs_property_t *es = obs_properties_add_int_slider(look, "emote_scale", "Emote size", 50, 300, 5);
+		obs_properties_add_int_slider(look, "gap", "Message Spacing (px)", 0, 60, 1);
+		obs_property_t *nc = obs_properties_add_list(look, "name_colors", "Name Colors", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+		obs_property_list_add_string(nc, "Platform Colors", "twitch");
+		obs_property_list_add_string(nc, "Single Color", "one");
+		obs_properties_add_color(look, "name_color", "Name Color");
+		obs_properties_add_bool(look, "readable", "Brighten Dark Names");
+		obs_properties_add_bool(look, "name_line", "Name on Separate Line");
+		obs_properties_add_bool(look, "colon", "Colon After Name");
+		obs_properties_add_bool(look, "badges", "Show Badges");
+		obs_properties_add_bool(look, "pronouns", "Show Pronouns (alejo.io)");
+		obs_properties_add_bool(look, "roles", "Mark Broadcaster, Mods & VIPs");
+		obs_properties_add_color(look, "role_color", "Mark Color");
+		obs_properties_add_bool(look, "mentions", "Highlight Mentions");
+		obs_properties_add_color(look, "mention_color", "Mention Color");
+		obs_properties_add_bool(look, "highlights", "Highlight Channel Point Messages");
+		obs_properties_add_bool(look, "first", "\"First Chat\" Label");
+		obs_properties_add_bool(look, "replies", "Show Reply Context");
+		obs_properties_add_bool(look, "me_color", "Color /me Messages");
+		obs_properties_add_bool(look, "emotes_7tv", "7TV Emotes");
+		obs_properties_add_bool(look, "emotes_bttv", "BTTV Emotes");
+		obs_properties_add_bool(look, "emotes_ffz", "FFZ Emotes");
+		obs_property_t *es = obs_properties_add_int_slider(look, "emote_scale", "Emote Size", 50, 300, 5);
 		obs_property_int_set_suffix(es, " %");
-		obs_properties_add_bool(look, "big_emotes", "Bigger emotes when a message is only emotes");
-		obs_properties_add_group(p, "look_group", "Its own look", OBS_GROUP_NORMAL, look);
+		obs_properties_add_bool(look, "big_emotes", "Enlarge Emote-Only Messages");
+		obs_properties_add_group(p, "look_group", "Custom Style", OBS_GROUP_NORMAL, look);
 
 		obs_properties_t *what = obs_properties_create();
-		obs_properties_add_int_slider(what, "max", "Messages on screen", 1, 100, 1);
-		obs_property_t *fd = obs_properties_add_int(what, "fade", "Fade out after (0 = never)", 0, 3600, 5);
+		obs_properties_add_int_slider(what, "max", "Max Messages", 1, 100, 1);
+		obs_property_t *fd = obs_properties_add_int(what, "fade", "Fade Out After (0 = never)", 0, 3600, 5);
 		obs_property_int_set_suffix(fd, " s");
-		obs_property_t *od = obs_properties_add_list(what, "order", "Newest", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-		obs_property_list_add_string(od, "At the bottom", "up");
-		obs_property_list_add_string(od, "At the top", "down");
-		obs_property_t *al = obs_properties_add_list(what, "align", "Side", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+		obs_property_t *od = obs_properties_add_list(what, "order", "Message Order", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+		obs_property_list_add_string(od, "Newest at Bottom", "up");
+		obs_property_list_add_string(od, "Newest at Top", "down");
+		obs_property_t *al = obs_properties_add_list(what, "align", "Alignment", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 		obs_property_list_add_string(al, "Left", "left");
 		obs_property_list_add_string(al, "Right", "right");
-		obs_property_t *an = obs_properties_add_list(what, "anim", "New messages", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-		obs_property_list_add_string(an, "Slide in", "slide");
-		obs_property_list_add_string(an, "Fade in", "fade");
-		obs_property_list_add_string(an, "Pop in", "pop");
-		obs_property_list_add_string(an, "Just appear", "none");
-		obs_properties_add_bool(what, "history", "Show the last messages when it starts");
-		obs_properties_add_text(what, "hide_users", "Hide these chatters, every platform (comma separated)", OBS_TEXT_DEFAULT);
-		obs_properties_add_text(what, "hide_twitch", "Hide on Twitch only", OBS_TEXT_DEFAULT);
-		obs_properties_add_text(what, "hide_kick", "Hide on Kick only", OBS_TEXT_DEFAULT);
-		obs_properties_add_text(what, "hide_youtube", "Hide on YouTube only", OBS_TEXT_DEFAULT);
-		obs_properties_add_bool(what, "hide_commands", "Hide !commands");
-		obs_properties_add_bool(what, "hide_links", "Hide messages with links");
-		obs_properties_add_text(what, "words", "Words (comma separated)", OBS_TEXT_DEFAULT);
-		obs_property_t *wm = obs_properties_add_list(what, "words_mode", "Those words", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-		obs_property_list_add_string(wm, "Hide the message", "hide");
-		obs_property_list_add_string(wm, "Turn into ***", "mask");
-		obs_property_t *ah = obs_properties_add_bool(what, "automod_hold", "Wait for Auto mod (OBSPETS)");
-		obs_property_set_long_description(ah, "A new message waits, unseen, until OBSPETS' Auto mod has checked it, so what it "
-						      "deletes never shows. Only on the channel you're signed in to.");
-		obs_property_t *ac = obs_properties_add_bool(what, "activity", "Stream activity in the chat");
-		obs_property_set_long_description(ac, "Follows, subs, raids, cheers and the rest, each a line of its own among the messages.");
-		obs_property_t *ak = obs_properties_add_text(what, "activity_kinds", "Which activity (comma separated)", OBS_TEXT_DEFAULT);
+		obs_property_t *an = obs_properties_add_list(what, "anim", "Entry Animation", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+		obs_property_list_add_string(an, "Slide In", "slide");
+		obs_property_list_add_string(an, "Fade In", "fade");
+		obs_property_list_add_string(an, "Pop In", "pop");
+		obs_property_list_add_string(an, "None", "none");
+		obs_properties_add_bool(what, "history", "Load Recent History on Start");
+		obs_properties_add_text(what, "hide_users", "Hide Users (All Platforms, comma-separated)", OBS_TEXT_DEFAULT);
+		obs_properties_add_text(what, "hide_twitch", "Hide on Twitch", OBS_TEXT_DEFAULT);
+		obs_properties_add_text(what, "hide_kick", "Hide on Kick", OBS_TEXT_DEFAULT);
+		obs_properties_add_text(what, "hide_youtube", "Hide on YouTube", OBS_TEXT_DEFAULT);
+		obs_properties_add_bool(what, "hide_commands", "Hide !Commands");
+		obs_properties_add_bool(what, "hide_links", "Hide Messages with Links");
+		obs_properties_add_text(what, "words", "Blocked Words (comma-separated)", OBS_TEXT_DEFAULT);
+		obs_property_t *wm = obs_properties_add_list(what, "words_mode", "Blocked Word Action", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+		obs_property_list_add_string(wm, "Hide Message", "hide");
+		obs_property_list_add_string(wm, "Replace with ***", "mask");
+		obs_property_t *ah = obs_properties_add_bool(what, "automod_hold", "Hold Messages for OBSPETS Auto Mod");
+		obs_property_set_long_description(ah, "Delay new messages until OBSPETS Auto Mod checks them, so deleted spam never "
+						      "appears. Applies to your signed-in channel.");
+		obs_property_t *ac = obs_properties_add_bool(what, "activity", "Show Stream Activity in Chat");
+		obs_property_set_long_description(ac, "Show follows, subs, raids, cheers, and other stream events inline.");
+		obs_property_t *ak = obs_properties_add_text(what, "activity_kinds", "Included Events (comma-separated)", OBS_TEXT_DEFAULT);
 		obs_property_set_long_description(ak, "Any of: follow, sub, resub, gift, bomb, raid, bits, kicks, host, redeem, unlock, "
 						      "hype, power, charity, tip, shoutout, streak, ad");
-		obs_properties_add_group(p, "what_group", "What it shows (its own)", OBS_GROUP_NORMAL, what);
+		obs_properties_add_group(p, "what_group", "Display & Filters", OBS_GROUP_NORMAL, what);
 
 		auto vis = [](obs_properties_t *pp, obs_property_t *, obs_data_t *s) {
 			bool own = !obs_data_get_bool(s, "follow");

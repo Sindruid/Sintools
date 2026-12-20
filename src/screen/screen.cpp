@@ -733,7 +733,7 @@ public:
 		serial++;
 		disarm();
 		warns->hide();
-		QString pf = tg.platform == "kick" ? "Kick" : tg.platform == "youtube" ? "YouTube" : tg.platform == "test" ? "made-up chat" : "Twitch";
+		QString pf = tg.platform == "kick" ? "Kick" : tg.platform == "youtube" ? "YouTube" : tg.platform == "test" ? "test chat" : "Twitch";
 		who->setText((tg.name.isEmpty() ? tg.login : tg.name) + "  ·  " + pf);
 		QString q = tg.text.simplified();
 		quote->setText(q.size() > 140 ? q.left(139) + "…" : q);
@@ -1067,7 +1067,7 @@ public:
 				 err);
 		else if (now != was && now == "failed")
 			st::warn("screen overlay: Windows wouldn't keep it out of captures (error %lu), so it's see-through "
-				 "until it does (or untick Hide it from your stream)",
+				 "until it does (or disable Hide from Capture)",
 				 err);
 		else if (now != was && was == "failed" && now == "hidden")
 			st::info("screen overlay: left out of captures now");
@@ -1169,7 +1169,7 @@ protected:
 			p.setPen(QColor(240, 232, 220));
 			QRect tr = rect().adjusted(12, 10, -12, -10);
 			p.drawText(tr, Qt::AlignTop | Qt::AlignHCenter | Qt::TextWordWrap,
-				   "Screen overlay\nDrag to move, drag the corner to scale.\nRight-click when it's in place.");
+				   "Custom Overlay Window\nDrag to move, drag the corner to scale.\nRight-click when it's in place.");
 		}
 		if (!frame.isNull()) {
 			// Fitted, centred. A new size shows here at once, but the frame drawn at that size comes
@@ -1244,22 +1244,22 @@ protected:
 		QMenu m(this);
 		m.setWindowFlag(Qt::NoDropShadowWindowHint); // (Windows draws the shadow as a window of its own)
 		hide_from_capture(&m);
-		m.addAction("Lock it here", [] { scr::set_locked(true); });
-		QAction *hide = m.addAction("Hide it from your stream", [](bool on) { scr::set_hide(on); });
+		m.addAction("Lock Position", [] { scr::set_locked(true); });
+		QAction *hide = m.addAction("Hide from Capture", [](bool on) { scr::set_hide(on); });
 		hide->setCheckable(true);
 		hide->setChecked(g_cfg.hide);
 		if (g_cfg.show == "chat") {
-			QAction *test = m.addAction("Made-up chat (to place it)", [](bool on) { src_set("test", on); });
+			QAction *test = m.addAction("Show Test Messages", [](bool on) { src_set("test", on); });
 			test->setCheckable(true);
 			test->setChecked(src_bool("test", false));
 		}
-		QAction *look = m.addAction(g_cfg.show == "url" ? "The page's settings…"
-					    : g_cfg.show == "source" ? "The source's settings…"
-								     : "Edit its look…",
+		QAction *look = m.addAction(g_cfg.show == "url" ? "Page Settings…"
+					    : g_cfg.show == "source" ? "Source Settings…"
+								     : "Edit Style…",
 					    [] { scr::action("look"); });
 		look->setEnabled(shown() != nullptr);
 		m.addSeparator();
-		m.addAction("Close the screen overlay", [] { scr::set_on(false); });
+		m.addAction("Close Overlay Window", [] { scr::set_on(false); });
 		m.exec(e->globalPos());
 	}
 
@@ -1711,14 +1711,14 @@ void load()
 {
 	read_settings();
 	g_hk_toggle = obs_hotkey_register_frontend(
-		"sintools.screen_overlay.toggle", "Sintools: show or hide the screen overlay",
+		"sintools.screen_overlay.toggle", "Sintools: show or hide the Custom Overlay Window",
 		[](void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) { on_hotkey(toggle_ui, pressed); }, nullptr);
 	g_hk_move = obs_hotkey_register_frontend(
-		"sintools.screen_overlay.move", "Sintools: move or resize the screen overlay (press again to lock it)",
+		"sintools.screen_overlay.move", "Sintools: move or resize the Custom Overlay Window (press again to lock it)",
 		[](void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) { on_hotkey(move_ui, pressed); }, nullptr);
 	g_hk_mod = obs_hotkey_register_frontend(
 		"sintools.screen_overlay.moderate",
-		"Sintools: moderate from the screen overlay (click a message; press again to stop)",
+		"Sintools: moderate from the Custom Overlay Window (click a message; press again to stop)",
 		[](void *, obs_hotkey_id, obs_hotkey_t *, bool pressed) { on_hotkey(moderate_ui, pressed); }, nullptr);
 	if (g_hk_toggle_data)
 		obs_hotkey_load(g_hk_toggle, g_hk_toggle_data);

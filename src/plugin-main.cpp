@@ -22,7 +22,8 @@ not, see <https://www.gnu.org/licenses/>
 //  - Ads (ads/): Twitch's next scheduled ad, Run Ad and Snooze; Kick's ad breaks;
 //  - Activity (activity/): follows, subs, gifts, raids, cheers and the rest, in a list of their own;
 //  - the sources Sintools Chat and Sintools Alerts (overlay/): chat and alerts on stream;
-//  - Sintools Hex Backdrop and the Hex Wave transition (hex/): the Onyx hex menu handoff.
+//  - Backgrounds & Transitions (themes/, hex/): Sintools Hex Backdrop and the Hex Wave transition,
+//    the menu scenes they make, Sintools Ink Reveal and the Sintools Countdown.
 //  - Share window (share/): what OBS shows, with the stream's sound, in a window of its own to share
 //    in Discord (its own small app, sintools-share.exe, so Discord hears only the share's sound).
 //  - Goals (goals/): goal bars that count Twitch, Kick and YouTube together (the Sintools Goal
@@ -40,6 +41,7 @@ not, see <https://www.gnu.org/licenses/>
 #include "goals/goals.hpp"
 #include "stats/stats.hpp"
 #include "hex/hex.hpp"
+#include "themes/themes.hpp"
 #include "multistream/dock.hpp"
 #include "multistream/targets.hpp"
 #include "net.hpp"
@@ -51,6 +53,7 @@ not, see <https://www.gnu.org/licenses/>
 #include "share/share.hpp"
 #include "streaminfo/dock.hpp"
 #include "streaminfo/service.hpp"
+#include "tts/tts.hpp"
 #include "updater.hpp"
 #include "util.hpp"
 #include "youtube/youtube.hpp"
@@ -115,6 +118,24 @@ static void on_event(enum obs_frontend_event ev, void *)
 			activity_dock->obs_ready(); // (after the overlays: it shares their sockets)
 		goals::loaded(); // (the same)
 		stats::loaded(); // (the same)
+		themes::loaded();
+		st::server::set_phase(st::server::Phase::Up); // (last: the settings page may ask for all of it now)
+		break;
+	// The settings API waits while another scene collection loads (it shows that collection's sources).
+	// OBS's own first load counts as starting, not as a switch.
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+		if (m.frontend_ready)
+			st::server::set_phase(st::server::Phase::Switching);
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		if (m.frontend_ready) {
+			st::server::set_phase(st::server::Phase::Up);
+			themes::collection_changed();
+		}
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
+		if (m.frontend_ready)
+			themes::scene_changed();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
 		// OBS has set its stream encoders up by now, so every destination shares them.
@@ -126,6 +147,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 			activity_dock->stream_started();
 		goals::stream_started();
 		stats::stream_started();
+		themes::stream_started();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
 		// Only a deliberate Stop gets here (libobs signals "stopping" from obs_output_stop alone).
@@ -164,6 +186,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 					   ev == OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTING);
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		st::server::set_phase(st::server::Phase::Closing); // (first: the page stops asking for what goes away)
 		if (ads_dock)
 			ads_dock->shutdown();
 		ads_dock = nullptr;
@@ -176,6 +199,7 @@ static void on_event(enum obs_frontend_event ev, void *)
 		goals::release_preview();
 		goals::exit(); // (before the overlays' sockets stop)
 		stats::exit(); // (the same)
+		themes::exit();
 		yt::stop(); // (before the sign-in's worker: it may be waiting on it for a token)
 		scr::exit(); // (before the chat engine stops: it frees its Sintools Chat)
 		share::exit();
@@ -273,8 +297,11 @@ bool obs_module_load(void)
 	// Sintools Chat and Sintools Alerts: the on-stream sources (overlay/)
 	ov::register_sources();
 
-	// Sintools Hex Backdrop and the Hex Wave transition: the Onyx hex handoff (hex/)
+	// Backgrounds & Transitions: Sintools Hex Backdrop and the Hex Wave transition (hex/), the Ink
+	// Reveal and Countdown filters and what the settings page sets up (themes/)
+	themes::load(); // (first: the hex sources' defaults read its look)
 	hex::register_sources();
+	themes::register_sources();
 
 	// Sintools Direct Mic: the mic from AudioCleaner without a virtual cable (directmic/)
 	dm::register_source();
@@ -319,14 +346,18 @@ bool obs_module_load(void)
 	// Stream stats: the Sintools Stats source and the window on your screen (stats/)
 	stats::load();
 
+	// AI voices for alerts' text-to-speech, downloaded from the settings page (tts/)
+	tts::load();
+
 	st::updater_start();
 	obs_frontend_add_event_callback(on_event, nullptr);
 	obs_frontend_add_tools_menu_item(MENU, [](void *) { st::open_settings(); }, nullptr);
 	// The Screen overlay's switch, where people look for it (ticked while it's on)
-	scr::set_menu_action(obs_frontend_add_tools_menu_qaction("Sintools: Screen overlay"));
-	share::set_menu_action(obs_frontend_add_tools_menu_qaction("Sintools: Share window"));
-	// The page server runs from the start when Screen chat is on (its link must work without the
-	// settings page) or while developing the pages (SINTOOLS_PAGES).
+	scr::set_menu_action(obs_frontend_add_tools_menu_qaction("Sintools: Custom Overlay Window"));
+	share::set_menu_action(obs_frontend_add_tools_menu_qaction("Sintools: Share Window"));
+	// The page server runs from the start once the settings page has been used on this PC (so a page
+	// left open reconnects after OBS restarts), when Screen chat is on (its link must work without the
+	// settings page), or while developing the pages (SINTOOLS_PAGES).
 	st::server::start_if_wanted();
 	st::info("loaded (version %s), signed in to:%s%s%s; %zu Multistream destination(s)", PLUGIN_VERSION,
 		 s.signed_in(si::TWITCH) ? " Twitch" : "", s.signed_in(si::KICK) ? " Kick" : "",
@@ -354,6 +385,8 @@ void obs_module_unload(void)
 	dm::unload();
 	goals::unload();
 	stats::unload();
+	tts::unload();
+	themes::unload();
 	ov::unload();
 	st::chat_unload(); // (after the sign-in's worker: a Chat+ thread may be waiting on it for a token)
 	ms::Manager::get().shutdown();

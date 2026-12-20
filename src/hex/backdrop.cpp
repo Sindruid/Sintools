@@ -9,6 +9,9 @@
 // shows. Its clock is OBS's frame time (hex.hpp), shared with the Hex Wave transition.
 #include "hex.hpp"
 
+#include "settings.hpp"
+#include "themes/themes.hpp"
+
 #include <graphics/vec2.h>
 #include <graphics/vec3.h>
 #include <graphics/vec4.h>
@@ -565,8 +568,9 @@ void defaults(obs_data_t *s)
 {
 	obs_video_info ovi;
 	bool have = obs_get_video_info(&ovi);
-	obs_data_set_default_string(s, "palette", "onyx");
-	obs_data_set_default_bool(s, "grain", true);
+	const themes::Look lk = themes::look(); // (what the settings page set)
+	obs_data_set_default_string(s, "palette", lk.palette.c_str());
+	obs_data_set_default_bool(s, "grain", lk.grain);
 	obs_data_set_default_int(s, "width", have ? ovi.base_width : 1920);
 	obs_data_set_default_int(s, "height", have ? ovi.base_height : 1080);
 }
@@ -574,6 +578,10 @@ void defaults(obs_data_t *s)
 obs_properties_t *properties(void *)
 {
 	obs_properties_t *p = obs_properties_create();
+	obs_properties_add_button(p, "page", "Backgrounds & Transitions settings", [](obs_properties_t *, obs_property_t *, void *) {
+		st::open_settings("themes");
+		return false;
+	});
 	obs_property_t *pal = obs_properties_add_list(p, "palette", "Palette", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(pal, "Onyx (teal, blue, violet)", "onyx");
 	obs_property_list_add_string(pal, "Crimson (black and red)", "crimson");
@@ -581,8 +589,9 @@ obs_properties_t *properties(void *)
 	obs_properties_add_int(p, "width", "Width", 16, 8192, 1);
 	obs_properties_add_int(p, "height", "Height", 16, 8192, 1);
 	obs_properties_add_text(p, "about",
-				"The Onyx hex menu backdrop, drawn natively. Pair it with the Hex Wave transition, which "
-				"turns any scene holding this source into a menu scene.",
+				"An animated hex backdrop. With the Hex Wave transition, a scene holding it is a menu scene: "
+				"hex cells cover the change into it and spin away out of it, and everything stacked above "
+				"the backdrop fades (or inks) out and in.",
 				OBS_TEXT_INFO);
 	return p;
 }

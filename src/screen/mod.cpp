@@ -75,7 +75,7 @@ void page_room(int pf, const QString &login, const QString &kick_user,
 	       std::function<void(const QString &room, const QString &err)> fn)
 {
 	if (login.isEmpty())
-		return fn({}, pf == cp::KK ? "Screen chat shows no Kick chat." : "Screen chat shows no Twitch chat.");
+		return fn({}, pf == cp::KK ? "The External Chat URL shows no Kick chat." : "The External Chat URL shows no Twitch chat.");
 	if (pf == cp::KK) {
 		if (kick_user.isEmpty() || kick_user == "0")
 			return fn({}, "Couldn't find that Kick channel. Try again in a minute.");
@@ -141,7 +141,7 @@ void run(const Target &t, const QString &what, int seconds, const QString &reaso
 	if (!no.isEmpty())
 		return done(no, {});
 	if (what == "pop" && t.platform == "test")
-		return done({}, "Their viewer card would open in your browser (made-up chat)");
+		return done({}, "Their viewer card would open in your browser (test chat)");
 	if (what == "pop") {
 		// Kick has no viewer card page: theirs is their channel page. Twitch's needs the channel's
 		// login (the one the chat shows, else the signed-in one).
@@ -166,7 +166,7 @@ void run(const Target &t, const QString &what, int seconds, const QString &reaso
 	if (what == "warn" && reason.trimmed().isEmpty())
 		return done("A warning needs a reason.", {});
 	if (t.platform == "test")
-		return done({}, said + " (made-up chat: nothing was sent)");
+		return done({}, said + " (test chat: nothing was sent)");
 	if (closing)
 		return done("OBS is closing.", {}); // (no new Api once exit() dropped them)
 	const int pf = t.platform == "kick" ? cp::KK : cp::TW;

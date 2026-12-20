@@ -41,13 +41,17 @@
 	};
 
 	let restarted = false;   // OBS stopped answering, and answers again: wait for it to be ready, then reload
+	let bootSeen = '';       // the OBS run this page was loaded from (its "boot"): another one means OBS
+	                         // restarted, even if no poll saw it gone (a hidden tab's timers sleep)
 
 	async function poll(first = false) {
 		clearTimeout(timer);
 		try {
 			const s = await call(first ? { check: '1' } : {});
 			const prev = st;
-			if (gone) restarted = true;
+			const newRun = !!(bootSeen && s.boot && s.boot !== bootSeen);
+			if (!bootSeen) bootSeen = s.boot || '';
+			if (gone || newRun) restarted = true;
 			gone = 0;
 			waitedTooLong = false;
 			st = s;
@@ -154,11 +158,11 @@
 		const s = st;
 		let show = false, cls = 'upd-card', label = '', sub = '';
 		if ((gone || restarted || reloadWaiting) && (mine || store.get())) {
-			show = true; cls += ' busy'; label = 'Updating Sintools'; sub = reloadWaiting ? 'Reload to finish' : 'OBS restarts';
+			show = true; cls += ' busy'; label = 'Updating Sintools'; sub = reloadWaiting ? 'Reload to finish' : 'Restarting OBS';
 		} else if (gone) {
 			// (after a while: OBS may be on another address now, which only OBS can give out)
-			show = true; cls += ' warn'; label = "Can't reach OBS";
-			sub = Date.now() - gone > 20000 ? 'Open it again from OBS: Tools → Sintools: Settings' : 'Reconnecting';
+			show = true; cls += ' warn'; label = 'Cannot reach OBS';
+			sub = Date.now() - gone > 20000 ? 'Reopen from OBS: Tools → Sintools: Settings' : 'Reconnecting…';
 		} else if (s && busy(s.phase)) {
 			show = true; cls += ' busy'; label = 'Updating Sintools'; sub = phaseShort(s);
 		} else if (s && s.available) {
@@ -167,15 +171,15 @@
 		card.hidden = !show;
 		if (!show) return;
 		card.className = cls;
-		card.title = s && s.available ? `Sintools ${s.latest} is out (you have ${s.current}). Click to update.` : label;
+		card.title = s && s.available ? `Update Sintools from ${s.current} to ${s.latest}` : label;
 		card.replaceChildren(el('span', { class: 'upd-dot' }), el('span', { class: 'upd-card-label', text: label }), sub ? el('span', { class: 'upd-card-sub', text: sub }) : null);
 	}
 
 	function phaseShort(s) {
 		if (s.phase === 'downloading') return `Downloading ${Math.round((s.progress || 0) * 100)}%`;
-		if (s.phase === 'verifying') return 'Checking the download';
-		if (s.phase === 'permission') return 'Waiting for Windows';
-		if (s.phase === 'closing') return 'OBS is closing';
+		if (s.phase === 'verifying') return 'Verifying download';
+		if (s.phase === 'permission') return 'Waiting for permission';
+		if (s.phase === 'closing') return 'Closing OBS';
 		return '';
 	}
 
@@ -209,7 +213,7 @@
 			if (hooks().beforeUpdate) await hooks().beforeUpdate();
 		} catch (e) {
 			starting = false;
-			startError = `Couldn't save your changes first (${e.message || e}), so nothing was updated.`;
+			startError = `Update cancelled: changes not saved (${e.message || e}).`;
 			render();
 			return;
 		}
@@ -227,11 +231,11 @@
 	}
 
 	const STEPS = [
-		['download', 'Download the update'],
-		['permission', 'Windows asks for permission'],
-		['closing', 'OBS closes'],
-		['install', 'Sintools updates and OBS opens again'],
-		['back', 'This page reconnects'],
+		['download', 'Download update'],
+		['permission', 'Approve Windows prompt'],
+		['closing', 'Close OBS'],
+		['install', 'Install Sintools and restart OBS'],
+		['back', 'Reconnect to OBS'],
 	];
 
 	function stepIndex(s) {
@@ -281,48 +285,58 @@
 			);
 			if (gone && Date.now() - gone > 180000 && !waitedTooLong) waitedTooLong = true;
 			if (waitedTooLong) {
-				dlg.append(el('div', { class: 'upd-note warn', text: "OBS hasn't come back yet. If it didn't open, open it yourself. This page reconnects as soon as it's running (or open Settings again from OBS's Tools menu)." }));
+				dlg.append(el('div', { class: 'upd-note warn', text: 'OBS hasn\'t restarted. Start it manually; this page reconnects when it\'s running.' }));
 			}
 			if (reloadWaiting) {
 				dlg.append(el('div', { class: 'upd-actions' },
-					el('span', { class: 'upd-grow muted', text: 'OBS is back. Reload to use the new version.' }),
+					el('span', { class: 'upd-grow muted', text: 'OBS restarted. Reload to use the new version.' }),
 					el('button', { type: 'button', class: 'primary', text: 'Reload', onclick: () => location.reload() })));
 			}
 		} else if (s.phase === 'error' || startError) {
 			dlg.append(
-				el('h2', { id: 'updTitle', text: "Sintools didn't update" }),
-				el('p', { class: 'upd-sub', text: startError || s.error || 'Something went wrong.' }),
+				el('h2', { id: 'updTitle', text: 'Sintools update failed' }),
+				el('p', { class: 'upd-sub', text: startError || s.error || 'Unknown error.' }),
+			);
+			const why = s.available ? s.blocked || '' : '';
+			if (why) dlg.append(el('div', { class: 'upd-note warn', text: why }));
+			dlg.append(
 				el('div', { class: 'upd-actions' },
 					el('button', { type: 'button', text: 'Close', onclick: hide }),
-					s.available ? el('button', { type: 'button', class: 'primary', text: 'Try again', disabled: !!s.blocked || starting, onclick: start }) : null),
+					s.available ? el('button', { type: 'button', class: 'primary', text: 'Try Again', disabled: !!s.blocked || starting, onclick: start }) : null),
 			);
 		} else if (s.available) {
 			dlg.append(el('h2', { id: 'updTitle', text: `Update Sintools to ${s.latest}?` }));
 			if (s.manual) {
 				dlg.append(
-					el('p', { class: 'upd-sub', text: `You have ${s.current}. This copy of Sintools was installed by hand, so it can't update itself. Get the new installer, close OBS, and run it.` }),
+					el('p', { class: 'upd-sub', text: `Current version: ${s.current}. Manually installed copies cannot auto-update. Download the installer from sindruid.com, close OBS, and run it.` }),
 					el('div', { class: 'upd-actions' },
-						el('button', { type: 'button', text: 'Not now', onclick: hide }),
-						s.page_url ? el('a', { class: 'btn primary upd-link', href: s.page_url, target: '_blank', rel: 'noopener', text: 'Open the download page' }) : null),
+						el('button', { type: 'button', text: 'Cancel', onclick: hide }),
+						s.page_url ? el('a', { class: 'btn primary upd-link', href: s.page_url, target: '_blank', rel: 'noopener', text: 'Open Download Page' }) : null),
 				);
 			} else {
 				dlg.append(
-					el('p', { class: 'upd-sub', text: `You have ${s.current}. OBS closes, Sintools updates, and OBS opens again by itself, in about half a minute. Your scenes, docks and settings stay as they are.` }),
+					el('p', { class: 'upd-sub', text: `Current version: ${s.current}. OBS closes, the update installs, and OBS restarts (about 30 seconds). Scenes, docks, and settings are kept.` }),
 					el('ul', { class: 'upd-list' },
-						el('li', { text: 'Windows asks for permission first: click Yes.' }),
-						el('li', { text: `The download is ${s.bytes ? (s.bytes / 1048576).toFixed(1) + ' MB' : 'small'}, from sindruid.com, and checked before it runs.` })),
+						el('li', { text: 'Click Yes in the Windows prompt.' }),
+						el('li', { text: s.bytes ? `${(s.bytes / 1048576).toFixed(1)} MB download from sindruid.com.` : 'Downloads from sindruid.com.' })),
 				);
 				const why = s.blocked || '';
 				if (why) dlg.append(el('div', { class: 'upd-note warn', text: why }));
 				dlg.append(el('div', { class: 'upd-actions' },
 					s.page_url ? el('a', { class: 'upd-grow upd-small', href: s.page_url, target: '_blank', rel: 'noopener', text: 'Sintools on sindruid.com ↗' }) : el('span', { class: 'upd-grow' }),
-					el('button', { type: 'button', text: 'Not now', onclick: hide }),
-					el('button', { type: 'button', class: 'primary', text: starting ? 'Starting…' : 'Update and restart OBS', disabled: !!why || starting, onclick: start })));
+					el('button', { type: 'button', text: 'Cancel', onclick: hide }),
+					el('button', { type: 'button', class: 'primary', text: starting ? 'Starting…' : 'Update & Restart OBS', disabled: !!why || starting, onclick: start })));
 			}
+		} else if (!s.checked) {
+			dlg.append(
+				el('h2', { id: 'updTitle', text: 'Checking for updates…' }),
+				el('p', { class: 'upd-sub', text: `${s.current ? `Version ${s.current}. ` : ''}No answer from sindruid.com yet.` }),
+				el('div', { class: 'upd-actions' }, el('button', { type: 'button', text: 'Close', onclick: hide })),
+			);
 		} else {
 			dlg.append(
 				el('h2', { id: 'updTitle', text: 'Sintools is up to date' }),
-				el('p', { class: 'upd-sub', text: `You have ${s.current || 'the newest version'}.` }),
+				el('p', { class: 'upd-sub', text: s.current ? `Version ${s.current}.` : '' }),
 				el('div', { class: 'upd-actions' }, el('button', { type: 'button', text: 'Close', onclick: hide })),
 			);
 		}
@@ -334,18 +348,18 @@
 			const pct = s.phase === 'verifying' ? 100 : Math.round((s.progress || 0) * 100);
 			return el('div', { class: 'upd-detail' },
 				el('div', { class: 'upd-bar' }, el('i', { style: `width:${pct}%` })),
-				el('span', { class: 'muted upd-pct', text: s.phase === 'verifying' ? 'Checking the download…' : `${pct}%` }));
+				el('span', { class: 'muted upd-pct', text: s.phase === 'verifying' ? 'Verifying download…' : `${pct}%` }));
 		}
 		if (id === 'permission') {
-			return el('div', { class: 'upd-detail muted', text: 'Click Yes in the Windows prompt. Not seeing it? Look for a flashing shield in the taskbar.' });
+			return el('div', { class: 'upd-detail muted', text: 'Click Yes in the Windows prompt. If you don\'t see it, check the taskbar.' });
 		}
 		if (id === 'closing') {
-			return el('div', { class: 'upd-detail muted', text: s.hint || 'OBS saves your scenes and closes.' });
+			return el('div', { class: 'upd-detail muted', text: s.hint || 'Saving scenes and closing OBS…' });
 		}
 		if (id === 'install') {
-			return el('div', { class: 'upd-detail muted', text: 'This usually takes 10 to 30 seconds.' });
+			return el('div', { class: 'upd-detail muted', text: 'Usually takes 10–30 seconds.' });
 		}
-		return el('div', { class: 'upd-detail muted', text: 'OBS is starting…' });
+		return el('div', { class: 'upd-detail muted', text: 'Waiting for OBS to start…' });
 	}
 
 	// ------------------------------------------------------------ after a restart
@@ -355,11 +369,10 @@
 		if (!target) return;
 		store.set('');
 		if (s.updated_from) {
-			note(`Sintools is updated to ${s.current}.`, 'ok');
+			note(`Sintools updated to ${s.current}.`, 'ok');
 		} else if (s.failed_to) {
 			st = s;
-			startError = `The update to ${s.failed_to} didn't install, so this is still Sintools ${s.current}. ` +
-				'Try again, or download the installer from sindruid.com.';
+			startError = `Update to ${s.failed_to} failed; still on ${s.current}. Try again or download the installer from sindruid.com.`;
 			show();
 		}
 	}
@@ -436,6 +449,7 @@
 		try {
 			const s = await call({ check: '1' });
 			st = s;
+			bootSeen = s.boot || '';
 			afterReload(s);
 			if (busy(s.phase) && s.phase !== 'downloading' && s.phase !== 'verifying') {
 				mine = true;
@@ -444,13 +458,22 @@
 			}
 			render();
 		} catch {
-			/* the page itself says when OBS can't be reached */
+			// (the page itself says when OBS can't be reached) OBS isn't there yet, or any more: once
+			// it answers, reload, so the page loads what that OBS has
+			gone = Date.now();
 		}
 		schedule();
 		// a sindruid.com check that was due happens soon after the page opens
 		setTimeout(() => { if (!gone && st && !st.checked) poll(); }, 4000);
-		window.addEventListener('focus', () => { if (!busy(st?.phase) && !gone) poll(); });
+		// back to this tab: ask now (a hidden tab's timers may have slept through OBS restarting)
+		const now = () => { if (!document.hidden && !busy(st?.phase)) poll(); };
+		window.addEventListener('focus', now);
+		document.addEventListener('visibilitychange', now);
+		window.addEventListener('pageshow', (e) => { if (e.persisted) now(); });
 	}
+
+	// The page reached OBS again after it couldn't: ask now whether that's another OBS run (then reload).
+	window.SINTOOLS_UPDATE_RECHECK = () => { if (!busy(st?.phase)) poll(); };
 
 	// The footer's "Check for updates": asks sindruid.com now, then shows the dialog (newer or up to date).
 	window.SINTOOLS_CHECK_UPDATE = async () => {

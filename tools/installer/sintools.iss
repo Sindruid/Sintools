@@ -111,6 +111,8 @@ UninstalledAll=Sintools was removed.
 ; data\ is replaced whole; the settings are in OBS's plugin_config, untouched.
 Type: filesandordirs; Name: "{app}\data"
 Type: filesandordirs; Name: "{app}\bin"
+; tts\ (the AI voices' app and its DLLs) is replaced whole; the downloaded voices are in plugin_config.
+Type: filesandordirs; Name: "{app}\tts"
 ; The separate plugins Sintools replaces (built from the stream-tools repo): left in, they'd add
 ; their docks twice. Their settings move in by themselves (src/settings.cpp).
 Type: filesandordirs; Name: "{commonappdata}\obs-studio\plugins\streaminfo"

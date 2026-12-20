@@ -1,11 +1,4 @@
-// The settings page's Screen overlay section: Sintools' own click-through window over your game
-// (chat, a web page or an OBS source), which your stream can't see (src/screen/screen.cpp).
-//   GET  /settings/api/screenoverlay              its state
-//   POST /settings/api/screenoverlay  {...}       a patch: on, hideCapture, locked, moderating, opacity, fps, follow, test,
-//                                                 show (chat | url | source), url, source (a source's or scene's name),
-//                                                 hotkeys: {toggle|move|moderate: {key: "OBS_KEY_F8", control, alt, shift} | {clear: true}}
-//   POST /settings/api/screenoverlay?do=look      its look in OBS (the source's Properties)
-//   POST /settings/api/screenoverlay?do=center    back to the right of the main screen
+// Custom Overlay Window: click-through window over your game showing Chat, a URL, or any OBS source (src/screen/screen.cpp).
 'use strict';
 
 (() => {
@@ -14,7 +7,20 @@
 	if (!box) return;
 
 	let s = null;
-	let busy = false;
+	let committed = null; // the last state OBS confirmed (what a failed save goes back to)
+	let busy = 0;
+	let chain = Promise.resolve();
+	let savedTimer = null;
+	let toastTimer = null;
+
+	function saved(kind, text) {
+		const el = document.getElementById('saved');
+		if (!el) return;
+		clearTimeout(savedTimer);
+		el.className = 'saved ' + kind;
+		el.textContent = text;
+		if (kind === 'ok') savedTimer = setTimeout(() => el.classList.add('fade'), 1600);
+	}
 
 	async function api(body, action) {
 		const q = new URLSearchParams({ k: KEY, ...(action ? { do: action } : {}) });
@@ -30,88 +36,82 @@
 
 	box.innerHTML = `
 		<div class="set">
-			<div class="set-name">Show it</div>
+			<div class="set-name">Enable Custom Overlay</div>
 			<div class="set-hint" data-so="onHint"></div>
-			<div class="ctl"><label class="toggle" title="Screen overlay on or off"><input type="checkbox" data-so="on" aria-label="Screen overlay"><span class="toggle-track"></span></label></div>
+			<div class="ctl"><label class="toggle"><input type="checkbox" data-so="on" aria-label="Enable Custom Overlay"><span class="toggle-track"></span></label></div>
 		</div>
 		<div class="set">
-			<div class="set-name">Show or hide hotkey</div>
-			<div class="set-hint">Press once to show it, again to hide it.</div>
-			<div class="ctl"><button type="button" class="small hk" data-hk="toggle"></button><button type="button" class="small ghost" data-hk-clear="toggle" title="Remove the hotkey">Clear</button></div>
+			<div class="set-name">Content</div>
+			<div class="ctl"><span class="seg" data-so="show"><button type="button" data-v="chat">Stream Chat</button><button type="button" data-v="url">Web Page</button><button type="button" data-v="source">OBS Source</button></span></div>
 		</div>
-		<div class="set">
-			<div class="set-name">What it shows</div>
-			<div class="ctl"><span class="seg" data-so="show"><button type="button" data-v="chat">Chat</button><button type="button" data-v="url">A link</button><button type="button" data-v="source">An OBS source</button></span></div>
-		</div>
-		<div class="set" data-so="urlRow" hidden>
-			<div class="set-name">Link</div>
+		<div class="set wide" data-so="urlRow" hidden>
+			<div class="set-name">Page URL</div>
 			<div class="set-hint" data-so="urlHint"></div>
-			<div class="ctl"><input type="text" data-so="url" placeholder="https://..." aria-label="Link to show" spellcheck="false" autocomplete="off" style="min-width:260px"><button type="button" class="small primary" data-so="urlGo">Show it</button></div>
+			<div class="ctl"><input type="text" data-so="url" placeholder="https://..." aria-label="Page URL" spellcheck="false" autocomplete="off"><button type="button" class="small primary" data-so="urlGo">Load</button></div>
 		</div>
 		<div class="set" data-so="srcRow" hidden>
-			<div class="set-name">Source</div>
+			<div class="set-name">OBS Source</div>
 			<div class="set-hint" data-so="srcHint"></div>
-			<div class="ctl"><select data-so="source" aria-label="Source to show"></select></div>
+			<div class="ctl"><select data-so="source" aria-label="OBS Source"></select></div>
 		</div>
 		<div class="set">
-			<div class="set-name">Hide it from your stream</div>
-			<div class="set-hint" data-so="capHint"></div>
-			<div class="ctl"><label class="toggle" title="Left out of every capture"><input type="checkbox" data-so="hideCapture" aria-label="Hide it from your stream"><span class="toggle-track"></span></label></div>
-		</div>
-		<div class="set">
-			<div class="set-name">Place it</div>
-			<div class="set-hint">Drag to move, drag the corner to scale, right-click for more. Its chat's shape, size and scale: Chat look, <b>Size</b>.</div>
-			<div class="ctl"><button type="button" class="small primary" data-so="move">Move and scale</button><button type="button" class="small" data-so="center" title="Back to the right of your main screen">Reset place</button></div>
-		</div>
-		<div class="set">
-			<div class="set-name">Move and scale hotkey</div>
-			<div class="set-hint">Press once to unlock it, again to lock it.</div>
-			<div class="ctl"><button type="button" class="small hk" data-hk="move"></button><button type="button" class="small ghost" data-hk-clear="move" title="Remove the hotkey">Clear</button></div>
-		</div>
-		<div class="set" data-so="modRow">
-			<div class="set-name">Moderate from it</div>
-			<div class="set-hint">Click a message for the viewer card. Stops on <b>Done</b>, or after a minute idle.</div>
-			<div class="ctl"><button type="button" class="small" data-so="moderating">Moderate</button></div>
-		</div>
-		<div class="set" data-so="modHkRow">
-			<div class="set-name">Moderate hotkey</div>
-			<div class="set-hint">Press to start moderating, again to stop.</div>
-			<div class="ctl"><button type="button" class="small hk" data-hk="moderate"></button><button type="button" class="small ghost" data-hk-clear="moderate" title="Remove the hotkey">Clear</button></div>
-		</div>
-		<div class="set" data-so="testRow">
-			<div class="set-name">Made-up chat</div>
-			<div class="set-hint">Sample messages, for placing it.</div>
-			<div class="ctl"><label class="toggle"><input type="checkbox" data-so="test" aria-label="Made-up chat"><span class="toggle-track"></span></label></div>
+			<div class="set-name">Position &amp; Size</div>
+			<div class="ctl"><button type="button" class="small primary" data-so="move">Move &amp; Resize</button><button type="button" class="small" data-so="center">Reset Position</button></div>
 		</div>
 		<div class="set">
 			<div class="set-name">Opacity</div>
-			<div class="ctl slider"><input type="range" min="20" max="100" step="5" data-so="opacity" aria-label="Screen overlay opacity"><span class="value" data-so="opacityVal"></span></div>
+			<div class="ctl slider"><input type="range" min="20" max="100" step="5" data-so="opacity" aria-label="Opacity"><span class="value" data-so="opacityVal"></span></div>
 		</div>
 		<div class="set">
-			<div class="set-name">Frame rate</div>
-			<div class="set-hint">Lower is lighter on your PC.</div>
-			<div class="ctl"><select data-so="fps" aria-label="Screen overlay frame rate">${[60, 30, 20, 15, 10].map(f => `<option value="${f}">${f} fps</option>`).join('')}</select></div>
+			<div class="set-name">Frame Rate</div>
+			<div class="ctl"><select data-so="fps" aria-label="Frame Rate">${[60, 30, 20, 15, 10].map(f => `<option value="${f}">${f} fps</option>`).join('')}</select></div>
 		</div>
 		<div class="set" data-so="lookRow">
-			<div class="set-name">Its look</div>
+			<div class="set-name" data-so="lookLabel">Chat Style</div>
 			<div class="set-hint" data-so="lookHint"></div>
-			<div class="ctl"><span class="seg" data-so="follow"><button type="button" data-v="1">Same as on stream</button><button type="button" data-v="0">Its own</button></span><button type="button" class="small" data-so="look">Edit its look</button></div>
+			<div class="ctl"><span class="seg" data-so="follow"><button type="button" data-v="1">Match Stream</button><button type="button" data-v="0">Custom</button></span><button type="button" class="small" data-so="look">Edit Style</button></div>
+		</div>
+		<div class="set" data-so="modRow">
+			<div class="set-name">Moderation Mode</div>
+			<div class="ctl"><button type="button" class="small" data-so="moderating">Moderate</button></div>
+		</div>
+		<div class="set" data-so="testRow">
+			<div class="set-name">Show Test Messages</div>
+			<div class="ctl"><label class="toggle"><input type="checkbox" data-so="test" aria-label="Show Test Messages"><span class="toggle-track"></span></label></div>
+		</div>
+		<div class="set">
+			<div class="set-name">Hide from Capture</div>
+			<div class="set-hint" data-so="capHint"></div>
+			<div class="ctl"><label class="toggle"><input type="checkbox" data-so="hideCapture" aria-label="Hide from Capture"><span class="toggle-track"></span></label></div>
+		</div>
+		<div class="set-group">Hotkeys</div>
+		<div class="set">
+			<div class="set-name">Toggle Visibility Hotkey</div>
+			<div class="ctl"><button type="button" class="small hk" data-hk="toggle"></button><button type="button" class="small ghost" data-hk-clear="toggle" title="Clear hotkey">Clear</button></div>
+		</div>
+		<div class="set">
+			<div class="set-name">Move &amp; Resize Hotkey</div>
+			<div class="ctl"><button type="button" class="small hk" data-hk="move"></button><button type="button" class="small ghost" data-hk-clear="move" title="Clear hotkey">Clear</button></div>
+		</div>
+		<div class="set" data-so="modHkRow">
+			<div class="set-name">Moderation Hotkey</div>
+			<div class="ctl"><button type="button" class="small hk" data-hk="moderate"></button><button type="button" class="small ghost" data-hk-clear="moderate" title="Clear hotkey">Clear</button></div>
 		</div>`;
 
 	const el = k => box.querySelector(`[data-so="${k}"]`);
-	let liveOwn = []; // names of the chats on stream that don't use the shared look
-	let urlDirty = false; // typed in, not sent yet: the refresh leaves it alone
-	let srcList = '';     // the source list shown (redrawn only when it changes)
+	let liveOwn = [];
+	let urlDirty = false;
+	let srcList = '';
 
-	function sources() {
+	function sources(force) {
 		const sel = el('source');
 		const list = s.sources || [];
 		const key = JSON.stringify([list, s.source]);
-		if (key === srcList || document.activeElement === sel) return;
+		if (key === srcList || (!force && document.activeElement === sel)) return;
 		srcList = key;
 		sel.textContent = '';
 		const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); return o; };
-		opt('', 'Pick a source...');
+		opt('', 'Select source…');
 		const groups = [['Scenes', list.filter(x => x.scene)], ['Sources', list.filter(x => !x.scene)]];
 		for (const [label, xs] of groups) {
 			if (!xs.length) continue;
@@ -120,33 +120,38 @@
 			for (const x of xs) { const o = document.createElement('option'); o.value = x.name; o.textContent = x.name; g.append(o); }
 			sel.append(g);
 		}
-		if (s.source && !list.some(x => x.name === s.source)) opt(s.source, s.source + ' (not in OBS now)');
+		if (s.source && !list.some(x => x.name === s.source)) opt(s.source, s.source + ' (missing)');
 		sel.value = s.source || '';
 	}
 
-	function show() {
+	// force: also reset focused controls (a failed save, where the dropdown still has focus)
+	function show(force) {
 		if (!s) return;
 		const failed = s.capture === 'failed', black = s.capture === 'black';
 		el('on').checked = !!s.on;
 		el('onHint').textContent = !s.on ? ''
-			: s.moderating ? 'Moderating: click a message.'
+			: s.moderating ? 'Moderating: click messages to act.'
 			: s.locked ? ''
-			: 'Drag it into place, then click Done.';
+			: 'Unlocked: drag to move or resize, then click Done.';
 		el('hideCapture').checked = !!s.hideCapture;
 		el('capHint').textContent = failed
-			? `Windows wouldn't hide it from captures (error ${s.captureError || '?'}), so it's see-through until it does. Untick this to see it anyway (then your stream shows it too).`
-			: black ? 'This Windows is older than 10 (2004), so captures show a black box where it is.'
-			: s.hideCapture ? 'Captures and screen shares can\'t see it.'
-			: 'Display Capture will show it on stream.';
+			? `Failed to hide from capture (error ${s.captureError || '?'}). Turn off to show anyway.`
+			: black ? 'Windows 10 (2004+) required — older builds capture a black box.'
+			: s.hideCapture ? ''
+			: 'Visible in Display Capture.';
 		el('capHint').classList.toggle('warn', failed || black);
-		el('move').textContent = s.on && !s.locked ? 'Done' : 'Move and scale';
+		el('move').textContent = s.on && !s.locked ? 'Done' : 'Move & Resize';
 		hotkeys();
-		el('moderating').textContent = s.moderating ? 'Stop moderating' : 'Moderate';
+		el('moderating').textContent = s.moderating ? 'Stop Moderating' : 'Moderate';
 		el('moderating').classList.toggle('primary', !!s.moderating);
 		el('test').checked = !!s.test;
-		el('opacity').value = s.opacity;
-		el('opacityVal').textContent = s.opacity + '%';
-		if (document.activeElement !== el('fps')) el('fps').value = String(s.fps || 30);
+		const op = el('opacity');
+		if ((force || document.activeElement !== op) && s.opacity !== undefined) {
+			op.value = s.opacity;
+			op.style.setProperty('--pct', Math.max(0, Math.min(100, (s.opacity - 20) / 80 * 100)) + '%');
+			el('opacityVal').textContent = s.opacity + '%';
+		}
+		if (force || document.activeElement !== el('fps')) el('fps').value = String(s.fps || 30);
 		for (const b of el('follow').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === (s.follow ? '1' : '0'));
 		const mode = s.show || 'chat';
 		for (const b of el('show').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === mode);
@@ -154,31 +159,25 @@
 		el('srcRow').hidden = mode !== 'source';
 		for (const k of ['modRow', 'modHkRow', 'testRow']) el(k).hidden = mode !== 'chat';
 		if (!urlDirty && document.activeElement !== el('url')) el('url').value = s.url || '';
-		el('urlHint').textContent = s.browser === false
-			? "OBS has no Browser source, so it can't show a web page."
-			: 'A web page or an .html file. Its sound plays only on your monitoring device.';
+		el('urlHint').textContent = s.browser === false ? 'OBS Browser source plugin is not loaded.' : '';
 		el('urlHint').classList.toggle('warn', s.browser === false);
-		sources();
-		el('srcHint').textContent = s.source && !s.sourceFound
-			? `"${s.source}" isn't in OBS right now.`
-			: 'Any source or scene, fitted to the window.';
+		sources(force);
+		el('srcHint').textContent = s.source && !s.sourceFound ? `"${s.source}" is not in OBS.` : '';
 		el('srcHint').classList.toggle('warn', !!(s.source && !s.sourceFound));
-		el('lookHint').textContent = mode === 'url' ? "The page's size, CSS and more."
-			: mode === 'source' ? 'Changes it on stream too.'
-			: !s.follow ? ''
-			: liveOwn.length
-			? `${liveOwn.join(', ')} on stream ${liveOwn.length === 1 ? 'has its' : 'have their'} own look, so ${liveOwn.length === 1 ? "it doesn't" : "they don't"} match.`
+		el('lookLabel').textContent = mode === 'chat' ? 'Chat Style' : mode === 'url' ? 'Page Settings' : 'Source Settings';
+		el('lookHint').textContent = mode === 'source' ? 'Edits the OBS source directly.'
+			: mode === 'chat' && s.follow && liveOwn.length
+			? `${liveOwn.join(', ')} ${liveOwn.length > 1 ? 'use custom styles' : 'uses a custom style'}, not the shared style.`
 			: '';
 		el('lookHint').classList.toggle('warn', mode === 'chat' && !!s.follow && liveOwn.length > 0);
 		el('follow').hidden = mode !== 'chat';
 		el('look').hidden = mode === 'chat' && !!s.follow;
-		el('look').textContent = mode === 'chat' ? 'Edit its look' : 'Open its settings';
-		for (const k of ['move', 'center', 'look']) el(k).disabled = !s.on;
+		el('look').textContent = mode === 'chat' ? 'Edit Style' : 'Open Properties';
+		for (const k of ['center', 'look']) el(k).disabled = !s.on; // (Move & Resize turns the window on itself)
 		if (mode === 'source' && !s.sourceFound) el('look').disabled = true;
 	}
 
-	// The hotkeys: click one, then press the keys. Esc cancels; Backspace or Delete removes it.
-	let recording = null; // which one is waiting for keys
+	let recording = null;
 	const CODES = {
 		Space: 'SPACE', Insert: 'INSERT', Delete: 'DELETE', Home: 'HOME', End: 'END', PageUp: 'PAGEUP', PageDown: 'PAGEDOWN',
 		ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT', Enter: 'RETURN', Tab: 'TAB',
@@ -201,7 +200,7 @@
 			const k = b.dataset.hk;
 			const keys = hk[k] || [];
 			b.classList.toggle('primary', recording === k);
-			b.textContent = recording === k ? 'Press a key…' : keys.length ? keys.join(', ') : 'Set hotkey';
+			b.textContent = recording === k ? 'Press a key…' : keys.length ? keys.join(', ') : 'Set Hotkey';
 			box.querySelector(`[data-hk-clear="${k}"]`).hidden = !keys.length || recording === k;
 		}
 	}
@@ -214,7 +213,7 @@
 	}
 	document.addEventListener('keydown', e => {
 		if (!recording) return;
-		if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return; // (waits for the key itself)
+		if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
 		e.preventDefault();
 		e.stopPropagation();
 		const which = recording;
@@ -222,26 +221,43 @@
 		if (e.key === 'Escape') { hotkeys(); return; }
 		if (e.key === 'Backspace' || e.code === 'Delete') { change({ hotkeys: { [which]: { clear: true } } }); return; }
 		const key = obsKey(e.code);
-		if (!key) { toast("That key can't be a hotkey."); hotkeys(); return; }
+		if (!key) { toast("Key not supported for hotkeys."); hotkeys(); return; }
 		change({ hotkeys: { [which]: { key, control: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, command: e.metaKey } } });
 	}, true);
 
 	function toast(msg) {
 		const t = document.getElementById('toast');
-		if (t) { t.textContent = msg; t.className = 'toast err'; t.hidden = false; setTimeout(() => { t.hidden = true; }, 3200); }
+		if (!t) return;
+		t.textContent = msg;
+		t.className = 'toast err';
+		t.hidden = false;
+		clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => { t.classList.add('out'); setTimeout(() => { t.hidden = true; }, 400); }, 3200);
 	}
 
-	async function change(patch, action) {
-		if (busy) return;
-		busy = true;
-		try {
-			s = await api(action ? undefined : patch, action);
-			if (s && s.notice) toast(s.notice);
-		} catch (e) {
-			toast(e.message);
-		}
-		busy = false;
-		show();
+	function change(patch, action) {
+		// (not hotkeys: the patch is a key spec, not the name → keys map the page shows)
+		if (!action && patch && s && !('hotkeys' in patch)) { s = { ...s, ...patch }; show(); }
+		saved('busy', 'Saving…');
+		busy++;
+		chain = chain.then(async () => {
+			let failed = false;
+			try {
+				const res = await api(action ? undefined : patch, action);
+				if (res) committed = res;
+				if (busy === 1 && res) s = res;
+				if (res && res.notice) toast(res.notice);
+				saved('ok', 'Saved');
+			} catch (e) {
+				failed = true;
+				if (busy === 1 && committed) s = committed;
+				saved('err', 'Not saved');
+				toast(e.message || "Can't reach OBS");
+			} finally {
+				busy--;
+				show(failed);
+			}
+		});
 	}
 
 	el('on').onchange = e => change({ on: e.target.checked });
@@ -251,7 +267,10 @@
 	el('center').onclick = () => change(undefined, 'center');
 	el('moderating').onclick = () => change({ moderating: !(s && s.moderating) });
 	el('look').onclick = () => change(undefined, 'look');
-	el('opacity').oninput = e => { el('opacityVal').textContent = e.target.value + '%'; };
+	el('opacity').oninput = e => {
+		el('opacityVal').textContent = e.target.value + '%';
+		e.target.style.setProperty('--pct', Math.max(0, Math.min(100, (+e.target.value - 20) / 80 * 100)) + '%');
+	};
 	el('opacity').onchange = e => change({ opacity: Number(e.target.value) });
 	el('fps').onchange = e => change({ fps: Number(e.target.value) });
 	for (const b of el('show').querySelectorAll('button')) {
@@ -267,15 +286,21 @@
 	}
 
 	async function refresh() {
-		if (busy || document.hidden) return;
+		if (busy || document.hidden || !box.offsetParent) return; // (only while Screen Overlay is showing)
 		try {
-			// the chats on stream with a look of their own: "Same as on stream" isn't, for them
 			const r = await fetch(`/settings/api/chatlook/sources?${new URLSearchParams({ k: KEY })}`, { cache: 'no-store' });
 			const list = r.ok ? await r.json() : [];
 			liveOwn = Array.isArray(list) ? list.filter(c => !c.follow && c.active).map(c => c.name) : [];
 		} catch { liveOwn = []; }
-		try { s = await api(); show(); } catch { /* OBS closed: the page says so */ }
+		try {
+			const res = await api();
+			if (res) committed = res;
+			if (!busy && res) { s = res; show(); }
+		} catch { /* OBS closed */ }
 	}
 	refresh();
-	setInterval(refresh, 3000); // (the hotkeys and the window's own menu change it too)
+	setInterval(refresh, 3000);
+	document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+	window.addEventListener('focus', refresh);
+	window.addEventListener('sintools-page', () => refresh());
 })();

@@ -56,7 +56,11 @@ std::string screenchat_config();
 
 namespace server {
 bool start(); // once; later calls return whether it runs
-void start_if_wanted(); // module load: start() if Screen chat is on (or the pages are being developed)
+void start_if_wanted(); // module load: start() if the settings page was used before or Screen chat is on
+// Where OBS is: the settings API answers 503 {"error": "starting"|"switching"|"closing"} unless Up
+// (the Update card's /settings/api/self-update always answers)
+enum class Phase { Starting, Up, Switching, Closing };
+void set_phase(Phase p);
 void stop();
 bool is_stopping();
 int port();

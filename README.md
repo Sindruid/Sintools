@@ -13,7 +13,7 @@ An OBS Studio plugin for Windows (OBS 32+). Its docks and sources are native Qt 
 - **Ads**: run an ad on Twitch and Kick at once; see and snooze Twitch's next auto ad.
 - **Goals**: every goal's progress, with − and + and amounts added by hand.
 
-**Sources:** Sintools Chat, Sintools Alerts, Sintools Goal, Sintools Direct Mic and Sintools Hex Backdrop, with the **Hex Wave** transition. **Screen overlay** and **Screen chat** put your chat over your game. **Share window** puts your stream in a window of its own, with its sound, to share in Discord.
+**Sources:** Sintools Chat, Sintools Alerts, Sintools Goal, Sintools Direct Mic and Sintools Hex Backdrop, the **Hex Wave** transition, and the Ink Reveal and Countdown filters. **Backgrounds & Transitions** on the settings page sets up Starting Soon, Be Right Back and Ending scenes and the transition in one click. **Screen overlay** and **Screen chat** put your chat over your game. **Share window** puts your stream in a window of its own, with its sound, to share in Discord.
 
 **Tools → Sintools: Settings** opens the settings page in your browser: sign-ins, every setting with live previews, search (`/`), updates and Uninstall.
 
@@ -120,16 +120,29 @@ One alert at a time, in Paper (a red seal stamped beside a paper strip) or Onyx 
 - **Tips and donations** (`src/tips/`): Streamlabs (Socket API token), StreamElements (JWT), Extra Life (a participant ID, every 30 s), and Ko-fi, Buy Me a Coffee, Fourthwall and Throne (untested) through a webhook relay on sindruid.com. The relay keeps the name, message, amount and what it was for, for a day, and no emails. Tokens are kept with DPAPI in `tips.json`.
 - **Each of the 18 kinds:** on or off, a minimum, its line (`{var}` in bold, `[ … ]` drops out when empty, `{s}` pluralizes), sound and volume, how long it stays, the viewer's message, a voice, and a picture, GIF or video.
 - **Media:** sounds in WAV, MP3, M4A, FLAC or Ogg (decoded once with Media Foundation); videos in WebM (keeps transparency) or MP4, played by a private Media Source. Upload them, or take them from an https link (24 MB at most). Streamlabs' and StreamElements' own alert themes are licensed for their platforms only.
-- **Voice:** a Windows (SAPI) voice reads the alert after its sound, brought to the alert sounds' level. A viewer's text is never read as SAPI XML.
+- **Voice:** a Windows (SAPI) voice or a downloaded AI voice (below) reads the alert after its sound, brought to the alert sounds' level. A viewer's text is never read as SAPI XML.
+- **AI voices** (`src/tts/`, settings page → Alerts → Audio & TTS → AI Voices): free voices that run on the PC, downloaded on request, never shipped in the installer. Each card shows the download size and the speed (× real time, measured on a Ryzen 9 5900X, then on your PC after the download) and has a preview of every voice before anything is downloaded.
+  - **Engines:** Supertonic 3 (145 MB, 10 voices), Kokoro (155 MB, 18 US, UK and Japanese voices), Piper Cori (114 MB) and Piper LibriTTS-R (79 MB, 6 voices). `data/tts/engines.json` lists them; `tools/tts/make-catalog.py` writes `catalog.json` with each file's pinned Hugging Face link, size and SHA-256, and `tools/tts/make-previews.py` the previews in `data/tts/previews/`.
+  - **Voice Accent:** a preset for the AI voices: Natural, Japanese accent (light) or Japanese accent (strong). Kokoro and Supertonic have it. Light keeps English vowels with Japanese consonants; strong reads each word as Japanese would (katakana for Supertonic).
+  - **Try the Voice** plays the chosen voice, speed and accent.
+  - They're spoken by `tts/sintools-tts.exe` (`src/tts/helper/`), a process of its own with sherpa-onnx (Apache-2.0) and ONNX Runtime (MIT) beside it, so their licences stay out of the GPL dll, their DLLs can't clash with another plugin's, and a model that crashes can't take OBS down. It starts when a voice first speaks and closes after 10 minutes unused. English words become phonemes through `data/tts/en-us.lex`/`en-gb.lex` (made with eSpeak NG); numbers, money, usernames and emoji are read sensibly (`frontend.cpp`).
 - **Sound** comes out of the source itself, with its own Audio Mixer fader. It's left out when an OBSPETS pet in the program scene will answer the alert.
 - Pause, Skip, Replay and Clear on the settings page, and Skip, Replay and Pause hotkeys per source.
 
-## Hex Wave and Sintools Hex Backdrop
+## Backgrounds & Transitions
 
-The Onyx hex menu handoff, as a transition and a source.
+Animated backgrounds and a transition that goes with them, as themes. The settings page's **Backgrounds & Transitions** section (`#themes`, also `#transitions` and `#countdown`) has a live preview of each theme and sets everything up in one click. More themes will be added to this section.
 
+- **Set up:** makes the Starting Soon, Be Right Back and Ending scenes, each with a backdrop, a title, a hairline accent and a subtitle (and a countdown on Starting Soon), centred and scaled to your canvas. It also adds Hex Wave to OBS's transition list and selects it. It never changes a scene you already have. You can add just the transition, or put a backdrop in your own scene.
+- **Look, Sound, Text and Countdown tabs:** palette (Onyx or Crimson), grain, glow, how fast the menu UI fades out and in, sound volume and monitoring, the scenes' titles and subtitles, and the countdown. Changes apply live to every backdrop, Hex Wave and the scenes Setup made (they're tagged `sintools_theme` in their settings).
 - **Sintools Hex Backdrop:** an animated hex lattice with a sweep, twinkling cells and tracers, in Onyx (teal, blue, violet) or Crimson (black and red). One full-screen pass and about 40 quads a frame, and nothing while hidden.
-- **Hex Wave (Sintools):** a scene holding a Hex Backdrop is a menu scene. Into one, hex cells pop in showing the live backdrop. Out of one, its UI fades and the cells spin away. Between two other scenes, cells cover and then reveal. On program, it also fades the menu scenes' UI and restarts its cover and reveal sounds on the wave's beats. Switching mid-wave carries the wave over (OBS 32.1+).
+- **Sintools Hex Wave:** a scene holding a Hex Backdrop is a menu scene. Into one, hex cells pop in showing the live backdrop. Out of one, its UI fades and the cells spin away. Between two other scenes, cells cover and then reveal. On program, it also fades the menu scenes' UI, or inks it through an Ink Reveal filter, and plays its cover and reveal sounds on the wave's beats. Audio-only sources and alerts are never faded. Switching mid-wave carries the wave over (OBS 32.1+). Its length is fixed at 2.6 s.
+- **Sounds:** built in (`data/sounds/`), played by two private media sources on a spare output channel, so they don't show in the mixer. Volume and "Hear It in Your Headphones" are settings. A transition can instead play two media sources of your own (Sound: Your own sources), or none.
+- **Sintools Ink Reveal** (filter): text and shapes paint in like ink, with grain, brush, sheen, drips and a misprint. Hex Wave drives its `reveal`, and without Hex Wave it's a plain setting.
+- **Sintools Countdown** (filter on a text source): counts down to a time, then shows the "finished" text. Start it from the page, by typing a time or a length into the text (`10`, `90s`, `1h30`, `7:30pm`, `19:30`), or with the hotkeys (+1, −1, +5 min, restart at 5, 10 or 15 min, stop). It starts by itself (default 5 min) when you switch to Starting Soon or go live with nothing running.
+- **Fonts:** Cormorant Garamond (`data/fonts/`, SIL OFL) is loaded privately for OBS's text sources, so nothing needs installing.
+- **Coming from the Lua and shader setup:** `python tools/obs/native-hex.py` (stream-tools repo) converts a scene collection to these: Hex SFX sources become built-in sounds, obs-shaderfilter ink filters become Ink Reveal, and `countdown.lua` becomes a Countdown filter.
+- **The page's preview** (`data/settings/hex-preview.js`) is generated from the browser backdrop by `python tools/hex-preview.py` (stream-tools repo). `--check` fails if it's stale.
 
 ## Sintools Direct Mic
 
@@ -216,6 +229,7 @@ The settings page asks sindruid.com for a newer version. Installed with the inst
 | `share-window.json` | The Share window: what it shows, its tracks, device, window, place and hotkey |
 | `..\sintools-chat\screen-mirror.json` | Pets and chat on your screen: the switches, the screen and the hotkey (shared with OBSPETS) |
 | `server.json` | The local page server's ports and keys (DPAPI), and Screen chat's switches |
+| `tts/` | The downloaded AI voices (one folder each, with `installed.json`: their checked SHA-256s), and `state.json`: the accent and each voice's speed on this PC |
 
 Up to 0.3.0 the plugin was Sindruid Tools. Its settings move here from `plugin_config\sindruid-tools` the first time Sintools loads.
 
@@ -264,6 +278,8 @@ Test in a portable OBS, not your real install:
 | `src/ads/dock.cpp` | The Ads dock |
 | `src/ears.cpp` | Ears and its obs-websocket vendor |
 | `src/hex/` | Hex Wave (`wave.cpp`) and Sintools Hex Backdrop (`backdrop.cpp`), drawn by `data/hex/*.effect` |
+| `src/tts/` | AI voices: downloads, the settings page's API and the voice process (`tts.cpp`); that process (`helper/main.cpp`) and its English front end (`helper/frontend.cpp`) |
+| `src/themes/` | Backgrounds & Transitions: the settings, Setup, sounds and Countdown (`themes.cpp`), and Sintools Ink Reveal (`ink.cpp`, `data/themes/ink-reveal.effect`) |
 | `src/directmic/` | Sintools Direct Mic |
 | `src/screen/` | The Screen overlay (`screen.cpp`), and moderating from it or from Screen chat (`mod.cpp`) |
 | `src/share/` | The Share window: OBS's side (`share.cpp`), its app `sintools-share.exe` (`helper/main.cpp`), and what they share (`proto.hpp`) |

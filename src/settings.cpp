@@ -2,12 +2,14 @@
 #include "settings.hpp"
 #include "screen/screen.hpp"
 #include "share/share.hpp"
+#include "tts/tts.hpp"
 #include "chat/chat.hpp"
 #include "ears.hpp"
 #include "net.hpp"
 #include "activity/activity.hpp"
 #include "goals/goals.hpp"
 #include "stats/stats.hpp"
+#include "themes/themes.hpp"
 #include "directmic/directmic.hpp"
 #include "overlay/alerts.hpp"
 #include "overlay/sources.hpp"
@@ -46,24 +48,24 @@ namespace st {
 const AlertKind ALERT_KINDS[] = {
 	{"follow", "Follow", "NEW", "followed", nullptr, true, 0, ""},
 	{"sub", "Sub", "SUB", "subscribed[ \xC2\xB7 {tier}]", nullptr, true, 0, "tier"},
-	{"resub", "Resub", "SUB", "resubscribed[ \xC2\xB7 {tier}][ \xC2\xB7 {months} months]", "Fewest months", true, 0, "tier, months, streak"},
-	{"gift", "Gift sub", "GIFT", "gifted a sub to {recipient}", nullptr, true, 0, "recipient, tier"},
-	{"bomb", "Gift bomb", "GIFT", "gifted {count} sub{s} to chat", "Fewest subs", true, 1, "count, tier, total"},
-	{"raid", "Raid", "RAID", "raiding with {viewers} viewer{s}", "Fewest viewers", true, 0, "viewers"},
-	{"bits", "Cheer", "BITS", "cheered {amount} bit{s}", "Fewest bits", true, 1, "amount"},
+	{"resub", "Resub", "SUB", "resubscribed[ \xC2\xB7 {tier}][ \xC2\xB7 {months} months]", "Fewest Months", true, 0, "tier, months, streak"},
+	{"gift", "Gift Sub", "GIFT", "gifted a sub to {recipient}", nullptr, true, 0, "recipient, tier"},
+	{"bomb", "Gift Bomb", "GIFT", "gifted {count} sub{s} to chat", "Fewest Subs", true, 1, "count, tier, total"},
+	{"raid", "Raid", "RAID", "raiding with {viewers} viewer{s}", "Fewest Viewers", true, 0, "viewers"},
+	{"bits", "Cheer", "BITS", "cheered {amount} bit{s}", "Fewest Bits", true, 1, "amount"},
 	{"kicks", "Kicks (Kick)", "KICKS", "sent {amount} Kick{s}[ \xC2\xB7 {gift}]", "Fewest Kicks", true, 1, "amount, gift"},
-	{"host", "Host (Kick)", "HOST", "hosting with {viewers} viewer{s}", "Fewest viewers", true, 0, "viewers"},
-	{"redeem", "Channel points", "REDEEM", "redeemed {reward}", "Fewest points", false, 0, "reward, cost"},
-	{"hype", "Hype train", "HYPE", "{status} level {level}", "Lowest level", true, 1, "status, level"},
+	{"host", "Host (Kick)", "HOST", "hosting with {viewers} viewer{s}", "Fewest Viewers", true, 0, "viewers"},
+	{"redeem", "Channel Points", "REDEEM", "redeemed {reward}", "Fewest Points", false, 0, "reward, cost"},
+	{"hype", "Hype Train", "HYPE", "{status} level {level}", "Lowest Level", true, 1, "status, level"},
 	{"charity", "Charity", "GIVE", "gave {amount}[ to {charity}]", nullptr, true, 0, "amount, charity"},
 	{"shoutout", "Shoutout", "SHOUT", "shouted you out to {viewers} viewer{s}", nullptr, true, 0, "viewers"},
-	{"power", "Power-up", "POWER", "used {power}[ \xC2\xB7 {amount} bits]", "Fewest bits", true, 0, "power, amount"},
+	{"power", "Power-Up", "POWER", "used {power}[ \xC2\xB7 {amount} bits]", "Fewest Bits", true, 0, "power, amount"},
 	// tips from other sites (tips/): Streamlabs, StreamElements, Ko-fi, Buy Me a Coffee, Fourthwall, Throne
-	{"tip", "Tip", "TIP", "tipped {amount}[ \xC2\xB7 {gift}][ on {via}]", "Smallest tip ($)", true, 0, "amount, via, gift"},
+	{"tip", "Tip", "TIP", "tipped {amount}[ \xC2\xB7 {gift}][ on {via}]", "Smallest Tip ($)", true, 0, "amount, via, gift"},
 	// YouTube's (youtube/): Super Chats and Super Stickers, new members, gifted memberships
-	{"superchat", "Super Chat (YouTube)", "SUPER", "sent a {what} \xC2\xB7 {amount}", "Smallest ($)", true, 0, "what, amount"},
+	{"superchat", "Super Chat (YouTube)", "SUPER", "sent a {what} \xC2\xB7 {amount}", "Smallest Amount ($)", true, 0, "what, amount"},
 	{"member", "Member (YouTube)", "MEMBER", "became a member[ \xC2\xB7 {level}]", nullptr, true, 0, "level"},
-	{"ytgift", "Gifted memberships (YouTube)", "GIFT", "gifted {count} membership{s}", "Fewest gifts", true, 1, "count, level"},
+	{"ytgift", "Gifted Memberships (YouTube)", "GIFT", "gifted {count} membership{s}", "Fewest Gifts", true, 1, "count, level"},
 };
 const size_t ALERT_KIND_COUNT = std::size(ALERT_KINDS);
 
@@ -167,7 +169,7 @@ const Key ALERT_KEYS[] = {
 	{"volume", INT, "80", 0, 100, nullptr},     // every alert's sound (felt loudness: squared)
 	{"petCheck", BOOL, "true", 0, 0, nullptr},  // no sound when an OBSPETS pet answers the alert
 	{"ttsVoice", TEXT, "\"\"", 0, 200, "line"}, // a Windows voice's name ("" = the default)
-	{"ttsRate", INT, "0", -10, 10, nullptr},
+	{"ttsSpeed", NUM, "1", 0.5, 2, nullptr},    // × the voice's normal pace
 	{"ttsVolume", INT, "60", 0, 100, nullptr},
 	{"ttsMax", INT, "150", 10, 500, nullptr},   // characters read out, at most
 	{"ttsName", BOOL, "true", 0, 0, nullptr},   // "<name> says" first
@@ -509,6 +511,13 @@ void settings_load()
 	saved.reset(obs_data_create_from_json_file_safe(config_path(SETTINGS_FILE).c_str(), "bak"));
 	if (!saved)
 		saved = data_new();
+	// TTS Speed was Windows' rate (-10..10), which the AI voices took as 1.07^rate: now it's × normal
+	Data a(obs_data_get_obj(saved.get(), "alerts"));
+	if (a && obs_data_has_user_value(a.get(), "ttsRate") && !obs_data_has_user_value(a.get(), "ttsSpeed")) {
+		double r = std::clamp((double)obs_data_get_int(a.get(), "ttsRate"), -10.0, 10.0);
+		obs_data_set_double(a.get(), "ttsSpeed", std::clamp(std::round(std::pow(1.07, r) * 20) / 20, 0.5, 2.0));
+		obs_data_erase(a.get(), "ttsRate");
+	}
 }
 
 std::string chat_settings_json()
@@ -1228,6 +1237,8 @@ void open_settings(const char *section)
 HttpResp settings_api(const HttpReq &r)
 {
 	const std::string &p = r.path;
+	if (p == "/settings/api/tts" || p.rfind("/settings/api/tts/", 0) == 0) // AI voices (tts/)
+		return tts::api(r);
 	if (p == "/settings/api/state" && r.method == "GET") {
 		return json_resp("{\"version\":" + jstr(PLUGIN_VERSION) + ",\"chat\":" + chat_settings_json() +
 				 ",\"accounts\":" + accounts_json() + ",\"youtube\":" + youtube_json() +
@@ -1291,7 +1302,7 @@ HttpResp settings_api(const HttpReq &r)
 	if (p == "/settings/api/share") {
 		if (r.method == "POST" && !r.q("do").empty()) {
 			if (!share::action(r.q("do")))
-				return json_resp("{\"error\":\"Open the Share window first.\"}", 409);
+				return json_resp("{\"error\":\"Open the Share Window first.\"}", 409);
 			return json_resp("{\"ok\":true,\"share\":" + share::state_json() + "}");
 		}
 		return json_resp("{\"ok\":true,\"share\":" + (r.method == "POST" ? share::patch(r.body) : share::state_json()) + "}");
@@ -1300,11 +1311,13 @@ HttpResp settings_api(const HttpReq &r)
 	if (p == "/settings/api/screenoverlay") {
 		if (r.method == "POST" && !r.q("do").empty()) {
 			if (!scr::action(r.q("do")))
-				return json_resp("{\"error\":\"Turn the screen overlay on first.\"}", 409);
+				return json_resp("{\"error\":\"Turn on the Custom Overlay Window first.\"}", 409);
 			return json_resp("{\"ok\":true,\"screenOverlay\":" + scr::state_json() + "}");
 		}
 		return json_resp("{\"ok\":true,\"screenOverlay\":" + (r.method == "POST" ? scr::patch(r.body) : scr::state_json()) + "}");
 	}
+	if (p == "/settings/api/themes" && r.method == "GET") // Backgrounds & Transitions: the look, setup state, countdown
+		return json_resp(themes::page_json());
 	if (p == "/settings/api/stats" && r.method == "GET") // stream stats: its settings and what it sees
 		return json_resp(stats::page_json());
 	if (p == "/settings/api/stats/preview") { // the panel as it draws now (PNG, base64)
@@ -1374,7 +1387,7 @@ HttpResp settings_api(const HttpReq &r)
 	if (p == "/settings/api/screenchat") { // ?on=1|0: Screen chat's port open or closed
 		bool on = r.q("on") == "1";
 		if (!server::set_screen_chat(on))
-			return json_resp("{\"error\":\"Couldn't open a port for Screen chat.\",\"screenChat\":" + screen_chat_json() + "}", 500);
+			return json_resp("{\"error\":\"Couldn't open a port for the External Chat URL.\",\"screenChat\":" + screen_chat_json() + "}", 500);
 		return json_resp("{\"ok\":true,\"screenChat\":" + screen_chat_json() + "}");
 	}
 	if (p == "/settings/api/alerts") { // a patch: {"hold": 6, "paper": {...}, "ev": {"follow": {...}}}
@@ -1467,6 +1480,12 @@ HttpResp settings_api(const HttpReq &r)
 		if (j.empty())
 			return json_resp("{\"error\":\"That isn't a .wav Sintools can read (PCM or float).\"}", 400);
 		return json_resp("{\"ok\":true,\"goals\":" + j + "}");
+	}
+	if (p == "/settings/api/themes" && r.method == "POST") // a patch of the look and texts
+		return json_resp(themes::page_patch(r.body));
+	if (p == "/settings/api/themes/do") { // ?what=setup|transition|backdrop|props|count|add|stop, a JSON body
+		std::string j = themes::page_do(r.q("what"), r.body);
+		return json_resp(j, j.rfind("{\"error\"", 0) == 0 ? 409 : 200);
 	}
 	if (p == "/settings/api/stats" && r.method == "POST") // a patch of its settings
 		return json_resp(stats::page_patch(r.body));

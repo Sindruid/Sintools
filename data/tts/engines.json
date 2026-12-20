@@ -1,0 +1,106 @@
+{
+ "about": "Sintools' AI voices: what the settings page offers to download (Alerts -> Text-to-Speech -> AI Voices). Edit this file, then run tools/tts/make-catalog.py to write catalog.json, which adds each engine's files, sizes and checksums. speed: seconds of speech made a second, measured with sintools-tts on a Ryzen 9 5900X (4 threads; tools/tts/make-previews.py prints it). previews: data/tts/previews/<engine>-<voice>.mp3, made by tools/tts/make-previews.py.",
+ "speedRef": "a Ryzen 9 5900X",
+ "accents": [
+  {"id": "", "label": "Natural"},
+  {"id": "light", "label": "Japanese accent (light)", "hint": "English vowels kept, Japanese consonants."},
+  {"id": "strong", "label": "Japanese accent (strong)", "hint": "Every word as Japanese says it (サンクス, フォロー)."}
+ ],
+ "engines": [
+  {
+   "id": "supertonic",
+   "kind": "supertonic",
+   "name": "Supertonic 3",
+   "by": "Supertone",
+   "blurb": "Clear and natural, and by far the fastest of the natural-sounding voices. 10 voices.",
+   "license": "OpenRAIL-M model (MIT code)",
+   "licenseUrl": "https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE",
+   "credit": "",
+   "speed": 8.8,
+   "accents": ["light", "strong"],
+   "voices": [
+    {"id": "f1", "sid": 0, "label": "Female 1", "dialect": "us"},
+    {"id": "f2", "sid": 1, "label": "Female 2", "dialect": "us"},
+    {"id": "f3", "sid": 2, "label": "Female 3", "dialect": "us"},
+    {"id": "f4", "sid": 3, "label": "Female 4", "dialect": "us"},
+    {"id": "f5", "sid": 4, "label": "Female 5", "dialect": "us"},
+    {"id": "m1", "sid": 5, "label": "Male 1", "dialect": "us"},
+    {"id": "m2", "sid": 6, "label": "Male 2", "dialect": "us"},
+    {"id": "m3", "sid": 7, "label": "Male 3", "dialect": "us"},
+    {"id": "m4", "sid": 8, "label": "Male 4", "dialect": "us"},
+    {"id": "m5", "sid": 9, "label": "Male 5", "dialect": "us"}
+   ]
+  },
+  {
+   "id": "kokoro",
+   "kind": "kokoro",
+   "name": "Kokoro",
+   "by": "hexgrad",
+   "blurb": "The most expressive. US, UK and Japanese voices. Speaks about as fast as it talks, so long messages start a moment late on slower PCs.",
+   "license": "Apache-2.0",
+   "licenseUrl": "https://huggingface.co/hexgrad/Kokoro-82M",
+   "credit": "",
+   "speed": 1.1,
+   "accents": ["light", "strong"],
+   "voices": [
+    {"id": "af_heart", "sid": 3, "label": "Heart (US, female)", "dialect": "us"},
+    {"id": "af_bella", "sid": 2, "label": "Bella (US, female)", "dialect": "us"},
+    {"id": "af_nicole", "sid": 6, "label": "Nicole (US, female, soft)", "dialect": "us"},
+    {"id": "af_sarah", "sid": 9, "label": "Sarah (US, female)", "dialect": "us"},
+    {"id": "af_aoede", "sid": 1, "label": "Aoede (US, female)", "dialect": "us"},
+    {"id": "am_michael", "sid": 16, "label": "Michael (US, male)", "dialect": "us"},
+    {"id": "am_fenrir", "sid": 14, "label": "Fenrir (US, male)", "dialect": "us"},
+    {"id": "am_puck", "sid": 18, "label": "Puck (US, male)", "dialect": "us"},
+    {"id": "am_echo", "sid": 12, "label": "Echo (US, male)", "dialect": "us"},
+    {"id": "bf_emma", "sid": 21, "label": "Emma (UK, female)", "dialect": "gb"},
+    {"id": "bf_isabella", "sid": 22, "label": "Isabella (UK, female)", "dialect": "gb"},
+    {"id": "bm_george", "sid": 26, "label": "George (UK, male)", "dialect": "gb"},
+    {"id": "bm_fable", "sid": 25, "label": "Fable (UK, male)", "dialect": "gb"},
+    {"id": "jf_alpha", "sid": 37, "label": "Alpha (Japanese, female)", "dialect": "us"},
+    {"id": "jf_gongitsune", "sid": 38, "label": "Gongitsune (Japanese, female)", "dialect": "us"},
+    {"id": "jf_nezumi", "sid": 39, "label": "Nezumi (Japanese, female)", "dialect": "us"},
+    {"id": "jf_tebukuro", "sid": 40, "label": "Tebukuro (Japanese, female)", "dialect": "us"},
+    {"id": "jm_kumo", "sid": 41, "label": "Kumo (Japanese, male)", "dialect": "us"}
+   ]
+  },
+  {
+   "id": "piper-cori",
+   "kind": "piper",
+   "name": "Piper: Cori",
+   "by": "Bryce Beattie, with Piper",
+   "blurb": "A clear British reader, and light on your PC.",
+   "license": "Public-domain voice (MIT Piper)",
+   "licenseUrl": "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/cori/high",
+   "credit": "",
+   "speed": 6.0,
+   "noise": 0.667,
+   "noiseW": 0.8,
+   "accents": [],
+   "voices": [
+    {"id": "cori", "sid": 0, "label": "Cori (UK, female)", "dialect": "gb"}
+   ]
+  },
+  {
+   "id": "piper-libritts",
+   "kind": "piper",
+   "name": "Piper: LibriTTS-R",
+   "by": "Rhasspy, with LibriTTS-R",
+   "blurb": "Six reading voices in one small download. The lightest on your PC.",
+   "license": "CC BY 4.0",
+   "licenseUrl": "https://www.openslr.org/141/",
+   "credit": "LibriTTS-R by Koizumi et al. (CC BY 4.0)",
+   "speed": 29.8,
+   "noise": 0.333,
+   "noiseW": 0.333,
+   "accents": [],
+   "voices": [
+    {"id": "f1", "sid": 675, "label": "Female 1", "dialect": "us"},
+    {"id": "f2", "sid": 180, "label": "Female 2", "dialect": "us"},
+    {"id": "f3", "sid": 240, "label": "Female 3 (lower)", "dialect": "us"},
+    {"id": "m1", "sid": 600, "label": "Male 1 (deep)", "dialect": "us"},
+    {"id": "m2", "sid": 225, "label": "Male 2", "dialect": "us"},
+    {"id": "m3", "sid": 900, "label": "Male 3", "dialect": "us"}
+   ]
+  }
+ ]
+}

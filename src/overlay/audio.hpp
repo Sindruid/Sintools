@@ -31,8 +31,8 @@ std::string sound_file_ext(const QByteArray &bytes);
 
 // The Windows voices' names (the desktop ones and the newer "OneCore" ones). Any thread; asked once.
 QStringList tts_voices();
-// `text` read out by `voice` ("" or unknown: the default) at `rate` (-10..10). Slow (as long as the
+// `text` read out by `voice` ("" or unknown: the default) at `speed` (× normal, 0.5..2). Slow (as long as the
 // speech takes to make): never on the UI or graphics thread. Viewers' text is never read as SAPI XML.
-std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, int rate);
+std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, double speed);
 
 } // namespace ov

@@ -65,12 +65,11 @@ void register_source()
 	si.get_properties = [](void *) -> obs_properties_t * {
 		obs_properties_t *p = obs_properties_create();
 		obs_properties_add_text(p, "about",
-					"Your stream's numbers on Twitch, Kick and YouTube. What it shows and how it looks are "
-					"on the settings page (Stream stats), for every Sintools Stats source and the window on "
-					"your screen alike.",
+					"Live stream metrics across Twitch, Kick, and YouTube. Configure metrics, layout, and "
+					"style in Tools → Sintools: Settings → Stream Stats.",
 					OBS_TEXT_INFO);
 		obs_properties_add_button2(
-			p, "open", "Open the stream stats settings",
+			p, "open", "Open Stream Stats Settings",
 			[](obs_properties_t *, obs_property_t *, void *) {
 				st::open_settings("stats");
 				return false;

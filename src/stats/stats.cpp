@@ -929,7 +929,7 @@ std::string add_to_scene()
 	obs_source_t *scene_src = obs_frontend_preview_program_mode_active() ? obs_frontend_get_current_preview_scene()
 								       : obs_frontend_get_current_scene();
 	if (!scene_src)
-		return "There's no scene to add it to.";
+		return "No active scene to add the source to.";
 	obs_scene_t *scene = obs_scene_from_source(scene_src);
 	std::string out;
 	// one already in this scene: nothing to do
@@ -945,7 +945,7 @@ std::string add_to_scene()
 		&there);
 	if (there) {
 		obs_source_release(scene_src);
-		return "It's in this scene already.";
+		return "Sintools Stats is already in this scene.";
 	}
 	// the one you have elsewhere (the same source in each scene), else a new one
 	obs_source_t *src = obs_get_source_by_name("Stream stats");
@@ -963,7 +963,7 @@ std::string add_to_scene()
 	}
 	if (!src) {
 		obs_source_release(scene_src);
-		return "OBS couldn't make the source.";
+		return "Failed to create Sintools Stats source.";
 	}
 	obs_sceneitem_t *item = obs_scene_add(scene, src);
 	if (item) {
@@ -975,7 +975,7 @@ std::string add_to_scene()
 			obs_sceneitem_set_pos(item, &pos);
 		}
 	} else {
-		out = "OBS couldn't add it to the scene.";
+		out = "Failed to add Sintools Stats to the scene.";
 	}
 	obs_source_release(src);
 	obs_source_release(scene_src);
@@ -1110,9 +1110,9 @@ void load()
 	g_alive = true;
 	load_cfg();
 	register_source();
-	g_hk_toggle = obs_hotkey_register_frontend("sintools.stats.toggle", "Sintools: show or hide your stream stats on your screen",
+	g_hk_toggle = obs_hotkey_register_frontend("sintools.stats.toggle", "Sintools: show or hide Stream Stats on your screen",
 						   on_toggle, nullptr);
-	g_hk_move = obs_hotkey_register_frontend("sintools.stats.move", "Sintools: move your stream stats on your screen (again: lock)",
+	g_hk_move = obs_hotkey_register_frontend("sintools.stats.move", "Sintools: move Stream Stats on your screen (again: lock)",
 						 on_move, nullptr);
 	load_hotkey(g_hk_toggle, g_hk_saved[0]);
 	load_hotkey(g_hk_move, g_hk_saved[1]);

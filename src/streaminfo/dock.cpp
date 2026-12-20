@@ -472,8 +472,10 @@ void Dock::show_loaded()
 					    cur[pf2].category.isEmpty() ? QString("(no category)") : cur[pf2].category,
 					    cur[pf2].tags.isEmpty() ? QString() : " · " + cur[pf2].tags.join(", "));
 	tip = tip.trimmed();
+	// The status line gets cut off, so the tip leads with the full error, then what did load.
 	if (!bad.isEmpty())
-		set_status("Couldn't load " + bad.join(" · "), BAD, tip);
+		set_status("Couldn't load " + bad.join(" · "), BAD,
+			   "Couldn't load " + bad.join("\nCouldn't load ") + (tip.isEmpty() ? QString() : "\n\n" + tip));
 	else if (!other.isEmpty())
 		set_status(QString("%1 have different %2 (hover for %3)")
 				   .arg(all, other.join(" and "), names.size() > 2 ? QString("all") : QString("both")),

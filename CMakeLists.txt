@@ -83,9 +83,14 @@ target_sources(
     src/overlay/audio.hpp
     src/tips/tips.cpp
     src/tips/tips.hpp
+    src/tts/tts.cpp
+    src/tts/tts.hpp
     src/hex/hex.hpp
     src/hex/backdrop.cpp
     src/hex/wave.cpp
+    src/themes/themes.hpp
+    src/themes/themes.cpp
+    src/themes/ink.cpp
     src/directmic/directmic.cpp
     src/directmic/directmic.hpp
     src/screen/mod.cpp
@@ -179,3 +184,57 @@ set_property(TARGET sintools-share PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$
 set_target_properties(sintools-share PROPERTIES FOLDER plugins/${_name})
 install(TARGETS sintools-share RUNTIME DESTINATION "${_name}")
 add_dependencies(${CMAKE_PROJECT_NAME} sintools-share)
+
+# The AI voices' own process (src/tts/helper/): sherpa-onnx (Apache-2.0) and ONNX Runtime (MIT) speak
+# the downloaded models there, apart from OBS: their licence stays out of this GPL dll, their DLLs
+# can't clash with another plugin's onnxruntime, and a model that crashes can't take OBS down. It
+# and its two DLLs go in tts/ (a folder of their own, so OBS never mistakes them for plugins);
+# src/tts/tts.cpp starts it from there. sherpa-onnx's prebuilt package is fetched once and checked.
+set(SHERPA_VER 2.0.4)
+set(SHERPA_PKG sherpa-onnx-v${SHERPA_VER}-win-x64-shared-MT-Release-lib)
+set(SHERPA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.deps/${SHERPA_PKG}")
+if(NOT EXISTS "${SHERPA_DIR}/lib/sherpa-onnx-c-api.lib" OR NOT EXISTS "${SHERPA_DIR}/include/sherpa-onnx/c-api/c-api.h")
+  file(
+    DOWNLOAD "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VER}/${SHERPA_PKG}.tar.bz2"
+    "${CMAKE_CURRENT_SOURCE_DIR}/.deps/${SHERPA_PKG}.tar.bz2"
+    EXPECTED_HASH SHA256=895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050
+    SHOW_PROGRESS
+  )
+  file(ARCHIVE_EXTRACT INPUT "${CMAKE_CURRENT_SOURCE_DIR}/.deps/${SHERPA_PKG}.tar.bz2" DESTINATION "${CMAKE_CURRENT_SOURCE_DIR}/.deps")
+  # (the package has the libraries; the C API's header is the same tag's)
+  file(
+    DOWNLOAD "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v${SHERPA_VER}/sherpa-onnx/c-api/c-api.h"
+    "${SHERPA_DIR}/include/sherpa-onnx/c-api/c-api.h"
+    EXPECTED_HASH SHA256=584fab7e0a2e5efc2655fcf181f5949bf2fb506fbec0994c042cdf57b3ed277b
+  )
+  file(REMOVE "${CMAKE_CURRENT_SOURCE_DIR}/.deps/${SHERPA_PKG}.tar.bz2")
+endif()
+
+add_executable(
+  sintools-tts
+  src/tts/helper/main.cpp
+  src/tts/helper/frontend.cpp
+  src/tts/helper/frontend.hpp
+  src/tts/helper/sintools-tts.manifest
+)
+target_compile_features(sintools-tts PRIVATE cxx_std_17)
+target_compile_definitions(sintools-tts PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(sintools-tts PRIVATE /utf-8)
+target_include_directories(sintools-tts PRIVATE "${SHERPA_DIR}/include")
+target_link_libraries(sintools-tts PRIVATE "${SHERPA_DIR}/lib/sherpa-onnx-c-api.lib" shell32)
+set_property(TARGET sintools-tts PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# built into <config>/tts/, beside its DLLs, as it's installed
+set_target_properties(
+  sintools-tts
+  PROPERTIES FOLDER plugins/${_name} RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/tts"
+)
+set(SHERPA_DLLS "${SHERPA_DIR}/lib/sherpa-onnx-c-api.dll" "${SHERPA_DIR}/lib/onnxruntime.dll")
+add_custom_command(
+  TARGET sintools-tts
+  POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${SHERPA_DLLS} "$<TARGET_FILE_DIR:sintools-tts>"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/src/tts/helper/THIRD-PARTY.txt" "$<TARGET_FILE_DIR:sintools-tts>"
+)
+install(TARGETS sintools-tts RUNTIME DESTINATION "${_name}/tts")
+install(FILES ${SHERPA_DLLS} "${CMAKE_CURRENT_SOURCE_DIR}/src/tts/helper/THIRD-PARTY.txt" DESTINATION "${_name}/tts")
+add_dependencies(${CMAKE_PROJECT_NAME} sintools-tts)

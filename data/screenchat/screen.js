@@ -353,7 +353,7 @@
 			let j;
 			if (testing) {
 				const said = { del: "Deleted", t: "Timed out", ban: "Banned", unban: "Unbanned", warn: "Warned", pop: "Their viewer card would open" }[a];
-				j = { ok: true, said: said + " (made-up chat: nothing was sent)" };
+				j = { ok: true, said: said + " (test chat: nothing was sent)" };
 			} else {
 				try {
 					const r = await fetch("/mod", {

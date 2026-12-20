@@ -1151,22 +1151,20 @@ struct GoalSrc {
 	{
 		obs_properties_t *p = obs_properties_create();
 		obs_properties_add_text(p, "note",
-					"A goal bar drawn by Sintools (no browser). Make and style your goals on the settings "
-					"page (Tools → Sintools: Settings → Goals): what counts on Twitch, Kick and YouTube, the "
-					"target, milestones, colours and celebration. The same goal looks the same in every "
-					"scene. The Goals dock adds to a goal by hand.",
+					"Native OBS goal bar. Create and style goals in Tools → Sintools: Settings → Goals "
+					"(events, target, milestones, colors, and effects). Use the Goals dock for manual updates.",
 					OBS_TEXT_INFO);
 		obs_property_t *l = obs_properties_add_list(p, "goal", "Goal", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 		for (const Goal &g : list())
 			obs_property_list_add_string(l, g.name.toUtf8().constData(), g.id.toUtf8().constData());
-		obs_properties_add_button2(p, "open", "Edit goals on the settings page",
+		obs_properties_add_button2(p, "open", "Open Goal Settings",
 					   [](obs_properties_t *, obs_property_t *, void *) {
 						   st::open_settings("goals");
 						   return false;
 					   },
 					   nullptr);
-		obs_properties_add_int(p, "width", "Width (the height follows the goal's look)", 80, 4096, 10);
-		obs_properties_add_bool(p, "test", "Made-up progress (for placing it; real progress waits)");
+		obs_properties_add_int(p, "width", "Width (height follows style)", 80, 4096, 10);
+		obs_properties_add_bool(p, "test", "Show Test Progress");
 		return p;
 	}
 };

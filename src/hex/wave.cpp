@@ -2,8 +2,9 @@
 // with the handoff that scripts/onyx-hex.lua used to drive built in (that script still drives Tar Flood).
 //
 // A "menu scene" is any scene holding a Sintools Hex Backdrop (or the source named in the settings).
-// Its UI is every item stacked above the backdrop, except the two sound sources and the overlays
-// (alerts), which stay on screen untouched.
+// Its UI is every item stacked above the backdrop, except what stays on screen untouched: alerts
+// (Sintools Alerts, OBSPETS' and the old Sindruid ones), sources with no picture (music, sounds), the
+// sound sources and the overlays named in the settings.
 //
 //   plain -> menu   cover cells pop in edge-first already showing the live backdrop, then the UI fades in.
 //   menu  -> plain  the UI fades out, then the backdrop's own cells shrink and spin away centre-first.
@@ -12,8 +13,10 @@
 //   plain -> plain  the cover wave comes in, then the reveal wave goes out.
 //
 // Switching mid-transition carries the animation over instead of restarting it. The UI fades use a
-// private Color Correction filter ("Onyx UI Fade") on each UI source, or a source's "Ink Reveal" filter
-// (filters/ink-text.shader) when it has one. The sounds are two media sources restarted on the beats.
+// private Color Correction filter ("Onyx UI Fade") on each UI source, or a source's Sintools Ink Reveal
+// filter (or obs-shaderfilter's "Ink Reveal", filters/ink-text.shader) when it has one. The sounds are
+// its own (themes/: two private media sources on data/sounds/hex-*.wav), or two media sources of yours,
+// restarted on the beats. Its length is fixed (themes::WAVE_MS): OBS hides the duration box.
 // Carrying over relies on OBS 32.1 and newer, where a new start first cuts a running transition to its
 // destination, so A is what was on screen.
 //
@@ -27,6 +30,9 @@
 // signal takes: a thread holding `cm` may wait for the graphics context (a filter's update), so the
 // graphics thread must never wait for `cm` while it holds the context.
 #include "hex.hpp"
+
+#include "settings.hpp"
+#include "themes/themes.hpp"
 
 #include <obs-frontend-api.h>
 
@@ -63,9 +69,14 @@ int64_t now_ns()
 	return (int64_t)os_gettime_ns();
 }
 
+enum Sounds { SOUNDS_BUILTIN, SOUNDS_SOURCES, SOUNDS_OFF };
+
 struct Cfg {
 	std::string backdrop; // empty: any Sintools Hex Backdrop
-	std::string sfx_cover, sfx_reveal;
+	int sounds = SOUNDS_BUILTIN;
+	int volume = 80;      // % (its own sounds)
+	bool monitor = true;  // its own sounds in your headphones too
+	std::string sfx_cover, sfx_reveal; // SOUNDS_SOURCES: your media sources
 	double ui_out = 0.3, ui_in = 0.45;
 	std::set<std::string> overlays;
 	bool crimson = false;
@@ -96,7 +107,7 @@ struct Fade {
 };
 struct Event {
 	int64_t at;
-	std::string name;
+	int which; // 0 the cover sound, 1 the reveal
 };
 
 // ---------------------------------------------------------------- scenes
@@ -104,7 +115,20 @@ struct Event {
 struct Item {
 	std::string name;
 	bool backdrop;
+	bool keep; // never faded: an alert overlay, or a source with no picture
 };
+
+// Overlays that stay on screen through the handoff, by kind.
+bool kept_kind(obs_source_t *s)
+{
+	const char *id = obs_source_get_unversioned_id(s);
+	if (!(obs_source_get_output_flags(s) & OBS_SOURCE_VIDEO))
+		return true;
+	for (const char *k : {"sintools_alerts", "sindruid_alerts", "obspet_alerts"})
+		if (strcmp(id, k) == 0)
+			return true;
+	return false;
+}
 
 // A scene's items, bottom to top.
 std::vector<Item> items_of(obs_source_t *scene_src)
@@ -119,7 +143,7 @@ std::vector<Item> items_of(obs_source_t *scene_src)
 			obs_source_t *s = obs_sceneitem_get_source(it);
 			const char *n = obs_source_get_name(s);
 			static_cast<std::vector<Item> *>(p)->push_back(
-				{n ? n : "", strcmp(obs_source_get_unversioned_id(s), BACKDROP_ID) == 0});
+				{n ? n : "", strcmp(obs_source_get_unversioned_id(s), BACKDROP_ID) == 0, kept_kind(s)});
 			return true;
 		},
 		&out);
@@ -198,6 +222,9 @@ struct Wave {
 		obs_leave_graphics();
 		bfree(file);
 
+		// One length, always: OBS hides its duration box for a fixed transition.
+		obs_transition_enable_fixed(source, true, themes::WAVE_MS);
+
 		signal_handler_t *sh = obs_source_get_signal_handler(source);
 		signal_handler_connect(sh, "transition_start", on_start_cb, this);
 		signal_handler_connect(sh, "transition_stop", on_stop_cb, this);
@@ -236,6 +263,15 @@ struct Wave {
 		n.backdrop = obs_data_get_string(s, "backdrop");
 		n.sfx_cover = obs_data_get_string(s, "sfx_cover");
 		n.sfx_reveal = obs_data_get_string(s, "sfx_reveal");
+		const std::string snd = obs_data_get_string(s, "sounds");
+		n.sounds = snd == "off" ? SOUNDS_OFF : snd == "sources" ? SOUNDS_SOURCES : SOUNDS_BUILTIN;
+		// (before 0.14 the sounds were always media sources: a Hex Wave set up with yours keeps them)
+		if (!obs_data_has_user_value(s, "sounds") && !n.sfx_cover.empty() && obs_data_has_user_value(s, "sfx_cover")) {
+			n.sounds = SOUNDS_SOURCES;
+			obs_data_set_string(s, "sounds", "sources");
+		}
+		n.volume = (int)obs_data_get_int(s, "volume");
+		n.monitor = obs_data_get_bool(s, "monitor");
 		n.ui_out = obs_data_get_double(s, "ui_out");
 		n.ui_in = obs_data_get_double(s, "ui_in");
 		std::string ov = obs_data_get_string(s, "overlays");
@@ -275,7 +311,7 @@ struct Wave {
 		bool found = false;
 		for (const Item &i : items) {
 			if (found) {
-				if (i.name != cfg.sfx_cover && i.name != cfg.sfx_reveal && !cfg.overlays.count(i.name) &&
+				if (!i.keep && i.name != cfg.sfx_cover && i.name != cfg.sfx_reveal && !cfg.overlays.count(i.name) &&
 				    !is_backdrop(i))
 					ui.push_back(i.name);
 			} else if (is_backdrop(i)) {
@@ -309,7 +345,7 @@ struct Wave {
 		if (!src)
 			return;
 		obs_data_t *d = obs_data_create();
-		if (obs_source_t *ink = obs_source_get_filter_by_name(src, INK_FILTER)) {
+		if (obs_source_t *ink = ink_filter(src)) {
 			obs_data_set_double(d, "reveal", v);
 			obs_source_update(ink, d);
 			obs_source_release(ink);
@@ -335,12 +371,28 @@ struct Wave {
 		return it == opacity.end() ? 1.0 : it->second;
 	}
 
+	// The source's ink filter (referenced): a Sintools Ink Reveal that's on, else obs-shaderfilter's
+	// filter named "Ink Reveal".
+	static obs_source_t *ink_filter(obs_source_t *src)
+	{
+		obs_source_t *out = nullptr;
+		obs_source_enum_filters(
+			src,
+			[](obs_source_t *, obs_source_t *f, void *p) {
+				auto **o = static_cast<obs_source_t **>(p);
+				if (!*o && obs_source_enabled(f) && strcmp(obs_source_get_unversioned_id(f), themes::INK_ID) == 0)
+					*o = obs_source_get_ref(f);
+			},
+			&out);
+		return out ? out : obs_source_get_filter_by_name(src, INK_FILTER);
+	}
+
 	static bool has_ink(const std::string &name)
 	{
 		obs_source_t *src = obs_get_source_by_name(name.c_str());
 		if (!src)
 			return false;
-		obs_source_t *f = obs_source_get_filter_by_name(src, INK_FILTER);
+		obs_source_t *f = ink_filter(src);
 		obs_source_release(f);
 		obs_source_release(src);
 		return f != nullptr;
@@ -368,10 +420,21 @@ struct Wave {
 
 	// ------------------------------------------------------------ sounds
 
-	void sound(const std::string &name, int64_t at)
+	void sound(int which, int64_t at)
 	{
-		if (!name.empty())
-			events.push_back({at, name});
+		if (cfg.sounds == SOUNDS_OFF)
+			return;
+		if (cfg.sounds == SOUNDS_SOURCES && (which ? cfg.sfx_reveal : cfg.sfx_cover).empty())
+			return;
+		events.push_back({at, which});
+	}
+
+	void play_due(int which, double late)
+	{
+		if (cfg.sounds == SOUNDS_BUILTIN)
+			themes::sound_play(which, late, cfg.volume, cfg.monitor);
+		else if (cfg.sounds == SOUNDS_SOURCES)
+			play(which ? cfg.sfx_reveal : cfg.sfx_cover, late);
 	}
 
 	// Restart a sound source. If the wave was entered part-way (or the tick came late), seek into the
@@ -392,6 +455,10 @@ struct Wave {
 
 	void stop_sounds()
 	{
+		if (cfg.sounds == SOUNDS_BUILTIN) {
+			themes::sounds_stop();
+			return;
+		}
 		for (const std::string *n : {&cfg.sfx_cover, &cfg.sfx_reveal}) {
 			obs_source_t *src = obs_get_source_by_name(n->c_str());
 			if (src)
@@ -403,6 +470,8 @@ struct Wave {
 	// Always hear the transition sounds locally too (the stream and recording get them either way).
 	void ensure_monitoring()
 	{
+		if (cfg.sounds != SOUNDS_SOURCES)
+			return;
 		for (const std::string *n : {&cfg.sfx_cover, &cfg.sfx_reveal}) {
 			obs_source_t *src = obs_get_source_by_name(n->c_str());
 			if (src && obs_source_get_monitoring_type(src) != OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT)
@@ -529,6 +598,8 @@ struct Wave {
 			busy = true; // (only to end the run in tick)
 			return;
 		}
+		if (cfg.sounds == SOUNDS_BUILTIN)
+			themes::sounds_prepare(); // (on its channel: a scene collection switch clears them)
 		const bool cover_continues = was_active && (mode == 0 || mode == 1) &&
 					     (prev_mode == 1 || (prev_mode == 0 && e_prev < REVEAL_AT));
 		if (was_active && !cover_continues)
@@ -537,11 +608,11 @@ struct Wave {
 		const double e0 = st.offset;
 		if (mode == 0) {
 			if (!cover_continues && e0 < WAVE)
-				sound(cfg.sfx_cover, at(0));
-			sound(cfg.sfx_reveal, at(REVEAL_AT));
+				sound(0, at(0));
+			sound(1, at(REVEAL_AT));
 		} else if (mode == 1) {
 			if (!cover_continues && e0 < WAVE)
-				sound(cfg.sfx_cover, at(0));
+				sound(0, at(0));
 			for (const std::string &n : *b_ui) {
 				if (e0 >= WAVE) {
 					fade(n, 1, at(WAVE), cfg.ui_in);
@@ -561,7 +632,7 @@ struct Wave {
 				else
 					fade(n, 0, now, out);
 			}
-			sound(cfg.sfx_reveal, at(cfg.ui_out));
+			sound(1, at(cfg.ui_out));
 		} else {
 			double out = std::max(cfg.ui_out - e0, 0.001);
 			std::set<std::string> b_set(b_ui->begin(), b_ui->end());
@@ -680,7 +751,7 @@ struct Wave {
 			(now >= ev.at ? due : keep).push_back(std::move(ev));
 		events = std::move(keep);
 		for (const Event &ev : due)
-			play(ev.name, (double)(now - ev.at) / 1e9);
+			play_due(ev.which, (double)(now - ev.at) / 1e9);
 
 		std::vector<std::string> names;
 		for (auto &kv : fades)
@@ -840,17 +911,34 @@ void add_sources(obs_property_t *list, const char *id)
 		&ctx);
 }
 
+bool sounds_changed(obs_properties_t *p, obs_property_t *, obs_data_t *s)
+{
+	const std::string snd = obs_data_get_string(s, "sounds");
+	obs_property_set_visible(obs_properties_get(p, "volume"), snd == "builtin");
+	obs_property_set_visible(obs_properties_get(p, "monitor"), snd == "builtin");
+	obs_property_set_visible(obs_properties_get(p, "sfx_cover"), snd == "sources");
+	obs_property_set_visible(obs_properties_get(p, "sfx_reveal"), snd == "sources");
+	return true;
+}
+
 obs_properties_t *properties()
 {
 	obs_properties_t *p = obs_properties_create();
+	obs_properties_add_button(p, "page", "Backgrounds & Transitions settings", [](obs_properties_t *, obs_property_t *, void *) {
+		st::open_settings("themes");
+		return false;
+	});
 	obs_property_t *pal = obs_properties_add_list(p, "palette", "Palette", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(pal, "Onyx (teal, blue, violet)", "onyx");
 	obs_property_list_add_string(pal, "Crimson (black and red)", "crimson");
 	obs_properties_add_float_slider(p, "glow", "Glow outline strength", 0, 2, 0.01);
-	obs_property_t *bd = obs_properties_add_list(p, "backdrop", "Backdrop (makes a scene a menu scene)",
-						     OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
-	obs_property_list_add_string(bd, "Any Sintools Hex Backdrop", "");
-	add_sources(bd, BACKDROP_ID);
+	obs_property_t *snd = obs_properties_add_list(p, "sounds", "Sound", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(snd, "Hex Wave's own sounds", "builtin");
+	obs_property_list_add_string(snd, "My own media sources", "sources");
+	obs_property_list_add_string(snd, "None", "off");
+	obs_property_set_modified_callback(snd, sounds_changed);
+	obs_properties_add_int_slider(p, "volume", "Volume (%)", 0, 200, 1);
+	obs_properties_add_bool(p, "monitor", "Hear it in your headphones too");
 	obs_property_t *sc = obs_properties_add_list(p, "sfx_cover", "Cover sound (media source)", OBS_COMBO_TYPE_EDITABLE,
 						     OBS_COMBO_FORMAT_STRING);
 	obs_property_t *sr = obs_properties_add_list(p, "sfx_reveal", "Reveal sound (media source)", OBS_COMBO_TYPE_EDITABLE,
@@ -859,24 +947,33 @@ obs_properties_t *properties()
 	add_sources(sr, "ffmpeg_source");
 	obs_properties_add_float_slider(p, "ui_out", "UI fade-out (s)", 0, 2, 0.01);
 	obs_properties_add_float_slider(p, "ui_in", "UI fade-in (s)", 0.05, 2, 0.01);
-	obs_properties_add_text(p, "overlays", "Overlay sources, never faded (comma separated)", OBS_TEXT_DEFAULT);
+	obs_property_t *bd = obs_properties_add_list(p, "backdrop", "Backdrop (makes a scene a menu scene)",
+						     OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(bd, "Any Sintools Hex Backdrop", "");
+	add_sources(bd, BACKDROP_ID);
+	obs_properties_add_text(p, "overlays", "Also never fade (source names, comma separated)", OBS_TEXT_DEFAULT);
 	obs_properties_add_text(p, "about",
-				"A menu scene is any scene holding the backdrop. Its UI is everything stacked above it, "
-				"faded out and in around the hexes. Set the duration to about 2600 ms.",
+				"A scene holding a Sintools Hex Backdrop is a menu scene: everything stacked above the "
+				"backdrop is its UI, faded (or inked, with Sintools Ink Reveal) out and in around the hexes. "
+				"Alerts and sources with no picture are never faded.",
 				OBS_TEXT_INFO);
 	return p;
 }
 
 void defaults(obs_data_t *s)
 {
-	obs_data_set_default_string(s, "palette", "onyx");
-	obs_data_set_default_double(s, "glow", 1.0);
+	const themes::Look lk = themes::look(); // (what the settings page set)
+	obs_data_set_default_string(s, "palette", lk.palette.c_str());
+	obs_data_set_default_double(s, "glow", lk.glow);
 	obs_data_set_default_string(s, "backdrop", "");
-	obs_data_set_default_string(s, "sfx_cover", "Hex SFX Cover");
-	obs_data_set_default_string(s, "sfx_reveal", "Hex SFX Reveal");
-	obs_data_set_default_double(s, "ui_out", 0.30);
-	obs_data_set_default_double(s, "ui_in", 0.45);
-	obs_data_set_default_string(s, "overlays", "Alert Overlay");
+	obs_data_set_default_string(s, "sounds", lk.sound ? "builtin" : "off");
+	obs_data_set_default_int(s, "volume", lk.volume);
+	obs_data_set_default_bool(s, "monitor", lk.monitor);
+	obs_data_set_default_string(s, "sfx_cover", "");
+	obs_data_set_default_string(s, "sfx_reveal", "");
+	obs_data_set_default_double(s, "ui_out", lk.ui_out);
+	obs_data_set_default_double(s, "ui_in", lk.ui_in);
+	obs_data_set_default_string(s, "overlays", "");
 }
 
 float mix_a(void *, float t)
@@ -897,7 +994,7 @@ void register_sources()
 	obs_source_info si = {};
 	si.id = ID;
 	si.type = OBS_SOURCE_TYPE_TRANSITION;
-	si.get_name = [](void *) { return "Hex Wave (Sintools)"; };
+	si.get_name = [](void *) { return "Sintools Hex Wave"; };
 	si.create = [](obs_data_t *s, obs_source_t *src) -> void * {
 		auto *w = new Wave(src, s);
 		if (!w->effect) {

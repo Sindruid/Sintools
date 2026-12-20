@@ -165,7 +165,7 @@ void audio_thread()
 				// its name in Windows' Volume Mixer
 				IAudioSessionControl *sc = nullptr;
 				if (SUCCEEDED(ac->GetService(__uuidof(IAudioSessionControl), (void **)&sc))) {
-					sc->SetDisplayName(L"Sintools Share window", nullptr);
+					sc->SetDisplayName(L"Sintools Share Window", nullptr);
 					sc->Release();
 				}
 				hr = ac->Start();

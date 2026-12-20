@@ -1,0 +1,42 @@
+/* Alerts > Sound > AI Voices (tts.js) */
+.tts-intro { margin: 4px 0 12px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.tts-intro b { color: var(--text); font-weight: 600; }
+.tts-engines { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-bottom: 8px; }
+
+.tts-card { background: var(--panel); border: 1px solid var(--line); padding: 14px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+.tts-card.installed { border-color: rgba(76,195,138,.35); }
+.tts-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.tts-head h3 { margin: 0; font-size: 14.5px; font-weight: 650; letter-spacing: -0.015em; }
+.tts-by { font-size: 12px; color: var(--faint); }
+.tts-blurb { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+
+.tts-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tts-facts .chip { text-transform: none; letter-spacing: 0; font-size: 11.5px; padding: 2px 8px; }
+.tts-facts .chip b { color: var(--text); font-weight: 600; }
+.chip.fast { color: var(--ok); border-color: rgba(76,195,138,.45); background: var(--ok-dim); }
+.chip.ok { color: var(--teal); border-color: rgba(63,209,198,.4); }
+.chip.slow { color: var(--warn); border-color: rgba(232,180,76,.45); background: var(--warn-dim); }
+.tts-speedline { font-size: 11.5px; color: var(--faint); }
+
+.tts-voices { display: flex; flex-wrap: wrap; gap: 5px; }
+.tts-voices-label { width: 100%; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--faint); }
+.tts-voice { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 6px; font-size: 12px; }
+.tts-voice::before { content: ''; width: 0; height: 0; border-left: 7px solid currentColor; border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; opacity: .7; }
+.tts-voice.playing { border-color: var(--accent); color: var(--accent); }
+.tts-voice.playing::before { border: 0; width: 7px; height: 9px; background: linear-gradient(90deg, currentColor 0 35%, transparent 35% 65%, currentColor 65%); }
+.tts-voice.accent { border-style: dashed; }
+
+.tts-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 2px; }
+.tts-actions .grow { flex: 1; }
+.tts-mine { font-size: 12px; color: var(--ok); }
+.tts-err { font-size: 12px; color: var(--danger); width: 100%; }
+.tts-legal { font-size: 11px; color: var(--faint); line-height: 1.4; }
+.tts-legal a { color: var(--muted); }
+
+.tts-bar { position: relative; flex: 1; min-width: 120px; height: 22px; background: var(--well); border: 1px solid var(--line2); overflow: hidden; }
+.tts-bar > i { position: absolute; inset: 0 auto 0 0; background: var(--accent-dim); border-right: 2px solid var(--accent); transition: width .3s; }
+.tts-bar > span { position: relative; display: block; padding: 0 8px; line-height: 20px; font-size: 11.5px; white-space: nowrap; }
+
+.tts-try { display: flex; gap: 6px; }
+.tts-try input { width: min(320px, 40vw); background: var(--well); border: 1px solid var(--line2); padding: 4px 8px; font-size: 12.5px; }
+#ttsAccentRow.off, #ttsAccentRow.off .set-hint { opacity: .55; }

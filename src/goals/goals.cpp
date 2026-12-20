@@ -192,7 +192,7 @@ Goal Goal::from_json(const QJsonObject &o, const Goal &b)
 	std::sort(g.milestones.begin(), g.milestones.end(), [](const Milestone &x, const Milestone &y) { return x.at < y.at; });
 	g.bar_to = clampi(o, "barTo", b.bar_to, 0, 1);
 	g.at_end = clampi(o, "atEnd", b.at_end, 0, 1);
-	g.reset = clampi(o, "reset", b.reset, 0, 1);
+	g.reset = o.value("reset").isBool() ? (o.value("reset").toBool() ? 1 : 0) : clampi(o, "reset", b.reset, 0, 1);
 	g.step = clampd(o, "step", b.step, 0.01, 1e9);
 	g.format = clampi(o, "format", b.format, 0, 1);
 	g.prefix = text_of(o, "prefix", b.prefix, 8);
