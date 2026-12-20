@@ -98,7 +98,7 @@ Each destination gets a line with its status, live stats and start / stop.
 
 ## Sintools Chat and Sintools Alerts
 
-Chat and alerts on stream, as native sources (**+ → Sintools Chat**, **+ → Sintools Alerts**). Each message or alert is drawn once with Qt and uploaded as a texture. After that, each frame only moves and fades a few quads on the GPU (`data/overlay.effect`), and nothing animates while chat is quiet. An empty channel means the signed-in one. **Made-up chat** and **Made-up alerts** help with positioning.
+Chat and alerts on stream, as native sources (**+ → Sintools Chat**, **+ → Sintools Alerts**). Each message or alert is drawn once with Qt and uploaded as a texture. After that, each frame only moves and fades a few quads on the GPU (`data/overlay.effect`), and nothing animates while chat is quiet. Sintools Chat shows the channel you type, and an empty box means the signed-in one. Sintools Alerts always uses the signed-in Twitch and Kick channels. Its channel box is shown only for a platform you aren't signed in to, so a typo can't point it at an empty chat. **Made-up chat** and **Made-up alerts** help with positioning.
 
 ### Sintools Chat
 

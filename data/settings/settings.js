@@ -1568,8 +1568,14 @@
 			if (box) box.checked = !!v;
 			if (r && document.activeElement !== r) { r.value = v; paintRange(r, 'ac.' + k); }
 			if (col && document.activeElement !== col) col.value = v || (k === 'bg' ? '#1f1f23' : '#efeff1');
-			if (text && document.activeElement !== text) text.value = ac[set.dataset.chan] ?? '';
-			if (text) text.disabled = !v;
+			// (a signed-in platform always uses its own channel: the box shows it, and can't be typed in)
+			const mine = text ? (state.accounts?.[k]?.signed_in ? state.accounts[k].login || '' : '') : '';
+			if (text && document.activeElement !== text) text.value = mine || (ac[set.dataset.chan] ?? '');
+			if (text) {
+				text.disabled = !v || !!mine;
+				text.title = mine ? 'Your signed-in channel' : '';
+				text.placeholder = mine ? '' : 'Channel name';
+			}
 			const theme = set.querySelector('[data-theme]');
 			if (theme) theme.hidden = !v;
 			for (const b of set.querySelectorAll('.seg button')) b.classList.toggle('on', String(v) === b.dataset.v);

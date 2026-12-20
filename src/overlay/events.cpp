@@ -1,6 +1,7 @@
 // Sintools' Twitch EventSub socket, shared by the alerts, the Activity dock and Chat+, and Kick's
 // follows (see events.hpp). Chat itself comes from the shared chat feed (obs-shared/sintools-chat/feed.cpp).
 #include "events.hpp"
+#include "account.hpp" // (obs-shared/sintools-chat/: the signed-in channels)
 #include "chat/api.hpp"
 #include "async.hpp"
 #include "ws.hpp"
@@ -804,6 +805,15 @@ void events_exit()
 	g_kf.links.clear();
 	delete g_sweep; // (before the feed's host() goes, and these timers with it)
 	g_sweep = nullptr;
+}
+
+QString own_channel(const QString &typed, const QString &platform)
+{
+	Account a = account();
+	std::string me = platform == "kick" ? a.kick_login : a.twitch_login;
+	if (!me.empty())
+		return QString::fromStdString(me).toLower();
+	return channel_of(typed, platform);
 }
 
 } // namespace ov

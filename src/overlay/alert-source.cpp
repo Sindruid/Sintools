@@ -31,6 +31,7 @@
 #include "tips/tips.hpp"
 #include "tts/tts.hpp"
 #include "automod.hpp"
+#include "account.hpp" // (obs-shared/sintools-chat/: the signed-in channels)
 #include "youtube/youtube.hpp"
 
 #include <obs-frontend-api.h>
@@ -794,8 +795,24 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		if (images_changed && !now)
 			drop_videos(); // (a video that's gone, or replaced)
 		std::weak_ptr<Ui> w = weak_from_this();
-		QString t = c.twitch_on && !c.test ? channel_of(c.channel, "twitch") : QString();
-		QString k = c.kick_on && !c.test ? channel_of(c.kick, "kick") : QString();
+		// (the signed-in channels, whatever its old channel boxes say: those are only for a platform
+		//  that isn't signed in)
+		QString t = c.twitch_on && !c.test ? own_channel(c.channel, "twitch") : QString();
+		QString k = c.kick_on && !c.test ? own_channel(c.kick, "kick") : QString();
+		auto ignored = [&](const QString &typed, const QString &used, const char *pf) {
+			QString ty = channel_of(typed, pf);
+			if (typed.trimmed().isEmpty() || used.isEmpty() || ty == used)
+				return;
+			if (obs_source_t *s = obs_weak_source_get_source(weak)) {
+				st::info("alerts: '%s' uses the signed-in %s channel %s, not '%s' from its properties",
+					 obs_source_get_name(s), pf, used.toUtf8().constData(), typed.trimmed().toUtf8().constData());
+				obs_source_release(s);
+			}
+		};
+		if (t != tw_on)
+			ignored(c.channel, t, "twitch");
+		if (k != kk_on)
+			ignored(c.kick, k, "kick");
 		auto link = [&](const QString &platform, const QString &ch) -> std::shared_ptr<Link> {
 			if (ch.isEmpty())
 				return nullptr;
@@ -1917,8 +1934,7 @@ struct AlertSrc {
 		obs_properties_t *p = obs_properties_create();
 		obs_properties_add_text(p, "note",
 					"Native OBS alerts with audio on this source's fader. Configure text, sounds, images, "
-					"TTS, colors, and placement in Tools → Sintools: Settings → Alerts. "
-					"Leave channel empty to use your signed-in account.",
+					"TTS, colors, and placement in Tools → Sintools: Settings → Alerts.",
 					OBS_TEXT_INFO);
 		obs_properties_add_button2(p, "open", "Open Alert Settings",
 					   [](obs_properties_t *, obs_property_t *, void *) {
@@ -1926,10 +1942,25 @@ struct AlertSrc {
 						   return false;
 					   },
 					   nullptr);
-		obs_properties_add_bool(p, "twitch_on", "Twitch Alerts");
-		obs_properties_add_text(p, "channel", "Twitch Channel", OBS_TEXT_DEFAULT);
-		obs_properties_add_bool(p, "kick_on", "Kick Alerts");
-		obs_properties_add_text(p, "kick", "Kick Channel", OBS_TEXT_DEFAULT);
+		// The channels are the signed-in ones. A channel box shows only for a platform that isn't
+		// signed in (then the alerts come from that channel's public chat: subs, bits, raids)
+		ov::Account acct = ov::account();
+		auto channel = [&](const char *on, const char *on_name, const char *key, const char *pf, const std::string &me) {
+			obs_properties_add_bool(p, on, on_name);
+			if (!me.empty()) {
+				std::string note = std::string(pf) + " channel: " + me + " (the one you're signed in to)";
+				obs_property_t *i = obs_properties_add_text(p, (std::string(key) + "_signed_in").c_str(),
+									     note.c_str(), OBS_TEXT_INFO);
+				obs_property_text_set_info_word_wrap(i, true);
+			} else {
+				obs_properties_add_text(p, key,
+							(std::string(pf) + " Channel (used until you sign in to " + pf +
+							 " under Settings → Accounts)").c_str(),
+							OBS_TEXT_DEFAULT);
+			}
+		};
+		channel("twitch_on", "Twitch Alerts", "channel", "Twitch", acct.twitch_login);
+		channel("kick_on", "Kick Alerts", "kick", "Kick", acct.kick_login);
 		obs_properties_add_bool(p, "youtube_on", "YouTube Alerts (Super Chats & Members)");
 		obs_properties_add_bool(p, "tips_on", "Tips & Donations");
 		obs_property_t *sty = obs_properties_add_list(p, "style", "Theme", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);

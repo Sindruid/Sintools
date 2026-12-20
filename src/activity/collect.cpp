@@ -394,8 +394,8 @@ void Collector::stop()
 void Collector::apply(const Cfg &c)
 {
 	std::weak_ptr<Impl> w = d;
-	QString t = c.twitch ? ov::channel_of(c.twitch_channel, "twitch") : QString();
-	QString k = c.kick ? ov::channel_of(c.kick_channel, "kick") : QString();
+	QString t = c.twitch ? ov::own_channel(c.twitch_channel, "twitch") : QString();
+	QString k = c.kick ? ov::own_channel(c.kick_channel, "kick") : QString();
 	auto link = [&](const QString &platform, const QString &ch) -> std::shared_ptr<ov::Link> {
 		if (ch.isEmpty())
 			return nullptr;

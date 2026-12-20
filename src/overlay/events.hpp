@@ -56,6 +56,11 @@ struct KickFollowLink {
 };
 void want_kick_follows(const std::shared_ptr<KickFollowLink> &link);
 
+// The channel Sintools Alerts and the Activity dock listen to on a platform: always the signed-in
+// one, so a typo in a source's channel box can't send them to an empty chat. `typed` is used only
+// while that platform isn't signed in (an account that only reads a public chat). Any thread.
+QString own_channel(const QString &typed, const QString &platform);
+
 void events_loaded();
 void events_account_changed();
 void events_exit(); // OBS is closing: before the chat engine's exit
