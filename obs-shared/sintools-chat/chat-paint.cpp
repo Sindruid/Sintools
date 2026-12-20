@@ -280,6 +280,11 @@ std::optional<ChatParts> chat_parts(const cp::Msg &m, const Room &room, const Ch
 		p.tags.push_back("first chat");
 	if (!m.tag("yt-tag").isEmpty())
 		p.tags.push_back(m.tag("yt-tag"));
+	// stream activity (engine_activity): its label, and it stands out like a highlight
+	if (!m.tag("act-tag").isEmpty()) {
+		p.tags.push_back(m.tag("act-tag"));
+		p.highlight = true;
+	}
 	p.want_pronoun = L.pronouns && (m.platform == "twitch" || m.platform.isEmpty());
 
 	// badges: Twitch's pictures (with a sign-in), Kick's own
@@ -529,13 +534,15 @@ std::shared_ptr<ChatLine> paint_chat(const ChatParts &p, const ChatLook &L, int 
 				toks.push_back(t);
 			}
 	}
-	toks.push_back({Tok::Text, p.name, &T.name, ncol, fn.horizontalAdvance(p.name)});
-	if (L.colon && !p.action)
-		toks.push_back({Tok::Text, ":", &T.name, ncol, fn.horizontalAdvance(":")});
-	if (L.name_line && !o.one_line)
-		toks.push_back({Tok::Break});
-	else
-		toks.push_back({Tok::Space, " ", &T.name, ncol, T.chips ? .4 * 1.22 * S : .35 * S});
+	if (!p.name.isEmpty()) { // (stream activity nobody did has none: a hype train, an ad break)
+		toks.push_back({Tok::Text, p.name, &T.name, ncol, fn.horizontalAdvance(p.name)});
+		if (L.colon && !p.action)
+			toks.push_back({Tok::Text, ":", &T.name, ncol, fn.horizontalAdvance(":")});
+		if (L.name_line && !o.one_line)
+			toks.push_back({Tok::Break});
+		else
+			toks.push_back({Tok::Space, " ", &T.name, ncol, T.chips ? .4 * 1.22 * S : .35 * S});
+	}
 
 	// the message
 	int left = o.max_chars > 0 ? o.max_chars : INT32_MAX;

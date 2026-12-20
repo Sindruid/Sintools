@@ -48,6 +48,19 @@ void engine_account_changed();                // a sign-in of this plugin change
 void engine_exit();                           // OBS is closing (UI thread)
 void engine_unload();                         // module unload
 
+// Stream activity, for chats with "activity" on in their look (a line of its own among the
+// messages, for the kinds they show). Sent to every chat in OBS, both plugins'. Any thread. When
+// both plugins are loaded, Sintools sends them (its Activity dock's events) and OBSPETS doesn't.
+struct Activity {
+	std::string kind;     // look.hpp's ACTIVITY_KINDS: follow, sub, resub, gift, bomb, raid, bits, ...
+	std::string label;    // the little label before the name ("Raid")
+	std::string platform; // twitch | kick | youtube | tips
+	std::string name, login, color; // color "#rrggbb" or ""
+	std::string text;     // what happened, after the name ("raided with 12 viewers")
+	std::string msg;      // what they wrote with it ("" none)
+};
+void engine_activity(const Activity &a);
+
 extern const char *const CHAT_ID;    // "sintools_chat"
 extern const char *const LEGACY_ID;  // "obspet_chat"
 extern const char *const OLD_SINTOOLS_ID; // "sindruid_chat": Sintools 0.3.0's (as Sindruid Tools); its keys are this engine's

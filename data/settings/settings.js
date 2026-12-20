@@ -598,6 +598,10 @@
 			['anim', 'seg', 'New messages', '', 'slide:Slide in,fade:Fade in,pop:Pop in,none:Just appear'],
 			['history', 'toggle', 'Last messages when it starts', 'The chat shows the channel\'s last few messages when OBS opens, instead of starting empty.'],
 		],
+		activity: [
+			['activity', 'toggle', 'Stream activity in the chat', 'Follows, subs, raids and the rest, each a line of its own among the messages. It comes from the Activity dock, so it shows what that dock hears. (YouTube\'s Super Chats and memberships are in the chat already.)'],
+			['activity_kinds', 'kinds', 'Which ones', 'Tap to show or hide each kind. The Activity dock\'s Test event button sends one to try it.', 'follow:Follows,sub:Subs,resub:Resubs,gift:Gift subs,bomb:Gift bombs,raid:Raids,bits:Cheers,kicks:Kicks,host:Hosts,redeem:Redemptions,unlock:Emote unlocks,hype:Hype trains,power:Power-ups,charity:Charity,tip:Tips,shoutout:Shoutouts,streak:Watch streaks,ad:Ad breaks', () => cl.activity],
+		],
 		filters: [
 			['hide_users', 'text', 'Hide these chatters · every platform', 'Comma separated: bots, usually. Only on stream: Chat+ keeps its own list, so you still see them there.'],
 			['hide_twitch', 'text', 'Hide on Twitch', 'Only their Twitch messages.'],
@@ -800,7 +804,7 @@
 		for (const [tabName, rows] of Object.entries(CL_ROWS)) {
 			for (const [k, kind, name, hint, extra, when] of rows) {
 				const set = document.createElement('div');
-				set.className = 'set' + (kind === 'text' || kind === 'font' ? ' wide' : '');
+				set.className = 'set' + (kind === 'text' || kind === 'font' || kind === 'kinds' ? ' wide' : '');
 				set.dataset.cl = k;
 				set.dataset.cltab = tabName;
 				set.innerHTML = '<div class="set-name"></div><div class="set-hint"></div><div class="ctl"></div>';
@@ -816,6 +820,21 @@
 						b.dataset.v = v;
 						b.textContent = label;
 						b.onclick = () => clChange({ [k]: /^\d+$/.test(v) ? +v : v });
+						ctl.append(b);
+					}
+				} else if (kind === 'kinds') { // a comma list of ids, each a chip that's on or off
+					ctl.classList.add('chips');
+					for (const pair of extra.split(',')) {
+						const [v, label] = pair.split(':');
+						const b = document.createElement('button');
+						b.type = 'button';
+						b.dataset.v = v;
+						b.textContent = label;
+						b.onclick = () => {
+							const on = new Set(String(cl[k] || '').split(',').filter(Boolean));
+							if (on.has(v)) on.delete(v); else on.add(v);
+							clChange({ [k]: extra.split(',').map(x => x.split(':')[0]).filter(x => on.has(x)).join(',') });
+						};
 						ctl.append(b);
 					}
 				} else if (kind === 'range') {
@@ -928,6 +947,7 @@
 			if (set.hidden) continue;
 			const kind = set._kind;
 			if (kind === 'seg') for (const b of set.querySelectorAll('.seg button')) b.classList.toggle('on', String(v) === b.dataset.v);
+			else if (kind === 'kinds') { const on = String(v || '').split(','); for (const b of set.querySelectorAll('.chips button')) { b.classList.toggle('on', on.includes(b.dataset.v)); b.setAttribute('aria-pressed', String(on.includes(b.dataset.v))); } }
 			else if (kind === 'range') { const r = set.querySelector('input'); if (document.activeElement !== r) { r.value = v; set._show(); } }
 			else if (kind === 'toggle') set.querySelector('input').checked = !!v;
 			else if (kind === 'color' || kind === 'alpha') {

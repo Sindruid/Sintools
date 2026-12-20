@@ -1,6 +1,7 @@
 // The Activity dock (see dock.hpp and activity.hpp).
 #include "dock.hpp"
 #include "collect.hpp"
+#include "engine.hpp"
 #include "chat/icons.hpp"
 #include "ears.hpp"
 #include "images.hpp"
@@ -79,6 +80,29 @@ using ItemP = std::shared_ptr<Item>;
 class View;
 
 } // namespace
+
+// To Sintools Chat (the chats on stream with "Stream activity" on show it as a line of its own).
+// What a viewer wrote with it goes too, unless chat shows it already (a cheer's, a redemption's).
+static void to_chat(const Ev &e)
+{
+	const Kind *k = kind(e.kind);
+	if (!k)
+		return;
+	ov::Activity a;
+	a.kind = k->id;
+	a.label = k->label;
+	a.platform = e.platform.toStdString();
+	a.name = e.name.toStdString();
+	a.login = e.login.toStdString();
+	QString text;
+	for (auto &[s, bold] : describe(e))
+		text += s;
+	a.text = text.trimmed().toStdString();
+	static const QStringList with_msg = {"sub", "resub", "gift", "bomb", "tip", "kicks", "charity", "shoutout"};
+	if (with_msg.contains(e.kind))
+		a.msg = e.msg.toStdString();
+	ov::engine_activity(a);
+}
 
 struct Dock::Impl {
 	Dock *w = nullptr;
@@ -672,7 +696,11 @@ void Dock::Impl::build()
 	});
 	tick.start();
 
-	col.on_event = [this](Ev e) { add(std::move(e)); };
+	col.on_event = [this](Ev e) {
+		if (!down)
+			to_chat(e);
+		add(std::move(e));
+	};
 	col.on_recipient = [this](const QString &id, const QString &name) { recipient(id, name); };
 	restyle();
 }
@@ -830,6 +858,7 @@ void Dock::Impl::test_event()
 	Ev e = Collector::sample(on[QRandomGenerator::global()->bounded((int)on.size())]);
 	bool was = paused;
 	paused = false; // (asked for: shown at once)
+	to_chat(e);
 	add(std::move(e));
 	paused = was;
 }

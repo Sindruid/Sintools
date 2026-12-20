@@ -214,6 +214,80 @@ cp::Msg sample_msg(int i, const QString &me)
 	return m;
 }
 
+// ------------------------------------------------------------------ stream activity (engine_activity)
+
+QJsonObject activity_json(const Activity &a)
+{
+	QJsonObject o;
+	o["kind"] = QString::fromStdString(a.kind);
+	o["label"] = QString::fromStdString(a.label);
+	o["platform"] = QString::fromStdString(a.platform);
+	o["name"] = QString::fromStdString(a.name);
+	o["login"] = QString::fromStdString(a.login);
+	o["color"] = QString::fromStdString(a.color);
+	o["text"] = QString::fromStdString(a.text);
+	o["msg"] = QString::fromStdString(a.msg);
+	return o;
+}
+
+// One as a chat line: its label, the name, what happened, and what they wrote with it
+cp::Msg activity_msg(const QJsonObject &a)
+{
+	cp::Msg m;
+	m.platform = a.value("platform").toString();
+	m.cmd = "PRIVMSG";
+	QString name = a.value("name").toString(), login = a.value("login").toString();
+	m.nick = (login.isEmpty() ? name : login).toLower();
+	QString text = a.value("text").toString().trimmed(), msg = a.value("msg").toString().trimmed();
+	m.text = msg.isEmpty() ? text : text + QString::fromUtf8(" \xE2\x80\x94 ") + msg;
+	m.set("display-name", name);
+	m.set("color", a.value("color").toString());
+	m.set("act-tag", a.value("label").toString());
+	return m;
+}
+
+// made-up ones (the made-up chat, the preview)
+struct ActSample {
+	const char *kind, *label, *name, *color, *text, *msg;
+};
+const ActSample ACT_SAMPLES[] = {
+	{"raid", "Raid", "StarfallTV", "#9146FF", "raided with 42 viewers", ""},
+	{"resub", "Resub", "pixelpanda", "#FF4500", "resubscribed \xC2\xB7 12 months", "a whole year already!"},
+	{"follow", "Follow", "cozy_cactus", "#9ACD32", "followed", ""},
+	{"bomb", "Gift bomb", "Nightowl", "#1E90FF", "gifted 5 subs", ""},
+	{"bits", "Cheer", "lurkingLuna", "", "cheered 500 bits", ""},
+	{"sub", "Sub", "quietfern", "#2E8B57", "subscribed", ""},
+	{"gift", "Gift sub", "toastyboi", "#DAA520", "gifted a sub to quietfern", ""},
+	{"redeem", "Redemption", "ModMatt", "#8A2BE2", "redeemed Hydrate", ""},
+	{"tip", "Tip", "Nightowl", "#1E90FF", "tipped $5.00", "keep it up!"},
+	{"kicks", "Kicks", "pixelpanda", "#FF4500", "sent 100 Kicks", ""},
+	{"host", "Host", "StarfallTV", "#53FC18", "hosted with 12 viewers", ""},
+	{"hype", "Hype train", "", "", "started level 1", ""},
+	{"charity", "Charity", "cozy_cactus", "#9ACD32", "gave $10.00", ""},
+};
+
+// the i-th made-up one this look shows (false: it shows none)
+bool sample_activity(const ChatLook &L, int i, QJsonObject &out)
+{
+	const int n = (int)(sizeof ACT_SAMPLES / sizeof ACT_SAMPLES[0]);
+	for (int k = 0; k < n; k++) {
+		const ActSample &a = ACT_SAMPLES[(i + k) % n];
+		if (!L.shows_activity(a.kind))
+			continue;
+		Activity x;
+		x.kind = a.kind;
+		x.label = a.label;
+		x.platform = a.kind == std::string("kicks") || a.kind == std::string("host") ? "kick" : "test";
+		x.name = a.name;
+		x.color = a.color;
+		x.text = a.text;
+		x.msg = a.msg;
+		out = activity_json(x);
+		return true;
+	}
+	return false;
+}
+
 // ------------------------------------------------------------------ the UI side -> the graphics side
 
 struct Meta {
@@ -924,10 +998,33 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		return me.isEmpty() ? QString("you") : me;
 	}
 
+	// stream activity (engine_activity): a line of its own, if this chat shows that kind
+	void activity(const QJsonObject &a)
+	{
+		if (!ready() || !cfg.look.shows_activity(a.value("kind").toString().toStdString()))
+			return;
+		QString pf = a.value("platform").toString();
+		if ((pf == "twitch" && !cfg.twitch_on) || (pf == "kick" && !cfg.kick_on) || (pf == "youtube" && !cfg.youtube))
+			return;
+		cp::Msg m = activity_msg(a);
+		m.set("id", "a" + QString::number(++n));
+		static const Room none;
+		incoming(m, none, false, false);
+	}
+
 	void test_tick()
 	{
 		if (!ready())
 			return;
+		QJsonObject act;
+		if (test_i % 5 == 4 && sample_activity(cfg.look, test_i / 5, act)) {
+			test_i++;
+			cp::Msg m = activity_msg(act);
+			m.set("id", "ta" + QString::number(test_i) + "-" + QString::number(gen));
+			static const Room none;
+			incoming(m, none, false, false);
+			return;
+		}
 		cp::Msg m = sample_msg(test_i++, test_me());
 		m.set("id", "t" + QString::number(test_i) + "-" + QString::number(gen));
 		incoming(m, sample_room(), false, false);
@@ -1668,6 +1765,11 @@ struct ChatSrc {
 		obs_property_t *ah = obs_properties_add_bool(what, "automod_hold", "Wait for Auto mod (OBSPETS)");
 		obs_property_set_long_description(ah, "A new message waits, unseen, until OBSPETS' Auto mod has checked it, so what it "
 						      "deletes never shows. Only on the channel you're signed in to.");
+		obs_property_t *ac = obs_properties_add_bool(what, "activity", "Stream activity in the chat");
+		obs_property_set_long_description(ac, "Follows, subs, raids, cheers and the rest, each a line of its own among the messages.");
+		obs_property_t *ak = obs_properties_add_text(what, "activity_kinds", "Which activity (comma separated)", OBS_TEXT_DEFAULT);
+		obs_property_set_long_description(ak, "Any of: follow, sub, resub, gift, bomb, raid, bits, kicks, host, redeem, unlock, "
+						      "hype, power, charity, tip, shoutout, streak, ad");
 		obs_properties_add_group(p, "what_group", "What it shows (its own)", OBS_GROUP_NORMAL, what);
 
 		auto vis = [](obs_properties_t *pp, obs_property_t *, obs_data_t *s) {
@@ -1747,6 +1849,8 @@ void handle_broadcast(const std::string &call, const std::string &args)
 			});
 		} else if (call == "youtube_state") {
 			each_ui([](Ui &u) { u.set_status(); });
+		} else if (call == "activity") {
+			each_ui([&](Ui &u) { u.activity(a); });
 		}
 	});
 }
@@ -1765,9 +1869,12 @@ QImage preview(const ChatLook &L, int W, int H, bool &pending)
 	std::vector<std::shared_ptr<ChatLine>> painted;
 	pending = false;
 	int n = (int)(sizeof SAMPLES / sizeof SAMPLES[0]);
+	QJsonObject act;
+	const bool with_act = sample_activity(L, 0, act);
 	for (int i = 0; i < n; i++) {
-		cp::Msg m = sample_msg(i, me);
-		auto p = chat_parts(m, sample_room(), L, f, mine);
+		// (one activity line among them, when the look shows activity)
+		cp::Msg m = with_act && i == n - 4 ? activity_msg(act) : sample_msg(i, me);
+		auto p = chat_parts(m, with_act && i == n - 4 ? Room() : sample_room(), L, f, mine);
 		if (!p)
 			continue;
 		if (!chat_ready(*p, L))
@@ -1821,6 +1928,13 @@ void engine_load(EngineHost host)
 	set_provider(g_cfg.plugin, g_cfg.provider);
 	on_broadcast(handle_broadcast);
 	kit::load_fonts();
+}
+
+void engine_activity(const Activity &a)
+{
+	if (a.kind.empty())
+		return;
+	broadcast("activity", QJsonDocument(activity_json(a)).toJson(QJsonDocument::Compact).toStdString());
 }
 
 bool engine_type_registered(const char *id)

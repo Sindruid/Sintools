@@ -10,6 +10,26 @@ namespace ov {
 
 const char *DEFAULT_BOTS = "nightbot,streamelements,streamlabs,moobot,fossabot,wizebot,sery_bot,soundalerts,botrix,kickbot";
 
+const char *ACTIVITY_KINDS = "follow:Follows,sub:Subs,resub:Resubs,gift:Gift subs,bomb:Gift bombs,raid:Raids,"
+			     "bits:Cheers,kicks:Kicks,host:Hosts,redeem:Redemptions,unlock:Emote unlocks,hype:Hype trains,"
+			     "power:Power-ups,charity:Charity,tip:Tips,shoutout:Shoutouts,streak:Watch streaks,ad:Ad breaks";
+
+bool ChatLook::shows_activity(const std::string &kind) const
+{
+	if (!activity || kind.empty())
+		return false;
+	size_t at = 0;
+	while (at <= activity_kinds.size()) {
+		size_t end = activity_kinds.find(',', at);
+		if (end == std::string::npos)
+			end = activity_kinds.size();
+		if (activity_kinds.compare(at, end - at, kind) == 0)
+			return true;
+		at = end + 1;
+	}
+	return false;
+}
+
 namespace {
 
 bool has(obs_data_t *d, const char *k)
@@ -112,6 +132,11 @@ void ChatLook::read(obs_data_t *d)
 	rd(d, "anim", anim, {"slide", "fade", "pop", "none"});
 	rd(d, "history", history);
 	rd(d, "automod_hold", automod_hold);
+	rd(d, "activity", activity);
+	rd(d, "activity_kinds", activity_kinds);
+	activity_kinds.erase(std::remove(activity_kinds.begin(), activity_kinds.end(), ' '), activity_kinds.end());
+	if (activity_kinds.size() > 400)
+		activity_kinds.resize(400);
 }
 
 void ChatLook::write(obs_data_t *d) const
@@ -165,6 +190,8 @@ void ChatLook::write(obs_data_t *d) const
 	obs_data_set_string(d, "anim", anim.c_str());
 	obs_data_set_bool(d, "history", history);
 	obs_data_set_bool(d, "automod_hold", automod_hold);
+	obs_data_set_bool(d, "activity", activity);
+	obs_data_set_string(d, "activity_kinds", activity_kinds.c_str());
 }
 
 void ChatLook::set_defaults(obs_data_t *d)
@@ -209,7 +236,8 @@ std::string ChatLook::paint_key() const
 	k.words.clear();
 	k.max = k.fade = 0;
 	k.order = k.anim = "";
-	k.history = k.automod_hold = false;
+	k.history = k.automod_hold = k.activity = false;
+	k.activity_kinds.clear();
 	return k.json();
 }
 

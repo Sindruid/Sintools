@@ -54,6 +54,11 @@ struct ChatLook {
 	std::string anim = "slide"; // slide | fade | pop | none
 	bool history = false;       // the last messages when it starts
 	bool automod_hold = false;  // OBSPETS' Auto mod: a new line waits for its check
+	// Stream activity (follows, subs, raids...) as lines of their own among the messages. Off by
+	// default. activity_kinds: which ones, comma separated (Sintools' Activity kinds, ACTIVITY_KINDS)
+	bool activity = false;
+	std::string activity_kinds = "follow,sub,resub,gift,bomb,raid,bits,kicks,host,redeem,hype,charity,tip";
+	bool shows_activity(const std::string &kind) const;
 
 	static ChatLook defaults();
 	// Reads every key `d` has (the rest stay as they are). Out-of-range values are clamped.
@@ -70,6 +75,8 @@ struct ChatLook {
 };
 
 extern const char *DEFAULT_BOTS;
+// Every kind of activity a chat can show, in the settings pages' order: "id:Label,..."
+extern const char *ACTIVITY_KINDS;
 
 // The one look every following chat uses. Any thread.
 ChatLook shared_look();
