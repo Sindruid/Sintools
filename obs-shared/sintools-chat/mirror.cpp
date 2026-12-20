@@ -24,6 +24,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
 
 #include <algorithm>
 #include <atomic>
@@ -35,6 +37,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
@@ -78,7 +81,7 @@ bool g_runs = false;           // this plugin runs it
 std::atomic<bool> g_alive{false}; // (its procs outlive nothing: OBS calls them only while loaded)
 bool g_loaded = false, g_closing = false;
 std::string g_capture = "off"; // on | failed | off
-unsigned long g_capture_err = 0; // why it failed: SetWindowDisplayAffinity's error (8: the graphics driver)
+unsigned long g_capture_err = 0; // why it failed: SetWindowDisplayAffinity's error (8 on Windows 10: an UpdateLayeredWindow window)
 
 // Windows 10 2004 (build 19041) or newer: older ones can't leave a window out of captures at all
 bool old_windows()
@@ -230,7 +233,7 @@ Gfx G;
 bool g_cb_on = false; // (UI thread)
 
 class Win;
-QPointer<Win> g_win;
+Win *g_win = nullptr; // (UI thread)
 void take_frame_ui(void *);
 
 void post(Frame f)
@@ -568,8 +571,8 @@ void render_cb(void *, uint32_t, uint32_t)
 	// near what was there last time. Nothing there last time: everywhere, but on a big texture only
 	// every 4th frame, and in between it doesn't draw at all.
 	++G.frames;
-	const bool small = (uint64_t)tw * th <= 600'000;
-	const bool full = G.force_full || small || G.frames % 8 == 0 || (G.content.isEmpty() && G.frames % 4 == 0);
+	const bool little = (uint64_t)tw * th <= 600'000;
+	const bool full = G.force_full || little || G.frames % 8 == 0 || (G.content.isEmpty() && G.frames % 4 == 0);
 	bool ok = G.tr && G.stage && (full || !G.content.isEmpty());
 	const float view[4] = {(float)((u.left() - ox) / s), (float)((u.left() + u.width() - ox) / s), (float)((u.top() - oy) / s),
 			       (float)((u.top() + u.height() - oy) / s)};
@@ -699,158 +702,172 @@ QScreen *picked_screen()
 	return QGuiApplication::primaryScreen();
 }
 
-class Win : public QWidget {
+// The window over your screen: a plain Windows window, not a Qt one. Qt draws a see-through window
+// with UpdateLayeredWindow, and Windows 10 won't leave such a window out of captures
+// (SetWindowDisplayAffinity: error 8; Windows 11 will). So it's drawn the way both do: layered with
+// one alpha for the whole window (SetLayeredWindowAttributes: clicks go through, with
+// WS_EX_TRANSPARENT), and see-through per pixel by DWM (DwmExtendFrameIntoClientArea), the pixels
+// premultiplied, put on with BitBlt. (OBS's own capture-setting pass skips it too: it's no Qt window.)
+class Win {
 public:
 	Win()
-		: QWidget(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool | Qt::WindowDoesNotAcceptFocus |
-					   Qt::NoDropShadowWindowHint | Qt::WindowTransparentForInput)
 	{
-		setAttribute(Qt::WA_TranslucentBackground);
-		setAttribute(Qt::WA_NoSystemBackground);
-		setAttribute(Qt::WA_ShowWithoutActivating);
-		setAttribute(Qt::WA_TransparentForMouseEvents);
-		setAttribute(Qt::WA_DeleteOnClose, false);
-		setWindowTitle(g_plugin == "obspet" ? "OBSPETS: on your screen" : "Sintools: pets and chat on your screen");
+		static const wchar_t *cls = register_class();
+		const std::wstring title = g_plugin == "obspet" ? L"OBSPETS: on your screen" : L"Sintools: pets and chat on your screen";
+		hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, cls,
+				       title.c_str(), WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, module(), nullptr);
+		if (!hwnd)
+			return;
+		SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)this);
+		SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+		MARGINS m = {-1, -1, -1, -1};
+		DwmExtendFrameIntoClientArea(hwnd, &m);
+	}
+	~Win()
+	{
+		if (hwnd) {
+			SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+			DestroyWindow(hwnd);
+		}
+		free_dib();
+	}
+	Win(const Win &) = delete;
+	Win &operator=(const Win &) = delete;
+
+	bool isVisible() const { return hwnd && IsWindowVisible(hwnd); }
+	void hide()
+	{
+		if (isVisible())
+			ShowWindow(hwnd, SW_HIDE);
 	}
 
-	// the monitor it's on: its place (logical px) and how many physical px a logical one is
+	// the monitor it's on: its top-left in physical px (Qt keeps a screen's native top-left)
 	void place(QScreen *s)
 	{
 		origin = s->geometry().topLeft();
-		dpr = s->devicePixelRatio();
 		u = QRect(); // (moved there with the next frame)
 	}
 
 	void take(Frame f)
 	{
+		if (!hwnd)
+			return;
 		if (f.u.isEmpty()) {
 			hide();
 			u = QRect();
-			img = QImage();
+			shown = QRect();
 			return;
 		}
-		QRect dirty = shown | f.r;
-		if (f.u != u || !isVisible()) {
-			u = f.u;
-			setGeometry(logical(u));
-			dirty = QRect(QPoint(0, 0), u.size());
-		}
-		shown = f.r;
-		img = f.img;
-		if (!isVisible()) {
-			// (after a refusal, Windows is asked again every 2 s, not every frame: no flicker, no log spam)
+		const bool visible = isVisible();
+		if (!visible) {
+			// (after a refusal, Windows is asked again every 2 s, not every frame: no log spam)
 			const uint64_t now = os_gettime_ns();
-			if (g_capture == "failed" && now - failed_ns < 2'000'000'000ULL) {
-				u = QRect();
+			if (g_capture == "failed" && now - failed_ns < 2'000'000'000ULL)
+				return;
+			// left out of captures before anything of it is ever shown
+			if (!exclude()) {
+				fail();
 				return;
 			}
-			// left out of captures before it's ever shown (winId makes its native window). Some
-			// Windows only take it once the window is up: then it's shown with nothing in it (Qt
-			// clears it: see-through), asked again, and only drawn in once it's left out.
-			if (!exclude()) {
-				const QImage held = img;
-				img = QImage();
-				show();
-				img = held;
-				if (!exclude()) {
-					hide();
-					fail();
-					return;
-				}
-			} else {
-				show();
-				if (!exclude()) { // (on top, now that it's up; and still left out)
-					hide();
-					fail();
-					return;
-				}
+		}
+		QRect dirty = shown | f.r;
+		if (f.u != u || !dib) {
+			u = f.u;
+			if (!make_dib(u.size()))
+				return;
+			SetWindowPos(hwnd, HWND_TOPMOST, origin.x() + u.x(), origin.y() + u.y(), u.width(), u.height(),
+				     SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+			dirty = QRect(QPoint(0, 0), u.size());
+		} else {
+			clear(shown);
+		}
+		put(f.img, f.r);
+		shown = f.r;
+		if (!visible) {
+			ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+			SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+			if (!exclude()) { // (still left out, now that it's up)
+				hide();
+				fail();
+				return;
 			}
 			if (!logged_up) {
 				logged_up = true;
 				st::info("on-screen pets and chat: the window is up, left out of captures");
 			}
 			g_capture = "on";
+			dirty = QRect(QPoint(0, 0), u.size());
 		}
-		const QRectF d(dirty.x() / dpr, dirty.y() / dpr, dirty.width() / dpr, dirty.height() / dpr);
-		update(d.toAlignedRect().adjusted(-1, -1, 1, 1));
-	}
-
-	// Windows' side: click-through, never focused, on top, left out of captures
-	bool exclude()
-	{
-		HWND h = (HWND)winId();
-		// OBS resets the capture setting of every Tool window it sees shown (OBSApp::notify ->
-		// SetDisplayAffinity, WDA_NONE by default) unless it's marked as one of its projectors
-		if (QWindow *qw = windowHandle(); qw && qw->property("isOBSProjectorWindow") != true)
-			qw->setProperty("isOBSProjectorWindow", true);
-		LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-		LONG_PTR want = ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED;
-		if (want != ex) {
-			SetWindowLongPtrW(h, GWL_EXSTYLE, want);
-			// (Windows caches a window's styles: this makes the new ones count. It doesn't show it.)
-			SetWindowPos(h, nullptr, 0, 0, 0, 0,
-				     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+		const QRect d = dirty & QRect(QPoint(0, 0), u.size());
+		if (!d.isEmpty()) {
+			RECT rc = {d.left(), d.top(), d.right() + 1, d.bottom() + 1};
+			InvalidateRect(hwnd, &rc, FALSE);
 		}
-		if (isVisible())
-			SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0,
-				     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
-		DWORD cur = 0;
-		if (GetWindowDisplayAffinity(h, &cur) && cur == WDA_EXCLUDEFROMCAPTURE)
-			return true;
-		if (SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE))
-			return true;
-		last_err = GetLastError();
-		return false;
-	}
-
-protected:
-	void showEvent(QShowEvent *) override { exclude(); }
-
-	// On and off are the settings page's and the hotkey's: a WM_CLOSE from elsewhere would hide it
-	// while the plugin still thinks it's on.
-	void closeEvent(QCloseEvent *e) override { e->ignore(); }
-
-	// Never the active window, never the keyboard's: a click (if one ever reached it) goes through
-	// and doesn't activate it (with WS_EX_NOACTIVATE and Qt::WindowDoesNotAcceptFocus)
-	bool nativeEvent(const QByteArray &, void *message, qintptr *result) override
-	{
-		MSG *msg = static_cast<MSG *>(message);
-		if (!msg)
-			return false;
-		switch (msg->message) {
-		case WM_MOUSEACTIVATE:
-			*result = MA_NOACTIVATE;
-			return true;
-		case WM_NCHITTEST:
-			*result = HTTRANSPARENT;
-			return true;
-		default:
-			return false;
-		}
-	}
-
-	void paintEvent(QPaintEvent *e) override
-	{
-		// (Qt has cleared what's being painted: the window is see-through. So the picture goes on as it
-		// is, a copy, not blended; one of its px is one of the screen's.)
-		if (img.isNull() || !e->rect().intersects(logical_in(shown)))
-			return;
-		QPainter p(this);
-		p.setCompositionMode(QPainter::CompositionMode_Source);
-		p.drawImage(QRectF(shown.x() / dpr, shown.y() / dpr, shown.width() / dpr, shown.height() / dpr), img);
 	}
 
 private:
-	// physical px in the window to its logical px (covering them)
-	QRect logical_in(const QRect &phys) const
+	static HINSTANCE module()
 	{
-		return QRectF(phys.x() / dpr, phys.y() / dpr, phys.width() / dpr, phys.height() / dpr).toAlignedRect();
+		HMODULE m = nullptr;
+		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+				   (LPCWSTR)(void *)&Win::module, &m);
+		return m;
+	}
+	static const wchar_t *register_class()
+	{
+		// (each plugin has its own copy of this code: its own class, in its own module)
+		static const std::wstring name = L"SintoolsMirror_" + std::wstring(g_plugin.begin(), g_plugin.end());
+		WNDCLASSEXW wc = {sizeof(wc)};
+		wc.lpfnWndProc = proc;
+		wc.hInstance = module();
+		wc.lpszClassName = name.c_str();
+		RegisterClassExW(&wc);
+		return name.c_str();
+	}
+	static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
+	{
+		auto *self = reinterpret_cast<Win *>(GetWindowLongPtrW(h, GWLP_USERDATA));
+		switch (m) {
+		case WM_PAINT: {
+			PAINTSTRUCT ps;
+			HDC dc = BeginPaint(h, &ps);
+			if (self && self->dib) {
+				HDC mdc = CreateCompatibleDC(dc);
+				HGDIOBJ old = SelectObject(mdc, self->dib);
+				const RECT &r = ps.rcPaint;
+				BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, mdc, r.left, r.top, SRCCOPY);
+				SelectObject(mdc, old);
+				DeleteDC(mdc);
+			}
+			EndPaint(h, &ps);
+			return 0;
+		}
+		case WM_ERASEBKGND:
+			return 1;
+		// never the active window, never the keyboard's; clicks go through (WS_EX_TRANSPARENT)
+		case WM_MOUSEACTIVATE:
+			return MA_NOACTIVATE;
+		case WM_NCHITTEST:
+			return HTTRANSPARENT;
+		// On and off are the settings page's and the hotkey's: a WM_CLOSE from elsewhere would hide it
+		// while the plugin still thinks it's on. (And it stays where it's put on a DPI change.)
+		case WM_CLOSE:
+		case WM_DPICHANGED:
+			return 0;
+		default:
+			return DefWindowProcW(h, m, w, l);
+		}
 	}
 
-	QRect logical(const QRect &phys) const
+	bool exclude()
 	{
-		return QRect(origin + QPoint((int)std::lround(phys.x() / dpr), (int)std::lround(phys.y() / dpr)),
-			     QSize((int)std::ceil(phys.width() / dpr), (int)std::ceil(phys.height() / dpr)));
+		DWORD cur = 0;
+		if (GetWindowDisplayAffinity(hwnd, &cur) && cur == WDA_EXCLUDEFROMCAPTURE)
+			return true;
+		if (SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+			return true;
+		last_err = GetLastError();
+		return false;
 	}
 
 	void fail()
@@ -861,9 +878,8 @@ private:
 					 "needs Windows 10 version 2004 or newer), so it stays hidden",
 					 last_err);
 			else
-				st::warn("on-screen pets and chat: Windows wouldn't leave the window out of captures (error %lu: "
-					 "refused by the graphics driver; is the monitor plugged into the graphics card, and its "
-					 "driver up to date?), so it stays hidden",
+				st::warn("on-screen pets and chat: Windows wouldn't leave the window out of captures (error %lu), "
+					 "so it stays hidden",
 					 last_err);
 		}
 		g_capture = "failed";
@@ -872,14 +888,76 @@ private:
 		u = QRect();
 	}
 
+	// the pixels: a top-down 32-bit DIB as big as the window, premultiplied BGRA (as QImage's
+	// Format_ARGB32_Premultiplied is laid out), see-through where nothing is
+	bool make_dib(QSize sz)
+	{
+		free_dib();
+		BITMAPINFO bi = {};
+		bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+		bi.bmiHeader.biWidth = sz.width();
+		bi.bmiHeader.biHeight = -sz.height();
+		bi.bmiHeader.biPlanes = 1;
+		bi.bmiHeader.biBitCount = 32;
+		bi.bmiHeader.biCompression = BI_RGB;
+		dib = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, (void **)&bits, nullptr, 0);
+		if (!dib) {
+			bits = nullptr;
+			return false;
+		}
+		dsz = sz;
+		GdiFlush();
+		memset(bits, 0, (size_t)sz.width() * sz.height() * 4);
+		return true;
+	}
+	void free_dib()
+	{
+		if (dib)
+			DeleteObject(dib);
+		dib = nullptr;
+		bits = nullptr;
+		dsz = QSize();
+	}
+	void clear(const QRect &r0)
+	{
+		const QRect r = r0 & QRect(QPoint(0, 0), dsz);
+		if (r.isEmpty() || !bits)
+			return;
+		GdiFlush();
+		for (int y = r.top(); y <= r.bottom(); y++)
+			memset(bits + (size_t)y * dsz.width() + r.left(), 0, (size_t)r.width() * 4);
+	}
+	void put(const QImage &img0, const QRect &r)
+	{
+		if (img0.isNull() || r.isEmpty() || !bits)
+			return;
+		const QImage img = img0.format() == QImage::Format_ARGB32_Premultiplied
+					   ? img0
+					   : img0.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+		const QRect t = r & QRect(QPoint(0, 0), dsz);
+		if (t.isEmpty())
+			return;
+		GdiFlush();
+		const int w = std::min(t.width(), img.width() - (t.left() - r.left()));
+		for (int y = t.top(); y <= t.bottom(); y++) {
+			const int sy = y - r.top();
+			if (sy >= img.height())
+				break;
+			memcpy(bits + (size_t)y * dsz.width() + t.left(),
+			       reinterpret_cast<const uint32_t *>(img.constScanLine(sy)) + (t.left() - r.left()), (size_t)w * 4);
+		}
+	}
+
+	HWND hwnd = nullptr;
+	HBITMAP dib = nullptr;
+	uint32_t *bits = nullptr;
+	QSize dsz;
 	uint64_t failed_ns = 0; // when Windows last wouldn't leave it out
 	DWORD last_err = 0;     // why (SetWindowDisplayAffinity's error)
 	bool logged_up = false; // the log said it's up (once a window)
-	QPoint origin;
-	double dpr = 1;
-	QRect u;     // its place on the monitor (physical px)
-	QRect shown; // the part of it the picture covers (physical px, in the window)
-	QImage img;
+	QPoint origin;          // the monitor's top-left (physical px)
+	QRect u;                // its place on the monitor (physical px)
+	QRect shown;            // the part of it the picture covers (physical px, in the window)
 };
 
 // Testing only: SINTOOLS_MIRROR_DUMP=<folder> saves what the window shows, as the window builds it

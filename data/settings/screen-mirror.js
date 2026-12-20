@@ -112,7 +112,7 @@
 		el('onRow').hidden = !s.pets && !s.chat;
 		el('onHint').textContent = s.status === 'failed'
 			? (s.oldWindows ? "Windows couldn't hide them from captures, so they stay off. Needs Windows 10 (2004) or newer."
-				: `Windows wouldn't hide them from captures (error ${s.error || '?'}), so they stay off: your graphics driver refused. Plug your monitor into your graphics card (not the motherboard) and update its driver.`)
+				: `Windows wouldn't hide them from captures (error ${s.error || '?'}), so they stay off.`)
 			: s.on ? '' : 'Hidden.';
 		el('onHint').classList.toggle('warn', s.status === 'failed');
 		el('screenRow').hidden = !s.pets && !s.chat;

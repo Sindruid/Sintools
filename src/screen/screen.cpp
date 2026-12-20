@@ -38,6 +38,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QRhiWidget>
 #include <QWidget>
 #include <QWindow>
 
@@ -102,7 +103,7 @@ obs_source_t *g_ext = nullptr; // your source ("source"): a reference, shown (ob
 QPointer<QAction> g_menu_action; // Tools → Sintools: Screen overlay
 bool g_place_test = false;       // made-up chat turned on to place it the first time: off once locked
 std::string g_capture = "off"; // hidden | shown | failed | off
-unsigned long g_capture_err = 0; // why it failed: SetWindowDisplayAffinity's error (8: the graphics driver)
+unsigned long g_capture_err = 0; // why it failed: SetWindowDisplayAffinity's error (8 on Windows 10: an UpdateLayeredWindow window)
 std::string g_notice;            // for the settings page, once: a patch it couldn't take
 
 // ------------------------------------------------------------------ the graphics side
@@ -880,6 +881,14 @@ public:
 		setWindowTitle(SOURCE_NAME);
 		setMouseTracking(true);
 		setMinimumSize(MIN, MIN);
+		// Drawn on the GPU: a QRhiWidget in it makes Qt compose the whole window with Direct3D, and
+		// a see-through GPU window is layered with one alpha (SetLayeredWindowAttributes) and
+		// see-through per pixel by DWM. Qt draws a see-through window that isn't on the GPU with
+		// UpdateLayeredWindow, and Windows 10 won't leave such a window out of captures
+		// (SetWindowDisplayAffinity: error 8; Windows 11 will). It draws nothing itself: hidden.
+		gpu = new QRhiWidget(this);
+		gpu->setGeometry(0, 0, 1, 1);
+		gpu->hide();
 		card = new Card(this);
 		bar = new QFrame(this);
 		bar->setObjectName("soBar");
@@ -1056,9 +1065,8 @@ public:
 				 "version 2004 or newer), so captures show a black box there instead",
 				 err);
 		else if (now != was && now == "failed")
-			st::warn("screen overlay: Windows wouldn't keep it out of captures (error %lu: refused by the graphics "
-				 "driver; is the monitor plugged into the graphics card, and its driver up to date?), so it's "
-				 "see-through until it does (or untick Hide it from your stream)",
+			st::warn("screen overlay: Windows wouldn't keep it out of captures (error %lu), so it's see-through "
+				 "until it does (or untick Hide it from your stream)",
 				 err);
 		else if (now != was && was == "failed" && now == "hidden")
 			st::info("screen overlay: left out of captures now");
@@ -1373,6 +1381,7 @@ private:
 	QTimer *idle = nullptr;
 	QPoint idle_at;            // where the cursor was when `idle` last fired
 	bool locked = true, dragging = false, resizing = false, moderating = false;
+	QRhiWidget *gpu = nullptr; // (see the constructor)
 	bool blanked = false, retrying = false; // see-through: Windows won't leave it out of captures
 	QPoint press;
 	QRect start;
