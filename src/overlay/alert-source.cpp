@@ -781,6 +781,13 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			for (auto &[k, e] : c.a.ev)
 				if (e.image != cfg.a.of(k).image || e.text != cfg.a.of(k).text || e.seal != cfg.a.of(k).seal)
 					images_changed = true;
+		if (c.a.tts_chat != (has_cfg && cfg.a.tts_chat) || c.a.tts_automod != (has_cfg && cfg.a.tts_automod))
+			if (obs_source_t *s = obs_weak_source_get_source(weak)) {
+				st::info("alerts: '%s' reads chat out: %s%s (right now it's %sin the live scene)", obs_source_get_name(s),
+					 c.a.tts_chat ? "on" : "off", c.a.tts_automod ? ", after OBSPETS' Auto mod" : "",
+					 obs_source_active(s) ? "" : "not ");
+				obs_source_release(s);
+			}
 		cfg = c;
 		has_cfg = true;
 		sounds.clear(); // (read again: a file may have changed)
@@ -1064,13 +1071,33 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	// ---- chat read out (Text-to-Speech → Read Chat Messages): by a source in the program scene,
 	//      once whichever live source gets the line first, between alerts
 
+	// Why a chat line wasn't read out, in OBS's log (each reason at most once a minute per source)
+	std::map<std::string, uint64_t> skip_logged;
+	void skipped(const char *why)
+	{
+		uint64_t t = gfx::now_ms();
+		auto &last = skip_logged[why];
+		if (last && t - last < 60000)
+			return;
+		last = t;
+		obs_source_t *s = obs_weak_source_get_source(weak);
+		st::info("alerts: '%s' doesn't read a chat message out: %s", s ? obs_source_get_name(s) : "?", why);
+		obs_source_release(s);
+	}
+
 	void chat_line(const cp::Msg &m)
 	{
-		if (!cfg.a.tts_chat || cfg.test || m.has("historical"))
+		if (!cfg.a.tts_chat)
 			return;
+		if (cfg.test) {
+			skipped("Made-up alerts is on in its properties");
+			return;
+		}
 		qint64 sent = m.tag("tmi-sent-ts").toLongLong();
-		if (sent > 0 && QDateTime::currentMSecsSinceEpoch() - sent > 60000)
-			return; // (a reconnect catching up)
+		if (m.has("historical") || (sent > 0 && QDateTime::currentMSecsSinceEpoch() - sent > 60000)) {
+			skipped("it was sent over a minute ago (a reconnect catching up, or this PC's clock is off)");
+			return;
+		}
 		// a channel-points message the redemption's alert reads out already
 		if (m.has("custom-reward-id") && cfg.a.of("redeem").on && cfg.a.of("redeem").tts)
 			return;
@@ -1088,8 +1115,10 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	{
 		text = text.trimmed();
 		if (text.isEmpty() || text.startsWith('!') || CHAT_BOTS.contains(login) || has_blocked(name, cfg.a) ||
-		    has_blocked(text, cfg.a))
+		    has_blocked(text, cfg.a)) {
+			skipped("a command (!), a chat bot or a blocked word");
 			return;
+		}
 		if (cfg.a.hide_links)
 			text = no_links(text);
 		text = text.simplified();
@@ -1098,8 +1127,12 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		obs_source_t *s = obs_weak_source_get_source(weak);
 		bool live = s && obs_source_active(s); // (only one in the program scene is heard on stream)
 		obs_source_release(s);
-		if (!live || (!id.isEmpty() && !claim_line(platform + ":" + id)))
+		if (!live) {
+			skipped("it isn't in the live scene (Program), so the stream wouldn't hear it");
 			return;
+		}
+		if (!id.isEmpty() && !claim_line(platform + ":" + id))
+			return; // (another live Sintools Alerts reads it)
 		QString line = (cfg.a.tts_name ? name + ": " : QString()) + text.left(cfg.a.tts_max);
 		if (cfg.a.tts_automod && !id.isEmpty() && am::checks(platform, channel)) {
 			std::weak_ptr<Ui> w = weak_from_this();
