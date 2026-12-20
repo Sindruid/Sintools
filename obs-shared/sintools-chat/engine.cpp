@@ -1041,6 +1041,10 @@ std::array<float, 4> panel_rect(bool down, int W, int H, int side, int pad, int 
 {
 	float x = (float)std::max(0, side - pad), w = std::max(0.f, W - 2 * x);
 	float y0 = down ? (float)edge : lo - pad, y1 = down ? hi + pad : (float)(H - edge);
+	// inside the source, as the messages are (they're cut at its edges: a panel that followed one
+	// half past the top stood out above the chat)
+	y0 = std::max(0.f, y0);
+	y1 = std::min((float)H, y1);
 	return {x, y0, w, std::max(0.f, y1 - y0)};
 }
 
