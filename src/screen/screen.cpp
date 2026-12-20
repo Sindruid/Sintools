@@ -104,6 +104,9 @@ QPointer<QAction> g_menu_action; // Tools → Sintools: Screen overlay
 bool g_place_test = false;       // made-up chat turned on to place it the first time: off once locked
 std::string g_capture = "off"; // hidden | shown | failed | off
 bool g_resume_moderating = false; // hidden while moderating: moderating again when it's shown
+// On, but its window put away (the show-or-hide hotkey): its source stays, so its chat keeps every
+// message (to moderate when it's back) and nothing is drawn meanwhile. Saved.
+bool g_hidden = false;
 unsigned long g_capture_err = 0; // why it failed: SetWindowDisplayAffinity's error (8 on Windows 10: an UpdateLayeredWindow window)
 std::string g_notice;            // for the settings page, once: a patch it couldn't take
 
@@ -255,6 +258,7 @@ void save()
 {
 	st::Data d(obs_data_create());
 	obs_data_set_bool(d.get(), "on", g_cfg.on);
+	obs_data_set_bool(d.get(), "hidden", g_cfg.on && g_hidden);
 	obs_data_set_bool(d.get(), "hide_capture", g_cfg.hide);
 	obs_data_set_bool(d.get(), "locked", g_cfg.locked);
 	obs_data_set_int(d.get(), "opacity", g_cfg.opacity);
@@ -303,6 +307,7 @@ void read_settings()
 	obs_data_set_default_bool(d.get(), "locked", true);
 	obs_data_set_default_int(d.get(), "opacity", 100);
 	g_cfg.on = obs_data_get_bool(d.get(), "on");
+	g_hidden = g_cfg.on && obs_data_get_bool(d.get(), "hidden");
 	g_cfg.hide = obs_data_get_bool(d.get(), "hide_capture");
 	g_cfg.locked = obs_data_get_bool(d.get(), "locked");
 	g_cfg.opacity = (int)std::clamp<long long>(obs_data_get_int(d.get(), "opacity"), 20, 100);
@@ -1364,7 +1369,7 @@ private:
 			return;
 		}
 		find_ext();
-		if (g_ext)
+		if (g_ext && !g_hidden)
 			gfx_start(g_ext);
 	}
 
@@ -1407,9 +1412,19 @@ void take_frame_ui(void *)
 
 // ------------------------------------------------------------------ switches (UI thread)
 
+void menu_tick()
+{
+	if (g_menu_action) {
+		QSignalBlocker b(g_menu_action.data());
+		g_menu_action->setChecked(g_cfg.on && !g_hidden);
+	}
+}
+
 void set_on(bool on)
 {
 	g_cfg.on = on;
+	if (!on)
+		g_hidden = false;
 	if (g_loaded) {
 		if (on) {
 			make_source();
@@ -1421,12 +1436,14 @@ void set_on(bool on)
 				}
 				g_win->setWindowOpacity(g_win->opacity());
 				g_win->set_locked(g_cfg.locked);
-				g_win->show();
-				if (obs_source_t *s = shown())
-					gfx_start(s);
-				if (g_resume_moderating && g_cfg.locked && g_cfg.show == "chat")
-					g_win->set_moderating(true);
-				g_resume_moderating = false;
+				if (!g_hidden) { // (put away when OBS closed: its chat is collected, the window waits)
+					g_win->show();
+					if (obs_source_t *s = shown())
+						gfx_start(s);
+					if (g_resume_moderating && g_cfg.locked && g_cfg.show == "chat")
+						g_win->set_moderating(true);
+					g_resume_moderating = false;
+				}
 			} else {
 				g_cfg.on = false; // (no chat to draw: the settings page shouldn't say it's on)
 			}
@@ -1443,10 +1460,36 @@ void set_on(bool on)
 			g_capture = "off";
 		}
 	}
-	if (g_menu_action) {
-		QSignalBlocker b(g_menu_action.data());
-		g_menu_action->setChecked(g_cfg.on);
+	menu_tick();
+	save();
+}
+
+// The hotkey's hide: the window goes and stops drawing; its source stays, still taking in chat
+void set_hidden(bool hidden)
+{
+	if (!g_cfg.on)
+		hidden = false;
+	if (hidden == g_hidden)
+		return;
+	g_hidden = hidden;
+	if (Win *w = g_win.data()) {
+		if (hidden) {
+			g_resume_moderating = w->is_moderating();
+			if (g_resume_moderating)
+				w->set_moderating(false);
+			w->hide();
+			gfx_stop();
+		} else {
+			w->show();
+			if (obs_source_t *s = shown())
+				gfx_start(s);
+			if (g_resume_moderating && g_cfg.locked && g_cfg.show == "chat")
+				w->set_moderating(true);
+			g_resume_moderating = false;
+		}
 	}
+	st::info("screen overlay: %s", hidden ? "hidden (its chat is kept)" : "shown again");
+	menu_tick();
 	save();
 }
 
@@ -1475,6 +1518,8 @@ void set_moderating(bool on)
 		return; // (only chat has messages to click)
 	if (on && !g_cfg.on)
 		set_on(true);
+	if (on && g_hidden)
+		set_hidden(false);
 	if (!g_win)
 		return;
 	if (on && !g_cfg.locked)
@@ -1510,7 +1555,7 @@ void reshow(bool shape)
 			g_win->fit_shape();
 		g_win->push();
 	}
-	if (obs_source_t *s = shown())
+	if (obs_source_t *s = g_hidden ? nullptr : shown())
 		gfx_start(s);
 }
 
@@ -1608,7 +1653,7 @@ void set_hotkey(obs_hotkey_id id, obs_data_t *v)
 std::string state_ui()
 {
 	auto b = [](bool v) { return v ? std::string("true") : std::string("false"); };
-	return "{\"on\":" + b(g_cfg.on) + ",\"hideCapture\":" + b(g_cfg.hide) + ",\"locked\":" + b(g_cfg.locked) +
+	return "{\"on\":" + b(g_cfg.on) + ",\"hidden\":" + b(g_cfg.on && g_hidden) + ",\"hideCapture\":" + b(g_cfg.hide) + ",\"locked\":" + b(g_cfg.locked) +
 	       ",\"moderating\":" + b(g_win && g_win->is_moderating()) +
 	       ",\"opacity\":" + std::to_string(g_cfg.opacity) + ",\"fps\":" + std::to_string(g_cfg.fps) + ",\"follow\":" + b(src_bool("follow", true)) +
 	       ",\"test\":" + b(src_bool("test", false)) + ",\"chatWidth\":" + std::to_string(src_int("width")) +
@@ -1644,9 +1689,13 @@ void on_hotkey(void (*fn)(), bool pressed)
 		       false);
 }
 
+// Off: on. On: put away or back, its chat kept (turning it off is the menu's or the settings page's)
 void toggle_ui()
 {
-	show(!g_cfg.on);
+	if (!g_cfg.on)
+		show(true);
+	else
+		set_hidden(!g_hidden);
 }
 
 void move_ui()
@@ -1654,6 +1703,11 @@ void move_ui()
 	if (!g_cfg.on) { // the hotkey to place it brings it up, ready to move
 		g_cfg.locked = false;
 		set_on(true);
+		return;
+	}
+	if (g_hidden) { // put away: back, ready to move
+		set_hidden(false);
+		set_locked(false);
 		return;
 	}
 	set_locked(!g_cfg.locked);
@@ -1670,11 +1724,15 @@ void moderate_ui()
 
 bool is_on()
 {
-	return g_cfg.on;
+	return g_cfg.on && !g_hidden; // (seen on screen)
 }
 
 void show(bool on)
 {
+	if (on && g_cfg.on && g_hidden) { // put away: back, with the chat it kept
+		set_hidden(false);
+		return;
+	}
 	if (on && !g_cfg.on && !g_cfg.geo.isValid()) { // never placed: ready to drag, with chat to see
 		g_cfg.locked = false;
 		if (g_cfg.show == "chat" && !src_bool("test", false)) {
@@ -1701,7 +1759,7 @@ void set_menu_action(void *action)
 	if (!g_menu_action)
 		return;
 	g_menu_action->setCheckable(true);
-	g_menu_action->setChecked(g_cfg.on);
+	g_menu_action->setChecked(g_cfg.on && !g_hidden);
 	QObject::connect(g_menu_action.data(), &QAction::triggered, [](bool on) { show(on); });
 }
 

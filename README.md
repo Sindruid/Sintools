@@ -169,7 +169,7 @@ Your mic from AudioCleaner (Sindruid's Windows mic cleaner, not released yet) st
 
 Your chat in a see-through window over your game (`src/screen/`). It's always on top, clicks go through it, and it never takes the game's focus. **Hide it from your stream** (default) leaves it out of every capture (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004+). You still see it; OBS (Display Capture too), Discord's screen share and screenshots don't. It shows over borderless and windowed games, not exclusive fullscreen.
 
-- Turn it on from **Tools → Sintools: Screen overlay**, Chat+'s gear or the settings page's **Screen overlay** section. Drag it into place, then right-click it and **Lock it here**. Hotkeys: show or hide, move or resize, moderate.
+- Turn it on from **Tools → Sintools: Screen overlay**, Chat+'s gear or the settings page's **Screen overlay** section. Drag it into place, then right-click it and **Lock it here**. Hotkeys: show or hide, move or resize, moderate. **Show or hide** only puts the window away: its chat keeps every message that comes in meanwhile, and moderating picks up where it was. Turning it off (the Tools menu, the window's menu or the settings page) closes its chat.
 - **Moderate** lets it take clicks. Click a message for Delete, 1m, 10m, 1h, 24h, Warn (a reason from a list, since it never takes the keyboard), Ban, Unban and Pop out. It stops on **Done**, the hotkey, or a minute without the mouse. YouTube lines can't be moderated.
 - **What it shows** (settings page): **Chat** (default), **A link** or **An OBS source**.
   - **Chat** is a private Sintools Chat, with the shared look or its own.
