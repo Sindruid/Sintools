@@ -225,9 +225,15 @@ bool prepare(const Req &r, Input &in, std::string &err)
 				return false;
 			in.text = fe::katakana(toks, *L);
 			in.lang = "ja";
+		} else if (r.accent == "light") { // (Japanese words in hiragana: the model's in Japanese)
+			auto L = espeak();
+			if (!L)
+				return false;
+			in.text = fe::join(toks, L);
+			in.lang = "ja";
 		} else {
 			in.text = fe::join(toks);
-			in.lang = r.accent == "light" ? "ja" : "en";
+			in.lang = "en";
 		}
 		return true;
 	}

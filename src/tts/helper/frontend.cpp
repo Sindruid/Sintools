@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 
 namespace fe {
@@ -138,8 +139,8 @@ char fold(char32_t c)
 {
 	if (c < 0x80)
 		return (char)c;
-	static const char32_t FROM[] = U"ÀÁÂÃÄÅàáâãäåÇçÈÉÊËèéêëÌÍÎÏìíîïÑñÒÓÔÕÖØòóôõöøÙÚÛÜùúûüÝýÿßŁłŚśŹźŻżĆćŃńĘęĄąŠšŽžČčŘřŇňĎďŤťŮů";
-	static const char TO[] = "AAAAAAaaaaaaCcEEEEeeeeIIIIiiiiNnOOOOOOooooooUUUUuuuuYyysLlSsZzZzCcNnEeAaSsZzCcRrNnDdTtUu";
+	static const char32_t FROM[] = U"ÀÁÂÃÄÅàáâãäåÇçÈÉÊËèéêëÌÍÎÏìíîïÑñÒÓÔÕÖØòóôõöøÙÚÛÜùúûüÝýÿßŁłŚśŹźŻżĆćŃńĘęĄąŠšŽžČčŘřŇňĎďŤťŮůĀāĒēĪīŌōŪū";
+	static const char TO[] = "AAAAAAaaaaaaCcEEEEeeeeIIIIiiiiNnOOOOOOooooooUUUUuuuuYyysLlSsZzZzCcNnEeAaSsZzCcRrNnDdTtUuAaEeIiOoUu";
 	for (int i = 0; FROM[i]; i++)
 		if (FROM[i] == c)
 			return TO[i];
@@ -362,19 +363,32 @@ std::vector<Tok> normalize(const std::string &utf8)
 	}
 	while (!t.empty() && t.front().punct)
 		t.erase(t.begin());
-	return t;
+	// "superrr r r r r": one letter after a word stretched with it ("superr") goes, and one letter
+	// said again and again ("r r r r") is said once
+	std::vector<Tok> o;
+	for (auto &k : t) {
+		if (!k.punct && k.word.size() == 1 && !o.empty() && !o.back().punct &&
+		    (o.back().word == k.word || (o.back().word.size() > 2 && o.back().word.back() == k.word[0] &&
+						 o.back().word[o.back().word.size() - 2] == k.word[0])))
+			continue;
+		o.push_back(k);
+	}
+	return o;
 }
 
-std::string join(const std::vector<Tok> &toks)
+std::string join(const std::vector<Tok> &toks, const Lexicon *jp_by)
 {
 	std::string o;
-	for (auto &k : toks) {
+	std::vector<bool> jp = jp_by ? japanese(toks, *jp_by) : std::vector<bool>(toks.size(), false);
+	Romaji r;
+	for (size_t i = 0; i < toks.size(); i++) {
+		const Tok &k = toks[i];
 		if (k.punct)
 			o += k.punct;
 		else {
 			if (!o.empty())
 				o += ' ';
-			o += k.orig;
+			o += jp[i] && romaji(k.word, r) ? u8(r.kana) : k.orig;
 		}
 	}
 	if (!o.empty() && (toks.back().punct == 0 || toks.back().punct == ','))
@@ -434,13 +448,14 @@ std::string Lexicon::letter(char c) const
 }
 
 namespace {
-// The word's sounds without spelling it out ("" if no way was found)
-std::string find(const Lexicon &L, const std::string &w, int depth)
+// The word's sounds from the dictionary, as it is or a little changed ("" if not found). `split`:
+// also as two words ("pixelwizard" -> "pixel" + "wizard").
+std::string find(const Lexicon &L, const std::string &w, int depth, bool split = true, size_t min_part = 2)
 {
 	if (auto p = L.get(w))
 		return *p;
 	size_t n = w.size();
-	std::string z = L.kokoro ? "z" : "z";
+	std::string z = "z";
 	// "streamer's" -> "streamer" + z, "streamers" -> "streamer" + z
 	if (n > 2 && w.compare(n - 2, 2, "'s") == 0)
 		if (auto p = L.get(w.substr(0, n - 2)))
@@ -453,35 +468,196 @@ std::string find(const Lexicon &L, const std::string &w, int depth)
 			if (auto p = L.get(stem))
 				return *p + "ɪŋ";
 	}
-	// "soo" -> "so", "gooood" (now "good") stays
+	// "soo" -> "so", "superr" -> "super", "gooood" (now "good") stays
 	for (size_t i = 1; i < n; i++)
 		if (w[i] == w[i - 1]) {
 			std::string one = w.substr(0, i) + w.substr(i + 1);
 			if (auto p = L.get(one))
 				return *p;
 		}
+	std::string single;
+	for (char c : w)
+		if (single.empty() || single.back() != c)
+			single += c;
+	if (single != w)
+		if (auto p = L.get(single))
+			return *p;
 	// "pixelwizard" -> "pixel" + "wizard" (the longest first part that's a word)
-	if (depth < 3 && n >= 5)
+	if (split && depth < 3 && n >= 5)
 		for (size_t i = n - 2; i >= 2; i--) {
 			auto left = L.get(w.substr(0, i));
-			if (!left || (i < 3 && n - i < 3))
+			if (!left || (i < 3 && n - i < 3) || i < min_part || n - i < min_part)
 				continue;
-			std::string right = find(L, w.substr(i), depth + 1);
+			std::string right = find(L, w.substr(i), depth + 1, true, min_part);
 			if (!right.empty())
 				return *left + " " + right;
 		}
 	return {};
 }
+
+bool has_vowel(const std::string &w)
+{
+	return w.find_first_of("aeiouy") != std::string::npos;
+}
+
+// eSpeak's sounds -> a Kokoro dictionary's (its diphthongs are one letter each)
+std::string as_kokoro(const std::string &ipa)
+{
+	static const std::pair<const char *, const char *> R[] = {
+		{"eɪ", "A"}, {"aɪ", "I"}, {"aʊ", "W"}, {"oʊ", "O"}, {"ɔɪ", "Y"}, {"tʃ", "ʧ"}, {"dʒ", "ʤ"}, {"ɜː", "ɜɹ"}, {"ː", ""}};
+	std::string o = ipa;
+	for (auto &r : R)
+		for (size_t p = o.find(r.first); p != std::string::npos; p = o.find(r.first, p + std::strlen(r.second)))
+			o.replace(p, std::strlen(r.first), r.second);
+	return o;
+}
+
+// Chat words the dictionary doesn't have, as said out loud (eSpeak's sounds). "-": spelled out.
+const std::pair<const char *, const char *> CHAT_WORDS[] = {
+	{"lol", "lˈɑːl"},        {"lul", "lˈʌl"},          {"lmao", "lˈʌmaʊ"},     {"lmfao", "-"},
+	{"imho", "-"},           {"afaik", "-"},           {"iirc", "-"},          {"poggers", "pˈɑːɡɚz"},
+	{"pogchamp", "pˈɑːɡtʃæmp"}, {"kekw", "kˈɛk"},      {"kek", "kˈɛk"},        {"uwu", "ˈuːwuː"},
+	{"owo", "ˈoʊwoʊ"},       {"xd", "ˈɛksdˈiː"},       {"pls", "plˈiːz"},      {"plz", "plˈiːz"},
+	{"thx", "θˈæŋks"},       {"ty", "θˈæŋkjuː"},       {"bc", "bɪkˈʌz"},       {"cuz", "kˈʌz"},
+	{"ur", "jˈɔːɹ"},         {"u", "jˈuː"},            {"r", "ˈɑːɹ"},          {"ppl", "pˈiːpəl"},
+	{"gonna", "ɡˈʌnə"},      {"wanna", "wˈɑːnə"},      {"hmm", "hˈʌm"},        {"mhm", "mˈhʌm"},
+	{"ggs", "dʒˌiːdʒˈiːz"},  {"monkas", "mˈʌŋkɛs"},    {"sadge", "sˈædʒ"},     {"ez", "ˈiːzi"},
+};
+
+// A word no dictionary has, read by its letters' usual sounds ("blorp" -> blˈɔːɹp): rough, but a word.
+std::string by_sound(const std::string &w)
+{
+	static const std::pair<const char *, const char *> MULTI[] = {
+		{"tch", "tʃ"}, {"sch", "sk"}, {"igh", "aɪ"}, {"tion", "ʃən"}, {"sion", "ʒən"}, {"sh", "ʃ"}, {"ch", "tʃ"},
+		{"th", "θ"},   {"ph", "f"},   {"wh", "w"},   {"ck", "k"},     {"ng", "ŋ"},     {"qu", "kw"}, {"ee", "iː"},
+		{"ea", "iː"},  {"oo", "uː"},  {"ou", "aʊ"},  {"oi", "ɔɪ"},    {"oy", "ɔɪ"},    {"ai", "eɪ"}, {"ay", "eɪ"},
+		{"au", "ɔː"},  {"aw", "ɔː"},  {"ie", "iː"},  {"ei", "eɪ"},    {"ey", "eɪ"},    {"ue", "uː"}, {"ui", "uː"},
+		{"oa", "oʊ"},  {"ar", "ɑːɹ"}, {"or", "ɔːɹ"}, {"er", "ɜː"},    {"ir", "ɜː"},    {"ur", "ɜː"}};
+	auto vowel = [&](size_t i) { return i < w.size() && std::string("aeiouy").find(w[i]) != std::string::npos; };
+	std::string o;
+	bool stressed = false;
+	auto put = [&](const std::string &snd, bool v) {
+		if (v && !stressed) {
+			o += "ˈ";
+			stressed = true;
+		}
+		o += snd;
+	};
+	size_t n = w.size();
+	for (size_t i = 0; i < n;) {
+		char c = w[i];
+		if (c == '\'') {
+			i++;
+			continue;
+		}
+		if (i == 0 && n > 2 && (w.compare(0, 2, "kn") == 0 || w.compare(0, 2, "wr") == 0)) {
+			put(w[0] == 'k' ? "n" : "ɹ", false);
+			i += 2;
+			continue;
+		}
+		if (w.compare(i, 2, "gh") == 0) {
+			if (i == 0)
+				put("ɡ", false);
+			i += 2;
+			continue;
+		}
+		if (w.compare(i, 2, "ow") == 0) { // "show" at the end, "cow" otherwise
+			put(i + 2 >= n ? "oʊ" : "aʊ", true);
+			i += 2;
+			continue;
+		}
+		bool done = false;
+		for (auto &m : MULTI) {
+			size_t k = std::strlen(m.first);
+			// (r after a vowel only when no vowel follows: "era" is e + ra)
+			if (w.compare(i, k, m.first) == 0 && !(m.first[1] == 'r' && k == 2 && vowel(i + 2))) {
+				put(m.second, vowel(i));
+				i += k;
+				done = true;
+				break;
+			}
+		}
+		if (done)
+			continue;
+		if (vowel(i) && !(c == 'y' && (i == 0 || vowel(i + 1)))) {
+			// a silent final "e" ("blake"), when another vowel came before
+			if (c == 'e' && i + 1 == n && i > 1 && stressed) {
+				i++;
+				continue;
+			}
+			// long in an open syllable ("bla-ke", "go"), short in a closed one ("blat")
+			bool open = (i + 1 == n) || (i + 2 < n && !vowel(i + 1) && vowel(i + 2) &&
+						     !(w[i + 2] == 'e' && i + 3 == n && c == 'e'));
+			static const char *LONG[] = {"eɪ", "iː", "aɪ", "oʊ", "uː", "i"}, *SHORT[] = {"æ", "ɛ", "ɪ", "ɑː", "ʌ", "ɪ"};
+			int k = (int)std::string("aeiouy").find(c);
+			if (c == 'y')
+				put(i + 1 == n && stressed ? "i" : i + 1 == n ? "aɪ" : "ɪ", true);
+			else
+				put(open ? LONG[k] : SHORT[k], true);
+			i++;
+			continue;
+		}
+		if (i > 0 && w[i - 1] == c) { // "ll", "tt": one sound
+			i++;
+			continue;
+		}
+		switch (c) {
+		case 'c': put(vowel(i + 1) && std::string("eiy").find(w[i + 1]) != std::string::npos ? "s" : "k", false); break;
+		case 'g': put(i + 1 < n && std::string("eiy").find(w[i + 1]) != std::string::npos ? "dʒ" : "ɡ", false); break;
+		case 'j': put("dʒ", false); break;
+		case 'x': put(i == 0 ? "z" : "ks", false); break;
+		case 'q': put("k", false); break;
+		case 'r': put("ɹ", false); break;
+		case 'y': put("j", false); break;
+		default:
+			if (std::isalpha((unsigned char)c))
+				put(std::string(1, c), false);
+		}
+		i++;
+	}
+	return o;
+}
+
+// One small typo away from a dictionary word ("becuase" -> "because", "realy" -> "really"): a letter
+// doubled, swapped letters, one missing, one extra, one wrong. "" if none.
+std::string near(const Lexicon &L, const std::string &w)
+{
+	size_t n = w.size();
+	auto got = [&](const std::string &c) -> const std::string * { return c == w ? nullptr : L.get(c); };
+	for (size_t i = 1; i <= n; i++) { // "realy" -> "really" (before a swap: not "relay")
+		std::string c = w.substr(0, i) + w[i - 1] + w.substr(i);
+		if (auto p = got(c))
+			return *p;
+	}
+	for (size_t i = 0; i + 1 < n; i++) {
+		std::string c = w;
+		std::swap(c[i], c[i + 1]);
+		if (auto p = got(c))
+			return *p;
+	}
+	for (size_t i = 1; i <= n; i++) { // a letter missing, the first kept
+		for (char a = 'a'; a <= 'z'; a++)
+			if (auto p = got(w.substr(0, i) + a + w.substr(i)))
+				return *p;
+	}
+	for (size_t i = 1; i < n; i++) // one extra letter
+		if (auto p = got(w.substr(0, i) + w.substr(i + 1)))
+			return *p;
+	for (size_t i = 1; i < n; i++) // one wrong letter
+		for (char a = 'a'; a <= 'z'; a++) {
+			if (a == w[i])
+				continue;
+			std::string c = w;
+			c[i] = a;
+			if (auto p = got(c))
+				return *p;
+		}
+	return {};
+}
 } // namespace
 
-std::string Lexicon::say(const std::string &w) const
+std::string Lexicon::spell(const std::string &w) const
 {
-	if (w == "a" && kokoro)
-		return "ɐ";
-	std::string got = find(*this, w, 0);
-	if (!got.empty())
-		return got;
-	// spelled out: "xqz" -> "ex cue zee"
 	std::string o;
 	for (char c : w) {
 		if (!std::isalpha((unsigned char)c))
@@ -494,6 +670,206 @@ std::string Lexicon::say(const std::string &w) const
 		o += l;
 	}
 	return o;
+}
+
+bool Lexicon::knows(const std::string &w) const
+{
+	if (!find(*this, w, 0, false).empty())
+		return true;
+	for (auto &c : CHAT_WORDS)
+		if (w == c.first)
+			return true;
+	// two whole words of 4 letters or more ("homepage", "gametime"; not "ken" + "obi")
+	for (size_t i = 4; i + 4 <= w.size(); i++)
+		if (get(w.substr(0, i)) && get(w.substr(i)))
+			return true;
+	return false;
+}
+
+std::string Lexicon::say(const std::string &w) const
+{
+	if (w == "a" && kokoro)
+		return "ɐ";
+	std::string got = find(*this, w, 0, false);
+	if (!got.empty())
+		return got;
+	size_t n = w.size();
+	for (auto &c : CHAT_WORDS)
+		if (w == c.first) {
+			if (c.second[0] == '-')
+				return spell(w);
+			return kokoro ? as_kokoro(c.second) : c.second;
+		}
+	// two words of 3 letters or more ("pixelwizard"), then a typo ("definately", "tommorow"), then
+	// any split ("thisisit")
+	got = find(*this, w, 0, true, 3);
+	if (!got.empty())
+		return got;
+	if (n >= 5 && has_vowel(w)) {
+		got = near(*this, w);
+		std::string single;
+		for (char c : w)
+			if (single.empty() || single.back() != c)
+				single += c;
+		if (got.empty() && single != w && single.size() >= 4)
+			got = near(*this, single);
+		if (!got.empty())
+			return got;
+	}
+	got = find(*this, w, 0, true);
+	if (!got.empty())
+		return got;
+	// keyboard smash after a word: "superrlrlrlr", "superdrdrdr" -> "super"
+	for (size_t i = n - 1; n > 4 && i >= 4; i--)
+		if (auto p = get(w.substr(0, i)))
+			if (!has_vowel(w.substr(i)))
+				return *p;
+	// short and vowel-less ones are said letter by letter: "gg", "brb", "idk", "omg", "ngl"
+	if (n <= 3 || (!has_vowel(w) && n <= 5))
+		return spell(w);
+	if (!has_vowel(w))
+		return {}; // "rlrlrlr", "hjkl": nothing to say
+	got = near(*this, w);
+	if (!got.empty())
+		return got;
+	std::string s = by_sound(w);
+	return kokoro ? as_kokoro(s) : s;
+}
+
+// ------------------------------------------------------------------ Japanese in Latin letters
+
+namespace {
+// A syllable: its romaji (Hepburn), hiragana, and sounds as the Japanese accent writes them
+struct Syl {
+	const char *r;
+	const char32_t *kana, *ph;
+};
+const Syl SYLS[] = {
+	{"a", U"あ", U"a"},      {"i", U"い", U"i"},      {"u", U"う", U"u"},      {"e", U"え", U"e"},      {"o", U"お", U"o"},
+	{"ka", U"か", U"ka"},    {"ki", U"き", U"ki"},    {"ku", U"く", U"ku"},    {"ke", U"け", U"ke"},    {"ko", U"こ", U"ko"},
+	{"ga", U"が", U"ɡa"},    {"gi", U"ぎ", U"ɡi"},    {"gu", U"ぐ", U"ɡu"},    {"ge", U"げ", U"ɡe"},    {"go", U"ご", U"ɡo"},
+	{"sa", U"さ", U"sa"},    {"shi", U"し", U"ʃi"},   {"su", U"す", U"su"},    {"se", U"せ", U"se"},    {"so", U"そ", U"so"},
+	{"za", U"ざ", U"za"},    {"ji", U"じ", U"ʤi"},    {"zu", U"ず", U"zu"},    {"ze", U"ぜ", U"ze"},    {"zo", U"ぞ", U"zo"},
+	{"ta", U"た", U"ta"},    {"chi", U"ち", U"ʧi"},   {"tsu", U"つ", U"ʦu"},   {"te", U"て", U"te"},    {"to", U"と", U"to"},
+	{"da", U"だ", U"da"},    {"de", U"で", U"de"},    {"do", U"ど", U"do"},
+	{"na", U"な", U"na"},    {"ni", U"に", U"ni"},    {"nu", U"ぬ", U"nu"},    {"ne", U"ね", U"ne"},    {"no", U"の", U"no"},
+	{"ha", U"は", U"ha"},    {"hi", U"ひ", U"hi"},    {"fu", U"ふ", U"ɸu"},    {"he", U"へ", U"he"},    {"ho", U"ほ", U"ho"},
+	{"ba", U"ば", U"ba"},    {"bi", U"び", U"bi"},    {"bu", U"ぶ", U"bu"},    {"be", U"べ", U"be"},    {"bo", U"ぼ", U"bo"},
+	{"pa", U"ぱ", U"pa"},    {"pi", U"ぴ", U"pi"},    {"pu", U"ぷ", U"pu"},    {"pe", U"ぺ", U"pe"},    {"po", U"ぽ", U"po"},
+	{"ma", U"ま", U"ma"},    {"mi", U"み", U"mi"},    {"mu", U"む", U"mu"},    {"me", U"め", U"me"},    {"mo", U"も", U"mo"},
+	{"ya", U"や", U"ja"},    {"yu", U"ゆ", U"ju"},    {"yo", U"よ", U"jo"},
+	{"ra", U"ら", U"ɾa"},    {"ri", U"り", U"ɾi"},    {"ru", U"る", U"ɾu"},    {"re", U"れ", U"ɾe"},    {"ro", U"ろ", U"ɾo"},
+	{"wa", U"わ", U"wa"},    {"wo", U"を", U"o"},
+	{"kya", U"きゃ", U"kja"}, {"kyu", U"きゅ", U"kju"}, {"kyo", U"きょ", U"kjo"},
+	{"gya", U"ぎゃ", U"ɡja"}, {"gyu", U"ぎゅ", U"ɡju"}, {"gyo", U"ぎょ", U"ɡjo"},
+	{"sha", U"しゃ", U"ʃa"},  {"shu", U"しゅ", U"ʃu"},  {"sho", U"しょ", U"ʃo"},  {"she", U"しぇ", U"ʃe"},
+	{"ja", U"じゃ", U"ʤa"},   {"ju", U"じゅ", U"ʤu"},   {"jo", U"じょ", U"ʤo"},   {"je", U"じぇ", U"ʤe"},
+	{"cha", U"ちゃ", U"ʧa"},  {"chu", U"ちゅ", U"ʧu"},  {"cho", U"ちょ", U"ʧo"},  {"che", U"ちぇ", U"ʧe"},
+	{"nya", U"にゃ", U"nja"}, {"nyu", U"にゅ", U"nju"}, {"nyo", U"にょ", U"njo"},
+	{"hya", U"ひゃ", U"hja"}, {"hyu", U"ひゅ", U"hju"}, {"hyo", U"ひょ", U"hjo"},
+	{"bya", U"びゃ", U"bja"}, {"byu", U"びゅ", U"bju"}, {"byo", U"びょ", U"bjo"},
+	{"pya", U"ぴゃ", U"pja"}, {"pyu", U"ぴゅ", U"pju"}, {"pyo", U"ぴょ", U"pjo"},
+	{"mya", U"みゃ", U"mja"}, {"myu", U"みゅ", U"mju"}, {"myo", U"みょ", U"mjo"},
+	{"rya", U"りゃ", U"ɾja"}, {"ryu", U"りゅ", U"ɾju"}, {"ryo", U"りょ", U"ɾjo"},
+	{"fa", U"ふぁ", U"ɸa"},   {"fi", U"ふぃ", U"ɸi"},   {"fe", U"ふぇ", U"ɸe"},   {"fo", U"ふぉ", U"ɸo"},
+};
+
+bool jp_vowel_letter(char c)
+{
+	return c == 'a' || c == 'i' || c == 'u' || c == 'e' || c == 'o';
+}
+
+// Japanese words the English dictionary has too: read as Japanese only beside a Japanese word
+// ("omae wa mou", "nani kore"), never on their own
+const char *SHADOWED[] = {"wa",   "ga",   "no",   "mo",   "yo",   "ka",   "to",    "de",   "ni",  "wo",   "ne",
+			  "na",   "da",   "kore", "sore", "ore",  "dame", "baka",  "san",  "kun", "chan", "sama",
+			  "demo", "dake", "hai",  "kimi", "sensei", "sushi", "moshi", "ii",  "nee",
+			  "matte"};
+} // namespace
+
+bool romaji(const std::string &w, Romaji &out)
+{
+	out = {};
+	size_t n = w.size(), i = 0;
+	bool syllable = false;
+	while (i < n) {
+		char c = w[i];
+		if (c == '\'') {
+			i++;
+			continue;
+		}
+		// ん: an "n" before a consonant (not "ny") or at the end ("konnichiwa", "shin'ya")
+		if (c == 'n' && (i + 1 == n || (!jp_vowel_letter(w[i + 1]) && w[i + 1] != 'y'))) {
+			out.kana += U'ん';
+			out.ph += U'n';
+			i++;
+			continue;
+		}
+		// っ: a doubled consonant ("matte", "itchi" as "tch")
+		if (i + 1 < n && !jp_vowel_letter(c) &&
+		    (w[i + 1] == c || (c == 't' && i + 2 < n && w[i + 1] == 'c' && w[i + 2] == 'h'))) {
+			out.kana += U'っ';
+			out.ph += U'Q';
+			i++;
+			continue;
+		}
+		const Syl *best = nullptr;
+		size_t len = 0;
+		for (auto &s : SYLS) {
+			size_t k = std::strlen(s.r);
+			if (k > len && w.compare(i, k, s.r) == 0) {
+				best = &s;
+				len = k;
+			}
+		}
+		if (!best)
+			return false;
+		out.kana += best->kana;
+		out.ph += best->ph;
+		syllable = true;
+		i += len;
+	}
+	if (!syllable)
+		return false;
+	// long vowels: "ou", "uu" and a doubled vowel are one long one ("arigatou" -> ...toː; "deiru" keeps de-i)
+	static const char32_t *LONG[][2] = {{U"ou", U"oː"}, {U"uu", U"uː"}, {U"aa", U"aː"},
+					     {U"ii", U"iː"}, {U"ee", U"eː"}, {U"oo", U"oː"}};
+	for (auto &l : LONG) {
+		std::u32string f(l[0]), t(l[1]);
+		for (size_t p = out.ph.find(f); p != std::u32string::npos; p = out.ph.find(f, p + t.size()))
+			out.ph.replace(p, f.size(), t);
+	}
+	return true;
+}
+
+std::vector<bool> japanese(const std::vector<Tok> &toks, const Lexicon &lex)
+{
+	std::vector<bool> jp(toks.size(), false);
+	Romaji r;
+	auto shadowed = [](const std::string &w) {
+		for (auto s : SHADOWED)
+			if (w == s)
+				return true;
+		return false;
+	};
+	// a word no dictionary has that is all Japanese syllables ("shindeiru", "omae", "arigatou")
+	for (size_t i = 0; i < toks.size(); i++)
+		if (!toks[i].punct && toks[i].word.size() >= 2 && !lex.knows(toks[i].word) && romaji(toks[i].word, r))
+			jp[i] = true;
+	// and the shadowed ones beside them, as far as they go ("omae wa mou")
+	for (bool more = true; more;) {
+		more = false;
+		for (size_t i = 0; i < toks.size(); i++) {
+			if (jp[i] || toks[i].punct || !shadowed(toks[i].word))
+				continue;
+			bool by = (i > 0 && jp[i - 1]) || (i + 1 < toks.size() && jp[i + 1]);
+			if (by) {
+				jp[i] = true;
+				more = true;
+			}
+		}
+	}
+	return jp;
 }
 
 // ------------------------------------------------------------------ sounds a sentence
@@ -543,14 +919,50 @@ struct Sentences {
 };
 } // namespace
 
+// A Japanese word's sounds for a dictionary's model: Kokoro's take them as they are, eSpeak's (Piper)
+// have no one-letter affricates and no ɸ
+std::u32string jp_sounds(const std::u32string &ph, bool kokoro)
+{
+	std::u32string o;
+	bool stressed = false;
+	for (char32_t c : ph) {
+		if (c == U'Q')
+			continue;
+		bool v = std::u32string(U"aiueo").find(c) != std::u32string::npos;
+		if (v && !stressed && !kokoro) {
+			o += U'ˈ';
+			stressed = true;
+		}
+		if (kokoro)
+			o += c;
+		else if (c == U'ʧ')
+			o += U"tʃ";
+		else if (c == U'ʤ')
+			o += U"dʒ";
+		else if (c == U'ʦ')
+			o += U"ts";
+		else if (c == U'ɸ')
+			o += U'f';
+		else
+			o += c;
+	}
+	return o;
+}
+
 std::vector<std::u32string> phonemes(const std::vector<Tok> &toks, const Lexicon &lex)
 {
 	Sentences s;
-	for (auto &k : toks)
+	std::vector<bool> jp = japanese(toks, lex);
+	Romaji r;
+	for (size_t i = 0; i < toks.size(); i++) {
+		const Tok &k = toks[i];
 		if (k.punct)
 			s.punct(k.punct);
+		else if (jp[i] && romaji(k.word, r))
+			s.word(jp_sounds(r.ph, lex.kokoro));
 		else
 			s.word(u32(lex.say(k.word)));
+	}
 	return s.done();
 }
 
@@ -848,9 +1260,18 @@ std::u32string jp_word(const std::u32string &ipa, const std::string &word, bool 
 std::vector<std::u32string> accent(const std::vector<Tok> &toks, const Lexicon &espeak, bool strong)
 {
 	Sentences s;
-	for (auto &k : toks) {
+	std::vector<bool> jp = japanese(toks, espeak);
+	Romaji r;
+	for (size_t i = 0; i < toks.size(); i++) {
+		const Tok &k = toks[i];
 		if (k.punct) {
 			s.punct(k.punct);
+			continue;
+		}
+		if (jp[i] && romaji(k.word, r)) { // a Japanese word: as Japanese says it, in either preset
+			std::u32string w = r.ph;
+			w.erase(std::remove(w.begin(), w.end(), U'Q'), w.end());
+			s.word(w);
 			continue;
 		}
 		if (k.word == "the" && strong) {
@@ -955,21 +1376,27 @@ std::u32string to_kana(const std::u32string &ph)
 std::string katakana(const std::vector<Tok> &toks, const Lexicon &espeak)
 {
 	std::u32string o;
-	bool word_before = false;
-	for (auto &k : toks) {
+	bool word_before = false, jp_before = false;
+	std::vector<bool> jp = japanese(toks, espeak);
+	Romaji r;
+	for (size_t i = 0; i < toks.size(); i++) {
+		const Tok &k = toks[i];
 		if (k.punct) {
 			o += k.punct == ',' ? U"、" : k.punct == '!' ? U"！" : k.punct == '?' ? U"？" : U"。";
-			word_before = false;
+			word_before = jp_before = false;
 			continue;
 		}
-		std::u32string ph = k.word == "the" ? U"za" : jp_word(u32(espeak.say(k.word)), k.word, true);
-		std::u32string kana = to_kana(ph);
+		// a Japanese word in hiragana, as Japanese writes it; Japanese words run on without a "・"
+		bool is_jp = jp[i] && romaji(k.word, r);
+		std::u32string kana = is_jp ? r.kana
+					    : to_kana(k.word == "the" ? U"za" : jp_word(u32(espeak.say(k.word)), k.word, true));
 		if (kana.empty())
 			continue;
-		if (word_before)
+		if (word_before && !(is_jp && jp_before))
 			o += U'・';
 		o += kana;
 		word_before = true;
+		jp_before = is_jp;
 	}
 	if (!o.empty() && std::u32string(U"。！？").find(o.back()) == std::u32string::npos)
 		o += U'。';
