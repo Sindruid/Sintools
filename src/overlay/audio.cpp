@@ -135,6 +135,110 @@ std::string sound_file_ext(const QByteArray &b)
 	return !ext.empty() && decode_media(b) ? ext : "";
 }
 
+// ------------------------------------------------------------------ a voice's pitch
+
+namespace {
+constexpr double PI = 3.14159265358979323846;
+
+// `x` stretched to `factor` × as long at the same pitch (WSOLA: 32 ms Hann-windowed frames
+// overlapped by half, each moved by up to 8 ms to where it best continues the one before)
+std::vector<float> stretch(const std::vector<float> &x, double factor, uint32_t rate)
+{
+	const int N = std::max(256, (int)(rate * 0.032)) & ~1, H = N / 2, D = (int)(rate * 0.008);
+	const int n = (int)x.size();
+	int frames = (int)std::ceil(n * factor / H) + 1;
+	std::vector<float> out((size_t)(frames + 1) * H + N, 0.f), win(N);
+	for (int i = 0; i < N; i++)
+		win[i] = 0.5f - 0.5f * std::cos(2.0 * PI * i / N); // (sums to 1 overlapped by half)
+	auto at = [&](long long i) { return i >= 0 && i < n ? x[(size_t)i] : 0.f; };
+	long long prev = 0; // where the last frame was taken from
+	for (int k = 0; k < frames; k++) {
+		long long nominal = (long long)std::llround(k * H / factor), best = nominal;
+		if (k > 0) {
+			// the frame that best matches the last one's natural continuation (prev + H), by
+			// correlation on every 4th sample, every 2nd offset
+			long long want = prev + H;
+			double top = -1e30;
+			for (int d = -D; d <= D; d += 2) {
+				long long c = nominal + d;
+				double s = 0;
+				for (int i = 0; i < N; i += 4)
+					s += (double)at(want + i) * at(c + i);
+				if (s > top) {
+					top = s;
+					best = c;
+				}
+			}
+		}
+		prev = best;
+		float *o = out.data() + (size_t)k * H;
+		for (int i = 0; i < N; i++)
+			o[i] += at(best + i) * win[i];
+	}
+	out.resize((size_t)std::llround(n * factor));
+	return out;
+}
+
+// `x` played `ratio` × as fast (windowed-sinc, 16 taps, low-passed when it goes faster)
+std::vector<float> resample(const std::vector<float> &x, double ratio)
+{
+	const int T = 8;
+	const double cut = std::min(1.0, 1.0 / ratio);
+	size_t m = (size_t)(x.size() / ratio);
+	std::vector<float> o(m);
+	const long long n = (long long)x.size();
+	for (size_t j = 0; j < m; j++) {
+		double pos = j * ratio;
+		long long c = (long long)std::floor(pos);
+		double s = 0, wsum = 0;
+		for (long long i = c - T + 1; i <= c + T; i++) {
+			double t = pos - i;
+			double a = PI * t * cut;
+			double sinc = std::abs(t) < 1e-9 ? 1.0 : std::sin(a) / a;
+			double w = 0.5 + 0.5 * std::cos(PI * t / T); // Hann window over the taps
+			double k = sinc * w;
+			wsum += k;
+			if (i >= 0 && i < n)
+				s += x[(size_t)i] * k;
+		}
+		o[j] = (float)(wsum != 0 ? s / wsum : 0);
+	}
+	return o;
+}
+
+} // namespace
+
+void pitch_shift(Pcm &p, double semitones)
+{
+	if (!std::isfinite(semitones) || std::abs(semitones) < 0.01 || p.l.empty() || !p.rate)
+		return;
+	double r = std::pow(2.0, std::clamp(semitones, -12.0, 12.0) / 12.0);
+	// as long again × r at the same pitch, then played r × as fast: the same length, r × as high
+	std::vector<float> l = resample(stretch(p.l, r, p.rate), r);
+	bool same = p.r == p.l; // (a voice is mono, the same on both sides)
+	std::vector<float> rr = same ? l : resample(stretch(p.r, r, p.rate), r);
+	size_t len = std::min(l.size(), rr.size());
+	l.resize(len);
+	rr.resize(len);
+	// the voice's peak where it was (a shift moves it a little)
+	auto peak = [](const std::vector<float> &v) {
+		float m = 0;
+		for (float s : v)
+			m = std::max(m, std::abs(s));
+		return m;
+	};
+	float before = std::max(peak(p.l), peak(p.r)), after = std::max(peak(l), peak(rr));
+	if (after > 0 && before > 0) {
+		float k = before / after;
+		for (auto &s : l)
+			s *= k;
+		for (auto &s : rr)
+			s *= k;
+	}
+	p.l = std::move(l);
+	p.r = std::move(rr);
+}
+
 #ifdef _WIN32
 
 namespace {
@@ -216,10 +320,16 @@ QStringList tts_voices()
 	return voices;
 }
 
-std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, double speed)
+std::shared_ptr<Pcm> tts_render(const QString &text, const QString &voice, double speed, double pitch)
 {
 	if (text.trimmed().isEmpty())
 		return nullptr;
+	if (std::isfinite(pitch) && std::abs(pitch) >= 0.01) { // (made at the voice's own pitch, then shifted)
+		auto p = tts_render(text, voice, speed, 0);
+		if (p)
+			pitch_shift(*p, pitch);
+		return p;
+	}
 	speed = std::clamp(std::isfinite(speed) ? speed : 1.0, 0.5, 2.0);
 	if (tts::is_ai_voice(voice)) { // an AI voice (tts/); if it can't speak, Windows' default voice does
 		if (auto p = tts::render(text, voice, speed))
@@ -392,7 +502,7 @@ QStringList tts_voices()
 	return {};
 }
 
-std::shared_ptr<Pcm> tts_render(const QString &, const QString &, double)
+std::shared_ptr<Pcm> tts_render(const QString &, const QString &, double, double)
 {
 	return nullptr;
 }

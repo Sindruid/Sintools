@@ -199,10 +199,11 @@
 			const text = $('#ttsTryText').value.trim();
 			if (!text) return;
 			const speed = $('#alerts [data-al="ttsSpeed"] input[type=range]')?.value || '1';
+			const pitch = $('#alerts [data-al="ttsPitch"] input[type=range]')?.value || '0';
 			btn.disabled = true;
 			btn.textContent = 'Speaking…';
 			try {
-				const r = await fetch(url('/say', { voice: voiceSel()?.value || '', text, speed }), { cache: 'no-store' });
+				const r = await fetch(url('/say', { voice: voiceSel()?.value || '', text, speed, pitch }), { cache: 'no-store' });
 				if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The voice couldn\'t speak.');
 				const blob = await r.blob();
 				stopPlaying();

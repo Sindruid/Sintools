@@ -465,13 +465,18 @@
 				</div>
 				<div class="set" id="ttsTryRow">
 					<div class="set-name">Try the Voice</div>
-					<div class="set-hint" id="ttsTryHint">Hear the TTS Voice, Speed and Accent above.</div>
+					<div class="set-hint" id="ttsTryHint">Hear the TTS Voice, Accent, Speed and Pitch.</div>
 					<div class="ctl tts-try"><input type="text" id="ttsTryText" maxlength="300" aria-label="Text to try" value="Thanks for the follow, PixelWizard42! Let's go!"><button type="button" class="small primary" id="ttsTryPlay">Play</button></div>
 				</div>
 				<div class="set" data-al="ttsSpeed">
 					<div class="set-name">TTS Speed</div>
 					<div class="set-hint">1× is the voice's normal pace.</div>
 					<div class="ctl slider"><input type="range" min="0.5" max="2" step="0.05" aria-label="TTS Speed"><span class="value"></span></div>
+				</div>
+				<div class="set" data-al="ttsPitch">
+					<div class="set-name">TTS Pitch</div>
+					<div class="set-hint">Higher or lower than the voice's own, at the same speed. 0 is its own pitch.</div>
+					<div class="ctl slider"><input type="range" min="-12" max="12" step="1" aria-label="TTS Pitch"><span class="value"></span></div>
 				</div>
 				<div class="set" data-al="ttsVolume">
 					<div class="set-name">TTS Volume</div>

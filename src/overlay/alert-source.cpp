@@ -96,6 +96,7 @@ struct AlertCfg {
 	bool pet_check = true;
 	QString voice;
 	double tts_speed = 1; // × normal
+	double tts_pitch = 0; // semitones
 	int tts_max = 150;
 	double tts_volume = .64;
 	bool tts_name = true, paused = false;
@@ -157,6 +158,7 @@ AlertCfg read_alerts()
 	c.pet_check = o.value("petCheck").toBool(true);
 	c.voice = o.value("ttsVoice").toString();
 	c.tts_speed = std::clamp(o.value("ttsSpeed").toDouble(1), 0.5, 2.0);
+	c.tts_pitch = std::clamp(o.value("ttsPitch").toDouble(0), -12.0, 12.0);
 	c.tts_volume = vol(o.value("ttsVolume").toInt(60));
 	c.tts_max = std::clamp(o.value("ttsMax").toInt(150), 10, 500);
 	c.tts_name = o.value("ttsName").toBool(true);
@@ -1027,10 +1029,10 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	{
 		std::weak_ptr<Ui> w = weak_from_this();
 		QString voice = cfg.a.voice;
-		double speed = cfg.a.tts_speed;
+		double speed = cfg.a.tts_speed, pitch = cfg.a.tts_pitch;
 		int g = gen;
-		cp::run_bg(cp::Pool::Images, [w, text, voice, speed, id, g] {
-			auto pcm = tts_render(text, voice, speed);
+		cp::run_bg(cp::Pool::Images, [w, text, voice, speed, pitch, id, g] {
+			auto pcm = tts_render(text, voice, speed, pitch);
 			cp::post_ui([w, pcm, id, g] {
 				auto u = w.lock();
 				if (!u)
@@ -1195,9 +1197,9 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		int vg = ++voice_gen;
 		std::weak_ptr<Ui> w = weak_from_this();
 		QString voice = cfg.a.voice;
-		double speed = cfg.a.tts_speed;
-		cp::run_bg(cp::Pool::Images, [w, text, voice, speed, vg] {
-			auto pcm = tts_render(text, voice, speed);
+		double speed = cfg.a.tts_speed, pitch = cfg.a.tts_pitch;
+		cp::run_bg(cp::Pool::Images, [w, text, voice, speed, pitch, vg] {
+			auto pcm = tts_render(text, voice, speed, pitch);
 			cp::post_ui([w, pcm, vg] {
 				auto u = w.lock();
 				if (!u || u->voice_gen != vg)

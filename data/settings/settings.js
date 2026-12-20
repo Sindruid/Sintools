@@ -246,7 +246,7 @@
 		if (k === 'ac.textSize') return v + ' px';
 		if (k === 'ac.volume') return v + '%';
 		if (k === 'ac.soundGap') return +v === 0 ? 'None' : (+v).toFixed(1).replace(/\.0$/, '') + ' s';
-		if (['scrim', 'scale', 'speed', 'volume', 'ttsVolume', 'ttsSpeed', 'hold', 'gap', 'al.hold', 'al.volume'].includes(k)) return fmtAl(k, v);
+		if (['scrim', 'scale', 'speed', 'volume', 'ttsVolume', 'ttsSpeed', 'ttsPitch', 'hold', 'gap', 'al.hold', 'al.volume'].includes(k)) return fmtAl(k, v);
 		if (k === 'textSize') return v + ' px';
 		if (k === 'soundVolume') return v + '%';
 		if (k === 'scroll') return '×' + (+v).toFixed(2).replace(/\.?0+$/, '');
@@ -1234,6 +1234,7 @@
 		if (k === 'scrim' || k === 'scale' || k === 'speed' || k === 'volume' || k === 'ttsVolume' || k === 'al.volume') return v + '%';
 		if (k === 'hold' || k === 'gap' || k === 'al.hold') return +v === 0 && k === 'al.hold' ? 'Default' : (+v).toFixed(1).replace(/\.0$/, '') + ' s';
 		if (k === 'ttsSpeed') return (+v).toFixed(2).replace(/\.?0+$/, '') + '×';
+		if (k === 'ttsPitch') return +v === 0 ? '0' : (+v > 0 ? '+' : '−') + Math.abs(+v) + (Math.abs(+v) === 1 ? ' semitone' : ' semitones');
 		if (k === 'msgMax') return +v ? v + ' chars' : 'Off';
 		if (k === 'ttsMax') return v + ' chars';
 		return String(v);

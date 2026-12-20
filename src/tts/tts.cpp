@@ -1029,7 +1029,8 @@ st::HttpResp api(const st::HttpReq &r)
 		if (text.trimmed().isEmpty())
 			return error("nothing to say");
 		double speed = std::atof(r.q("speed").c_str());
-		auto pcm = ov::tts_render(text, QString::fromStdString(r.q("voice")), speed > 0 ? speed : 1.0);
+		double pitch = std::atof(r.q("pitch").c_str());
+		auto pcm = ov::tts_render(text, QString::fromStdString(r.q("voice")), speed > 0 ? speed : 1.0, pitch);
 		if (!pcm || pcm->l.empty())
 			return error("The voice couldn't speak. See OBS's log (Help → Log Files).", 500);
 		st::HttpResp out;

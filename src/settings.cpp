@@ -171,6 +171,7 @@ const Key ALERT_KEYS[] = {
 	{"petCheck", BOOL, "true", 0, 0, nullptr},  // no sound when an OBSPETS pet answers the alert
 	{"ttsVoice", TEXT, "\"\"", 0, 200, "line"}, // a Windows voice's name ("" = the default)
 	{"ttsSpeed", NUM, "1", 0.5, 2, nullptr},    // × the voice's normal pace
+	{"ttsPitch", NUM, "0", -12, 12, nullptr},   // semitones from the voice's own (its pace kept)
 	{"ttsVolume", INT, "60", 0, 100, nullptr},
 	{"ttsMax", INT, "150", 10, 500, nullptr},   // characters read out, at most
 	{"ttsName", BOOL, "true", 0, 0, nullptr},   // "<name> says" first
