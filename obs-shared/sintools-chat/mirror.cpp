@@ -734,10 +734,23 @@ public:
 		SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
 		MARGINS m = {-1, -1, -1, -1};
 		DwmExtendFrameIntoClientArea(hwnd, &m);
+		// Games put themselves on top too (a borderless one is often topmost, and comes up over every
+		// other topmost window when it's clicked or alt-tabbed to). The window is only put on top when
+		// it shows or moves, and pets never move it, so it's put back on top when another window comes
+		// to the front, and every second anyway (a game can raise itself without that).
+		SetTimer(hwnd, TOP_TIMER, 1000, nullptr);
+		if (!fg_hook)
+			fg_hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, on_foreground, 0, 0,
+						  WINEVENT_OUTOFCONTEXT); // (OBS's own windows count too: it can be always on top)
 	}
 	~Win()
 	{
+		if (fg_hook) {
+			UnhookWinEvent(fg_hook);
+			fg_hook = nullptr;
+		}
 		if (hwnd) {
+			KillTimer(hwnd, TOP_TIMER);
 			SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
 			DestroyWindow(hwnd);
 		}
@@ -817,7 +830,30 @@ public:
 		}
 	}
 
+	// back on top of every other topmost window (a game's), and still left out of captures
+	void keep_on_top()
+	{
+		if (!isVisible())
+			return;
+		SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+			     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+		if (!exclude()) {
+			hide();
+			fail();
+		}
+	}
+
 private:
+	static const UINT_PTR TOP_TIMER = 1;
+	static inline HWINEVENTHOOK fg_hook = nullptr;
+
+	// (on the UI thread: out-of-context hooks come through its message loop)
+	static void CALLBACK on_foreground(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD)
+	{
+		if (g_win)
+			g_win->keep_on_top();
+	}
+
 	static HINSTANCE module()
 	{
 		HMODULE m = nullptr;
@@ -856,6 +892,12 @@ private:
 		}
 		case WM_ERASEBKGND:
 			return 1;
+		case WM_TIMER:
+			if (self && w == TOP_TIMER) {
+				self->keep_on_top();
+				return 0;
+			}
+			return DefWindowProcW(h, m, w, l);
 		// never the active window, never the keyboard's; clicks go through (WS_EX_TRANSPARENT)
 		case WM_MOUSEACTIVATE:
 			return MA_NOACTIVATE;
