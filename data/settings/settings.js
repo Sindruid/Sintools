@@ -1342,6 +1342,7 @@
 		for (const k of ['volume', 'petCheck']) $(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.sound);
 		for (const k of ['msgMax', 'hideLinks']) $(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.msgs);
 		$('#alerts [data-al="ttsSpam"]').classList.toggle('off', !al.ttsChat);
+		$('#alerts [data-al="ttsIgnore"]').classList.toggle('off', !al.ttsChat);
 		for (const k of ['ttsSpamCooldown', 'ttsSpamSame', 'ttsSpamRepeats', 'ttsSpamEmotes', 'ttsSpamJunk'])
 			$(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.ttsChat || !al.ttsSpam);
 		$('#alVoiceHint').textContent = !(state.voices || []).length ? 'No voices yet. Download an AI voice below, or add a Windows one in Windows Settings → Time & language → Speech.' : '';

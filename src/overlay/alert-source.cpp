@@ -104,6 +104,7 @@ struct AlertCfg {
 	bool tts_chat = false;    // chat messages read out too
 	bool tts_automod = false; // every voice waits for OBSPETS' Auto mod to leave its text (automod.hpp)
 	st::spam::Rules spam;     // chat read out: Skip Chat Spam (tts-spam.hpp)
+	QSet<QString> tts_ignore; // chat read out: these chatters never (lowercase names, no "@")
 	LookCfg paper, onyx;
 	std::map<QString, EvCfg> ev;
 
@@ -166,12 +167,19 @@ AlertCfg read_alerts()
 	c.tts_name = o.value("ttsName").toBool(true);
 	c.tts_chat = o.value("ttsChat").toBool(false);
 	c.tts_automod = o.value("ttsAutomod").toBool(false);
+	for (QString w : o.value("ttsIgnore").toString().split(',', Qt::SkipEmptyParts)) { // (commas only: "Night Bot" is one name)
+		w = w.trimmed().toLower();
+		if (w.startsWith('@'))
+			w = w.mid(1);
+		if (!w.isEmpty())
+			c.tts_ignore.insert(w);
+	}
 	c.spam.on = o.value("ttsSpam").toBool(true);
 	c.spam.emotes = o.value("ttsSpamEmotes").toBool(true);
 	c.spam.repeats = o.value("ttsSpamRepeats").toBool(true);
 	c.spam.junk = o.value("ttsSpamJunk").toBool(true);
 	c.spam.same_s = std::clamp(o.value("ttsSpamSame").toInt(60), 0, 300);
-	c.spam.cooldown_s = std::clamp(o.value("ttsSpamCooldown").toInt(5), 0, 120);
+	c.spam.cooldown_s = std::clamp(o.value("ttsSpamCooldown").toInt(0), 0, 120);
 	c.paused = o.value("paused").toBool(false);
 	c.paper = read_look(o.value("paper").toObject(), false);
 	c.onyx = read_look(o.value("onyx").toObject(), true);
@@ -679,9 +687,13 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	uint64_t audio_end = 0;  // ns: where this source's sound ends
 	// Chat lines read out (Text-to-Speech → Read Chat Messages), one at a time, never over an alert
 	struct Voice {
-		QString text;
-		uint64_t at; // ms (gfx clock): when it was queued
+		QString who, name, text; // who: "<platform>:<login>"; name: as shown
+		uint64_t at;             // ms (gfx clock): when it was queued
 	};
+	// Read Username Before Message: the chatter read out last, and when. Their next message, right
+	// after, goes without the name ("Yuki: hi" then "how are you"); an alert or someone else between says it again.
+	QString said_who;
+	uint64_t said_at = 0;
 	std::deque<Voice> voices;
 	bool voicing = false;     // one is being made or read out
 	bool alert_waits = false; // an alert waits for it to end
@@ -962,6 +974,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		stop_video();
 		push({Cmd::Clear});
 		voices.clear();
+		said_who.clear();
 		voice_gen++;
 		voicing = alert_waits = false;
 	}
@@ -1060,6 +1073,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	// The voice, made on a worker, then played after the sound; the alert stays while it speaks.
 	void speak(int id, const QString &text)
 	{
+		said_who.clear(); // (an alert's voice between: the next chat line says its name again)
 		std::weak_ptr<Ui> w = weak_from_this();
 		QString voice = cfg.a.voice;
 		double speed = cfg.a.tts_speed, pitch = cfg.a.tts_pitch;
@@ -1165,6 +1179,10 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	void chat_say(const QString &platform, const QString &id, const QString &name, const QString &login, QString text,
 		      const QString &channel, const QString &emotes, const QHash<QString, QString> *extra)
 	{
+		if (cfg.a.tts_ignore.contains(login) || cfg.a.tts_ignore.contains(name.toLower())) {
+			skipped("the chatter is on Don't Read These Chatters");
+			return;
+		}
 		if (text.trimmed().isEmpty() || text.trimmed().startsWith('!') || CHAT_BOTS.contains(login) ||
 		    has_blocked(name, cfg.a) || has_blocked(text, cfg.a)) {
 			skipped("a command (!), a chat bot or a blocked word");
@@ -1205,16 +1223,16 @@ struct Ui : std::enable_shared_from_this<Ui> {
 				return;
 			}
 		}
-		QString line = (cfg.a.tts_name ? name + ": " : QString()) + text.left(cfg.a.tts_max);
+		QString line = text.left(cfg.a.tts_max), speaker = platform + ":" + login;
 		if (cfg.a.tts_automod && !id.isEmpty() && am::checks(platform, channel)) {
 			std::weak_ptr<Ui> w = weak_from_this();
 			QByteArray who = name.toUtf8();
-			am::wait(id, [w, line, who](am::Verdict v) {
+			am::wait(id, [w, line, who, speaker, name](am::Verdict v) {
 				auto u = w.lock();
 				if (!u)
 					return;
 				if (v == am::Verdict::Left)
-					u->chat_voice(line);
+					u->chat_voice(speaker, name, line);
 				else
 					st::info("alerts: %s's chat message isn't read out: %s", who.constData(),
 						 v == am::Verdict::Deleted ? "OBSPETS' Auto mod deleted it"
@@ -1222,14 +1240,14 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			});
 			return;
 		}
-		chat_voice(line);
+		chat_voice(speaker, name, line);
 	}
 
-	void chat_voice(const QString &text)
+	void chat_voice(const QString &who, const QString &name, const QString &text)
 	{
 		if (!cfg.a.tts_chat)
 			return; // (switched off while it waited for Auto mod)
-		voices.push_back({text, gfx::now_ms()});
+		voices.push_back({who, name, text, gfx::now_ms()});
 		while (voices.size() > 5) // (a busy chat: the oldest go, so what's read out is still what's said now)
 			voices.pop_front();
 		pump();
@@ -1244,8 +1262,13 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			voices.pop_front();
 		if (voices.empty())
 			return;
-		QString text = std::move(voices.front().text);
+		Voice v = std::move(voices.front());
 		voices.pop_front();
+		uint64_t t_now = gfx::now_ms();
+		bool same = !said_who.isEmpty() && v.who == said_who && t_now - said_at < 30000;
+		QString text = (cfg.a.tts_name && !same ? v.name + ": " : QString()) + v.text;
+		said_who = v.who;
+		said_at = t_now;
 		voicing = true;
 		int vg = ++voice_gen;
 		std::weak_ptr<Ui> w = weak_from_this();

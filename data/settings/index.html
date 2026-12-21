@@ -495,6 +495,11 @@
 					<div class="set-hint">Normal chat messages too, between alerts, in the TTS Voice above. Not commands (!) or chat bots. Read by the Sintools Alerts in your live scene.</div>
 					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Read Chat Messages"><span class="toggle-track"></span></label></div>
 				</div>
+				<div class="set wide" data-al="ttsIgnore">
+					<div class="set-name">Don't Read These Chatters</div>
+					<div class="set-hint">Usernames, comma-separated: their chat messages are never read out, like a bot's replies. Nightbot, StreamElements and other common bots are skipped already.</div>
+					<div class="ctl"><input type="text" spellcheck="false" autocomplete="off" placeholder="mybot, anotherbot" aria-label="Don't Read These Chatters"></div>
+				</div>
 				<div class="set" data-al="ttsSpam">
 					<div class="set-name">Skip Chat Spam</div>
 					<div class="set-hint">Keeps chat TTS from getting annoying, with the rules below. Turn it off to read every message as it is.</div>

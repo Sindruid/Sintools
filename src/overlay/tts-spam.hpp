@@ -16,7 +16,7 @@ struct Rules {
 	bool repeats = true; // ttsSpamRepeats: "lol lol lol lol lol" -> "lol lol lol", "noooooo" -> "nooo"
 	bool junk = true;    // ttsSpamJunk: a message with no words ("????", "1111", only emoji) isn't read
 	int same_s = 60;     // ttsSpamSame: the same message again within this many s isn't read (0 = off)
-	int cooldown_s = 5;  // ttsSpamCooldown: one message per chatter every this many s (0 = off)
+	int cooldown_s = 0;  // ttsSpamCooldown: one message per chatter every this many s (0 = off)
 };
 
 // A run of the same letter, the same few letters, or the same few words, cut to `keep` of it:
