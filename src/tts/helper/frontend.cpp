@@ -376,6 +376,16 @@ std::vector<Tok> normalize(const std::string &utf8)
 	return o;
 }
 
+namespace {
+// One consonant over and over: "gg", "gggg", "kk" (said as two letter names; "mmm" is a hum)
+bool letter_run(const std::string &w)
+{
+	return w.size() >= 2 && w[0] != 'm' && std::strchr("aeiouy", w[0]) == nullptr &&
+	       std::isalpha((unsigned char)w[0]) && w.find_first_not_of(w[0]) == std::string::npos;
+}
+std::u32string run_kana(const std::string &w, const Lexicon &espeak);
+} // namespace
+
 std::string join(const std::vector<Tok> &toks, const Lexicon *jp_by)
 {
 	std::string o;
@@ -388,7 +398,12 @@ std::string join(const std::vector<Tok> &toks, const Lexicon *jp_by)
 		else {
 			if (!o.empty())
 				o += ' ';
-			o += jp[i] && romaji(k.word, r) ? u8(r.kana) : k.orig;
+			if (letter_run(k.word)) // "gg": the model alone reads one G
+				o += jp_by ? u8(run_kana(k.word, *jp_by))
+					   : std::string(1, (char)std::toupper((unsigned char)k.word[0])) + " " +
+						     (char)std::toupper((unsigned char)k.word[0]);
+			else
+				o += jp[i] && romaji(k.word, r) ? u8(r.kana) : k.orig;
 		}
 	}
 	if (!o.empty() && (toks.back().punct == 0 || toks.back().punct == ','))
@@ -468,8 +483,10 @@ std::string find(const Lexicon &L, const std::string &w, int depth, bool split =
 			if (auto p = L.get(stem))
 				return *p + "ɪŋ";
 	}
-	// "soo" -> "so", "superr" -> "super", "gooood" (now "good") stays
-	for (size_t i = 1; i < n; i++)
+	// "soo" -> "so", "superr" -> "super", "gooood" (now "good") stays. Never down to one consonant:
+	// "gg" is G G, not "g" ("oo" is still "o")
+	bool to_one_ok = n > 2 || std::strchr("aeiou", w[0]) != nullptr;
+	for (size_t i = 1; i < n && to_one_ok; i++)
 		if (w[i] == w[i - 1]) {
 			std::string one = w.substr(0, i) + w.substr(i + 1);
 			if (auto p = L.get(one))
@@ -479,7 +496,7 @@ std::string find(const Lexicon &L, const std::string &w, int depth, bool split =
 	for (char c : w)
 		if (single.empty() || single.back() != c)
 			single += c;
-	if (single != w)
+	if (single != w && (single.size() >= 2 || to_one_ok))
 		if (auto p = L.get(single))
 			return *p;
 	// "pixelwizard" -> "pixel" + "wizard" (the longest first part that's a word)
@@ -690,10 +707,16 @@ std::string Lexicon::say(const std::string &w) const
 {
 	if (w == "a" && kokoro)
 		return "ɐ";
+	size_t n = w.size();
+	// one consonant over and over ("gg", "gggg", "kkkk"): two of its letter names, not a long run
+	if (n >= 2 && !has_vowel(w) && w.find_first_not_of(w[0]) == std::string::npos) {
+		if (w[0] == 'm') // "mmm" is a hum
+			return kokoro ? as_kokoro("hˈʌm") : "hˈʌm";
+		return spell(w.substr(0, 2));
+	}
 	std::string got = find(*this, w, 0, false);
 	if (!got.empty())
 		return got;
-	size_t n = w.size();
 	for (auto &c : CHAT_WORDS)
 		if (w == c.first) {
 			if (c.second[0] == '-')
@@ -1370,6 +1393,13 @@ std::u32string to_kana(const std::u32string &ph)
 			o += r->kana[2];
 	}
 	return o;
+}
+} // namespace
+
+namespace {
+std::u32string run_kana(const std::string &w, const Lexicon &espeak)
+{
+	return to_kana(jp_word(u32(espeak.say(w)), w, true));
 }
 } // namespace
 

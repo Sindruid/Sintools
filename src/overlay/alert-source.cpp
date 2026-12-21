@@ -31,6 +31,7 @@
 #include "tips/tips.hpp"
 #include "tts/tts.hpp"
 #include "automod.hpp"
+#include "tts-spam.hpp"
 #include "account.hpp" // (obs-shared/sintools-chat/: the signed-in channels)
 #include "youtube/youtube.hpp"
 
@@ -102,6 +103,7 @@ struct AlertCfg {
 	bool tts_name = true, paused = false;
 	bool tts_chat = false;    // chat messages read out too
 	bool tts_automod = false; // every voice waits for OBSPETS' Auto mod to leave its text (automod.hpp)
+	st::spam::Rules spam;     // chat read out: Skip Chat Spam (tts-spam.hpp)
 	LookCfg paper, onyx;
 	std::map<QString, EvCfg> ev;
 
@@ -164,6 +166,12 @@ AlertCfg read_alerts()
 	c.tts_name = o.value("ttsName").toBool(true);
 	c.tts_chat = o.value("ttsChat").toBool(false);
 	c.tts_automod = o.value("ttsAutomod").toBool(false);
+	c.spam.on = o.value("ttsSpam").toBool(true);
+	c.spam.emotes = o.value("ttsSpamEmotes").toBool(true);
+	c.spam.repeats = o.value("ttsSpamRepeats").toBool(true);
+	c.spam.junk = o.value("ttsSpamJunk").toBool(true);
+	c.spam.same_s = std::clamp(o.value("ttsSpamSame").toInt(60), 0, 300);
+	c.spam.cooldown_s = std::clamp(o.value("ttsSpamCooldown").toInt(5), 0, 120);
 	c.paused = o.value("paused").toBool(false);
 	c.paper = read_look(o.value("paper").toObject(), false);
 	c.onyx = read_look(o.value("onyx").toObject(), true);
@@ -355,6 +363,31 @@ bool claim_line(const QString &key)
 		g_said_order.pop_front();
 	}
 	return true;
+}
+
+// What chat read out lately, for Skip Chat Spam's rules with a time: one memory for every source,
+// like g_said. UI thread.
+st::spam::Memory g_spam;
+
+// The message without its emotes: Twitch's and Kick's (the emotes tag), the channel's 7TV, BTTV and
+// FFZ ones (`extra`), YouTube's custom ones (":shortcut:")
+QString no_emotes(const QString &text, const QString &platform, const QString &tag, const QHash<QString, QString> *extra)
+{
+	QString t;
+	if (platform == "youtube") {
+		static const QRegularExpression SHORTCUT(R"(:[^:\s]+:)");
+		t = QString(text).replace(SHORTCUT, " ");
+	} else {
+		for (const cp::Part &part : cp::split_emotes(text, tag, false, 1))
+			t += part.emote.isEmpty() ? part.text : QStringLiteral(" ");
+	}
+	if (!extra || extra->isEmpty())
+		return t.simplified();
+	QStringList words;
+	for (const QString &w : t.split(' ', Qt::SkipEmptyParts))
+		if (!extra->contains(w))
+			words << w;
+	return words.join(' ');
 }
 
 // Chat bots, never read out (Chat+'s list: chat/session.cpp)
@@ -819,9 +852,9 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			if (ch.isEmpty())
 				return nullptr;
 			auto l = std::make_shared<Link>();
-			l->on_msg = [w](const cp::Msg &m, const Room &) {
+			l->on_msg = [w](const cp::Msg &m, const Room &room) {
 				if (auto u = w.lock())
-					u->on_msg(m);
+					u->on_msg(m, &room.extra);
 			};
 			want(l, platform, ch);
 			return l;
@@ -1104,7 +1137,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		obs_source_release(s);
 	}
 
-	void chat_line(const cp::Msg &m)
+	void chat_line(const cp::Msg &m, const QHash<QString, QString> *extra)
 	{
 		if (!cfg.a.tts_chat)
 			return;
@@ -1126,18 +1159,26 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		if (name.isEmpty())
 			name = m.nick;
 		QString login = (m.tag("login").isEmpty() ? m.nick : m.tag("login")).toLower();
-		chat_say(m.platform, m.tag("id"), name, login, m.text, m.kick() ? kk_on : tw_on);
+		chat_say(m.platform, m.tag("id"), name, login, m.text, m.kick() ? kk_on : tw_on, m.tag("emotes"), extra);
 	}
 
 	void chat_say(const QString &platform, const QString &id, const QString &name, const QString &login, QString text,
-		      const QString &channel)
+		      const QString &channel, const QString &emotes, const QHash<QString, QString> *extra)
 	{
-		text = text.trimmed();
-		if (text.isEmpty() || text.startsWith('!') || CHAT_BOTS.contains(login) || has_blocked(name, cfg.a) ||
-		    has_blocked(text, cfg.a)) {
+		if (text.trimmed().isEmpty() || text.trimmed().startsWith('!') || CHAT_BOTS.contains(login) ||
+		    has_blocked(name, cfg.a) || has_blocked(text, cfg.a)) {
 			skipped("a command (!), a chat bot or a blocked word");
 			return;
 		}
+		const st::spam::Rules &sp = cfg.a.spam;
+		if (sp.on && sp.emotes) { // (before anything changes the text: the emotes tag counts its letters)
+			text = no_emotes(text, platform, emotes, extra);
+			if (text.isEmpty()) {
+				skipped("Skip Chat Spam: it was only emotes");
+				return;
+			}
+		}
+		text = text.trimmed();
 		if (cfg.a.hide_links)
 			text = no_links(text);
 		text = text.simplified();
@@ -1152,6 +1193,18 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		}
 		if (!id.isEmpty() && !claim_line(platform + ":" + id))
 			return; // (another live Sintools Alerts reads it)
+		if (sp.on) {
+			if (sp.junk && st::spam::no_words(text)) {
+				skipped("Skip Chat Spam: it has no words (only symbols, numbers or emoji)");
+				return;
+			}
+			if (sp.repeats)
+				text = st::spam::shorten(text);
+			if (const char *why = g_spam.check(platform + ":" + login, st::spam::same_key(text), gfx::now_ms(), sp)) {
+				skipped(why);
+				return;
+			}
+		}
 		QString line = (cfg.a.tts_name ? name + ": " : QString()) + text.left(cfg.a.tts_max);
 		if (cfg.a.tts_automod && !id.isEmpty() && am::checks(platform, channel)) {
 			std::weak_ptr<Ui> w = weak_from_this();
@@ -1296,7 +1349,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 	}
 
 	// ---- what comes over chat (the page's onMessage)
-	void on_msg(const cp::Msg &m)
+	void on_msg(const cp::Msg &m, const QHash<QString, QString> *extra = nullptr)
 	{
 		static const QRegularExpression ANON("^an?anonymousgifter$", QRegularExpression::CaseInsensitiveOption);
 		static const QRegularExpression CHEER("^[a-z]+\\d+$", QRegularExpression::CaseInsensitiveOption);
@@ -1313,7 +1366,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		auto num = [](long long n) { return QLocale().toString(n); };
 		if (m.kick()) {
 			if (m.cmd == "PRIVMSG") {
-				chat_line(m);
+				chat_line(m, extra);
 				return;
 			}
 			if (m.cmd == "ROOMSTATE")
@@ -1395,7 +1448,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			a.msg = words.join(' ').trimmed();
 			add(std::move(a));
 		} else if (m.cmd == "PRIVMSG") {
-			chat_line(m);
+			chat_line(m, extra);
 		}
 	}
 
@@ -1507,7 +1560,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			if (k == "chat") { // (read out, if that's on)
 				if (cfg.a.tts_chat && !cfg.test && !id.isEmpty() && !l.value("old").toBool() && !(ts > 0 && now - ts > 60000)) {
 					QString name = yt::plain_name(l.value("user").toString());
-					chat_say("youtube", id, name, name.toLower(), l.value("text").toString(), QString());
+					chat_say("youtube", id, name, name.toLower(), l.value("text").toString(), QString(), QString(), nullptr);
 				}
 				continue;
 			}

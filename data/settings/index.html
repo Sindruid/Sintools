@@ -495,6 +495,36 @@
 					<div class="set-hint">Normal chat messages too, between alerts, in the TTS Voice above. Not commands (!) or chat bots. Read by the Sintools Alerts in your live scene.</div>
 					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Read Chat Messages"><span class="toggle-track"></span></label></div>
 				</div>
+				<div class="set" data-al="ttsSpam">
+					<div class="set-name">Skip Chat Spam</div>
+					<div class="set-hint">Keeps chat TTS from getting annoying, with the rules below. Turn it off to read every message as it is.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Skip Chat Spam"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set sub" data-al="ttsSpamCooldown">
+					<div class="set-name">Per-Viewer Cooldown</div>
+					<div class="set-hint">After a viewer's message is read, their next ones within this time are skipped.</div>
+					<div class="ctl slider"><input type="range" min="0" max="120" step="5" aria-label="Per-Viewer Cooldown"><span class="value"></span></div>
+				</div>
+				<div class="set sub" data-al="ttsSpamSame">
+					<div class="set-name">Skip Repeated Messages</div>
+					<div class="set-hint">The same message again, from anyone, within this time. Case, punctuation and stretched letters don't make it different.</div>
+					<div class="ctl slider"><input type="range" min="0" max="300" step="15" aria-label="Skip Repeated Messages"><span class="value"></span></div>
+				</div>
+				<div class="set sub" data-al="ttsSpamRepeats">
+					<div class="set-name">Shorten Repeats</div>
+					<div class="set-hint">&ldquo;lol lol lol lol lol&rdquo; is read as &ldquo;lol lol lol&rdquo;, and &ldquo;noooooooo&rdquo; as &ldquo;nooo&rdquo;.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Shorten Repeats"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set sub" data-al="ttsSpamEmotes">
+					<div class="set-name">Leave Out Emotes</div>
+					<div class="set-hint">Twitch, Kick, YouTube, 7TV, BTTV and FFZ emotes aren't read out. A message of only emotes is skipped.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Leave Out Emotes"><span class="toggle-track"></span></label></div>
+				</div>
+				<div class="set sub" data-al="ttsSpamJunk">
+					<div class="set-name">Skip Messages Without Words</div>
+					<div class="set-hint">Only symbols, emoji or long numbers, like &ldquo;????&rdquo;, &ldquo;1111&rdquo; or &ldquo;😂😂😂&rdquo;. A short number answer like &ldquo;7&rdquo; or &ldquo;10/10&rdquo; is still read.</div>
+					<div class="ctl"><label class="toggle"><input type="checkbox" aria-label="Skip Messages Without Words"><span class="toggle-track"></span></label></div>
+				</div>
 				<div class="set" data-al="ttsAutomod">
 					<div class="set-name">Wait for OBSPETS Auto Mod</div>
 					<div class="set-hint">All TTS, chat and alerts: a message is read out only after OBSPETS' Auto mod has checked it, never one it flags, and not if it doesn't answer in time. Only while Auto mod is running.</div>

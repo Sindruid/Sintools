@@ -246,7 +246,7 @@
 		if (k === 'ac.textSize') return v + ' px';
 		if (k === 'ac.volume') return v + '%';
 		if (k === 'ac.soundGap') return +v === 0 ? 'None' : (+v).toFixed(1).replace(/\.0$/, '') + ' s';
-		if (['scrim', 'scale', 'speed', 'volume', 'ttsVolume', 'ttsSpeed', 'ttsPitch', 'hold', 'gap', 'al.hold', 'al.volume'].includes(k)) return fmtAl(k, v);
+		if (['scrim', 'scale', 'speed', 'volume', 'ttsVolume', 'ttsSpeed', 'ttsPitch', 'hold', 'gap', 'al.hold', 'al.volume', 'ttsSpamSame', 'ttsSpamCooldown'].includes(k)) return fmtAl(k, v);
 		if (k === 'textSize') return v + ' px';
 		if (k === 'soundVolume') return v + '%';
 		if (k === 'scroll') return '×' + (+v).toFixed(2).replace(/\.?0+$/, '');
@@ -1237,6 +1237,7 @@
 		if (k === 'ttsPitch') return +v === 0 ? '0' : (+v > 0 ? '+' : '−') + Math.abs(+v) + (Math.abs(+v) === 1 ? ' semitone' : ' semitones');
 		if (k === 'msgMax') return +v ? v + ' chars' : 'Off';
 		if (k === 'ttsMax') return v + ' chars';
+		if (k === 'ttsSpamSame' || k === 'ttsSpamCooldown') return !+v ? 'Off' : +v % 60 === 0 ? (+v / 60) + ' min' : v + ' s';
 		return String(v);
 	}
 
@@ -1340,6 +1341,9 @@
 		}
 		for (const k of ['volume', 'petCheck']) $(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.sound);
 		for (const k of ['msgMax', 'hideLinks']) $(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.msgs);
+		$('#alerts [data-al="ttsSpam"]').classList.toggle('off', !al.ttsChat);
+		for (const k of ['ttsSpamCooldown', 'ttsSpamSame', 'ttsSpamRepeats', 'ttsSpamEmotes', 'ttsSpamJunk'])
+			$(`#alerts [data-al="${k}"]`).classList.toggle('off', !al.ttsChat || !al.ttsSpam);
 		$('#alVoiceHint').textContent = !(state.voices || []).length ? 'No voices yet. Download an AI voice below, or add a Windows one in Windows Settings → Time & language → Speech.' : '';
 		const kinds = state.alertKinds || [], spoken = kinds.filter(k => al.ev?.[k.id]?.tts && al.ev?.[k.id]?.on !== false);
 		const tc = $('#alTtsCount');

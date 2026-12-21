@@ -202,6 +202,7 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .set.wide { grid-template-columns: 1fr; }
 .set.wide > .ctl { grid-row: auto; grid-column: 1; justify-content: flex-start; margin-top: 6px; }
 .set.off .set-name { color: var(--muted); }
+.set.sub { margin-left: 16px; } /* a rule under the setting above it */
 .set input[type=text] { width: 220px; }
 .set.wide input[type=text], .set.wide input[type=password] { flex: 1; min-width: 0; width: 100%; }
 .set > .ctl.slider, .slider { display: grid; grid-template-columns: 200px 52px; gap: 12px; align-items: center; }

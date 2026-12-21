@@ -83,6 +83,8 @@ target_sources(
     src/overlay/alerts.hpp
     src/overlay/audio.cpp
     src/overlay/audio.hpp
+    src/overlay/tts-spam.cpp
+    src/overlay/tts-spam.hpp
     src/tips/tips.cpp
     src/tips/tips.hpp
     src/tts/tts.cpp

@@ -177,6 +177,12 @@ const Key ALERT_KEYS[] = {
 	{"ttsName", BOOL, "true", 0, 0, nullptr},   // "<name> says" first
 	{"ttsChat", BOOL, "false", 0, 0, nullptr},  // chat messages read out too (not commands or bots)
 	{"ttsAutomod", BOOL, "false", 0, 0, nullptr}, // every voice waits for OBSPETS' Auto mod to leave its text (automod.hpp)
+	{"ttsSpam", BOOL, "true", 0, 0, nullptr},        // chat read out: Skip Chat Spam, the rules below (overlay/tts-spam.hpp)
+	{"ttsSpamEmotes", BOOL, "true", 0, 0, nullptr},  // emotes not read (only emotes: not read)
+	{"ttsSpamRepeats", BOOL, "true", 0, 0, nullptr}, // "lol lol lol lol" -> "lol lol lol", "noooooo" -> "nooo"
+	{"ttsSpamJunk", BOOL, "true", 0, 0, nullptr},    // no letters ("????", "1111", only emoji): not read
+	{"ttsSpamSame", INT, "60", 0, 300, nullptr},     // s: the same message again isn't read (0 = off)
+	{"ttsSpamCooldown", INT, "5", 0, 120, nullptr}, // s: one message per chatter (0 = off)
 	{"paused", BOOL, "false", 0, 0, nullptr},   // alerts wait in the queue
 	{"look", CHOICE, "\"onyx\"", 0, 0, "paper,onyx"}, // every source's look (the page sets them all; new ones start with it)
 };
