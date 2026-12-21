@@ -18,7 +18,7 @@
 //    it; OBS (Display Capture too), Discord's screen share and screenshots don't.
 //  - Like every overlay app, it shows over borderless or windowed games, not exclusive fullscreen.
 //  - "Moderate" (a hotkey, or the settings page): clicks land on it until it stops (Done, the hotkey
-//    again, or a minute without the mouse on it), and a click on a message opens Chat+'s viewer card
+//    again; a minute without the mouse on it pauses it until it's shown again), and a click on a message opens Chat+'s viewer card
 //    inside the window (so it's left out of captures with it). The chat source says which line was
 //    clicked ("hit", pet-link.hpp); mod.cpp does the moderating.
 //

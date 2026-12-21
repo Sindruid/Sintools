@@ -103,7 +103,9 @@ obs_source_t *g_ext = nullptr; // your source ("source"): a reference, shown (ob
 QPointer<QAction> g_menu_action; // Tools → Sintools: Screen overlay
 bool g_place_test = false;       // made-up chat turned on to place it the first time: off once locked
 std::string g_capture = "off"; // hidden | shown | failed | off
-bool g_resume_moderating = false; // hidden while moderating: moderating again when it's shown
+// You turned moderating on and haven't turned it off (Done, the hotkey, the settings page, moving it).
+// The idle stop only pauses it: this stays, so showing the overlay again moderates again. Not saved.
+bool g_want_moderating = false;
 // On, but its window put away (the show-or-hide hotkey): its source stays, so its chat keeps every
 // message (to moderate when it's back) and nothing is drawn meanwhile. Saved.
 bool g_hidden = false;
@@ -913,8 +915,8 @@ public:
 		bl->addWidget(done);
 		QObject::connect(done, &QPushButton::clicked, this, [] { scr::set_moderating(false); });
 		bar->hide();
-		// Moderating catches clicks over the game: it stops by itself after a minute without the
-		// mouse on it, or with the mouse parked on it (a game that holds the cursor in one spot).
+		// Moderating catches clicks over the game: it pauses by itself after a minute without the
+		// mouse on it (until the hotkey, or hiding and showing the overlay), or with the mouse parked on it (a game that holds the cursor in one spot).
 		idle = new QTimer(this);
 		idle->setInterval(60000);
 		QObject::connect(idle, &QTimer::timeout, this, [this] {
@@ -923,7 +925,7 @@ public:
 				idle_at = at;
 				return; // (still being used)
 			}
-			scr::set_moderating(false);
+			set_moderating(false); // (the window's own: g_want_moderating stays)
 		});
 		// Games and other overlays push themselves on top too, and Windows can drop a window's
 		// capture setting when it's made again: both are checked every 2 s, and so is its place.
@@ -1420,6 +1422,13 @@ void menu_tick()
 	}
 }
 
+// The overlay is shown again: moderating as it was left, even if it had paused meanwhile
+void resume_moderating()
+{
+	if (g_win && g_want_moderating && !g_win->is_moderating() && g_cfg.locked && g_cfg.show == "chat")
+		g_win->set_moderating(true);
+}
+
 void set_on(bool on)
 {
 	g_cfg.on = on;
@@ -1436,13 +1445,13 @@ void set_on(bool on)
 				}
 				g_win->setWindowOpacity(g_win->opacity());
 				g_win->set_locked(g_cfg.locked);
+				if (!g_cfg.locked)
+					g_want_moderating = false; // (one or the other)
 				if (!g_hidden) { // (put away when OBS closed: its chat is collected, the window waits)
 					g_win->show();
 					if (obs_source_t *s = shown())
 						gfx_start(s);
-					if (g_resume_moderating && g_cfg.locked && g_cfg.show == "chat")
-						g_win->set_moderating(true);
-					g_resume_moderating = false;
+					resume_moderating();
 				}
 			} else {
 				g_cfg.on = false; // (no chat to draw: the settings page shouldn't say it's on)
@@ -1451,7 +1460,6 @@ void set_on(bool on)
 			// (g_cfg.geo is kept up to date by the moves it makes itself, so where Windows may
 			// have pushed it isn't saved as its place)
 			if (Win *w = g_win.data()) { // (later: this may come from the window's own menu)
-				g_resume_moderating = w->is_moderating();
 				g_win = nullptr;
 				w->hide();
 				w->deleteLater();
@@ -1474,18 +1482,15 @@ void set_hidden(bool hidden)
 	g_hidden = hidden;
 	if (Win *w = g_win.data()) {
 		if (hidden) {
-			g_resume_moderating = w->is_moderating();
-			if (g_resume_moderating)
-				w->set_moderating(false);
+			if (w->is_moderating())
+				w->set_moderating(false); // (g_want_moderating stays)
 			w->hide();
 			gfx_stop();
 		} else {
 			w->show();
 			if (obs_source_t *s = shown())
 				gfx_start(s);
-			if (g_resume_moderating && g_cfg.locked && g_cfg.show == "chat")
-				w->set_moderating(true);
-			g_resume_moderating = false;
+			resume_moderating();
 		}
 	}
 	st::info("screen overlay: %s", hidden ? "hidden (its chat is kept)" : "shown again");
@@ -1504,6 +1509,8 @@ void set_locked(bool locked)
 			src_set("test", false);
 		}
 	}
+	if (!locked)
+		g_want_moderating = false;
 	if (!locked && g_win && g_win->is_moderating())
 		g_win->set_moderating(false); // (one or the other)
 	if (g_win)
@@ -1516,6 +1523,7 @@ void set_moderating(bool on)
 {
 	if (on && g_cfg.show != "chat")
 		return; // (only chat has messages to click)
+	g_want_moderating = on;
 	if (on && !g_cfg.on)
 		set_on(true);
 	if (on && g_hidden)
@@ -1524,6 +1532,7 @@ void set_moderating(bool on)
 		return;
 	if (on && !g_cfg.locked)
 		set_locked(true);
+	g_want_moderating = on; // (unlocked until now: coming up cleared it)
 	g_win->set_moderating(on);
 }
 
@@ -1541,6 +1550,7 @@ void reshow(bool shape)
 	if (!g_cfg.on || !g_loaded)
 		return;
 	free_source();
+	g_want_moderating = false;
 	if (g_win) {
 		g_win->set_moderating(false);
 		g_win->clear_frame();
