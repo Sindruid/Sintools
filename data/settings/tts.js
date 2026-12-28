@@ -200,10 +200,11 @@
 			if (!text) return;
 			const speed = $('#alerts [data-al="ttsSpeed"] input[type=range]')?.value || '1';
 			const pitch = $('#alerts [data-al="ttsPitch"] input[type=range]')?.value || '0';
+			const noexclaim = $('#alerts [data-al="ttsNoExclaim"] input')?.checked === false ? '0' : '1';
 			btn.disabled = true;
 			btn.textContent = 'Speaking…';
 			try {
-				const r = await fetch(url('/say', { voice: voiceSel()?.value || '', text, speed, pitch }), { cache: 'no-store' });
+				const r = await fetch(url('/say', { voice: voiceSel()?.value || '', text, speed, pitch, noexclaim }), { cache: 'no-store' });
 				if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The voice couldn\'t speak.');
 				const blob = await r.blob();
 				stopPlaying();

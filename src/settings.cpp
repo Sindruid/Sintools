@@ -175,6 +175,7 @@ const Key ALERT_KEYS[] = {
 	{"ttsVolume", INT, "60", 0, 100, nullptr},
 	{"ttsMax", INT, "150", 10, 500, nullptr},   // characters read out, at most
 	{"ttsName", BOOL, "true", 0, 0, nullptr},   // "<name> says" first
+	{"ttsNoExclaim", BOOL, "true", 0, 0, nullptr}, // "!" isn't given to the voice: some trip over it (overlay/tts-spam.hpp)
 	{"ttsChat", BOOL, "false", 0, 0, nullptr},  // chat messages read out too (not commands or bots)
 	{"ttsAutomod", BOOL, "false", 0, 0, nullptr}, // every voice waits for OBSPETS' Auto mod to leave its text (automod.hpp)
 	{"ttsIgnore", TEXT, "\"\"", 0, 1000, "words"}, // chatters whose messages aren't read out (names, comma-separated)

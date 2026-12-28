@@ -126,6 +126,32 @@ bool no_words(const QString &text)
 	return !(plain && digits > 0 && longest <= 3 && s.size() <= 8); // (a short number answer is read)
 }
 
+QString no_exclaim(const QString &text)
+{
+	// "!", the inverted, full-width and double ones, and the two emoji
+	auto bang = [](char32_t c) {
+		return c == U'!' || c == 0xA1 || c == 0xFF01 || c == 0x203C || c == 0x2757 || c == 0x2755;
+	};
+	auto one_of = [](char32_t c, const char *set) { return c && c < 128 && std::strchr(set, (char)c); };
+	std::u32string s = text.toStdU32String(), o;
+	for (size_t i = 0; i < s.size();) {
+		if (!bang(s[i])) {
+			o += s[i++];
+			continue;
+		}
+		while (i < s.size() && (bang(s[i]) || s[i] == 0xFE0F)) // (FE0F: the emoji's "in colour" mark)
+			i++;
+		char32_t before = o.empty() ? 0 : o.back(), after = i < s.size() ? s[i] : 0;
+		bool ends = QChar::isLetterOrNumber(before) || QChar::isMark(before) || one_of(before, "\"')]*");
+		if (!ends || one_of(after, ".,?;:"))
+			continue;
+		o += U'.';
+		if (QChar::isLetterOrNumber(after)) // ("hey!you")
+			o += U' ';
+	}
+	return QString::fromStdU32String(o).simplified();
+}
+
 QString same_key(const QString &text)
 {
 	QString k;

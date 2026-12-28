@@ -101,6 +101,7 @@ struct AlertCfg {
 	int tts_max = 150;
 	double tts_volume = .64;
 	bool tts_name = true, paused = false;
+	bool tts_no_exclaim = true; // "!" isn't given to the voice (tts-spam.hpp)
 	bool tts_chat = false;    // chat messages read out too
 	bool tts_automod = false; // every voice waits for OBSPETS' Auto mod to leave its text (automod.hpp)
 	st::spam::Rules spam;     // chat read out: Skip Chat Spam (tts-spam.hpp)
@@ -165,6 +166,7 @@ AlertCfg read_alerts()
 	c.tts_volume = vol(o.value("ttsVolume").toInt(60));
 	c.tts_max = std::clamp(o.value("ttsMax").toInt(150), 10, 500);
 	c.tts_name = o.value("ttsName").toBool(true);
+	c.tts_no_exclaim = o.value("ttsNoExclaim").toBool(true);
 	c.tts_chat = o.value("ttsChat").toBool(false);
 	c.tts_automod = o.value("ttsAutomod").toBool(false);
 	for (QString w : o.value("ttsIgnore").toString().split(',', Qt::SkipEmptyParts)) { // (commas only: "Night Bot" is one name)
@@ -1058,8 +1060,11 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			obs_source_release(s);
 		}
 		if (e.tts && !a.blocked && !t.msg.isEmpty()) {
-			QString line = (cfg.a.tts_name ? a.name + ": " : QString()) + t.msg.left(cfg.a.tts_max);
-			if (!approve(a, t.msg, id, line))
+			QString said = spoken(t.msg);
+			QString line = (cfg.a.tts_name ? spoken_name(a.name) + ": " : QString()) + said.left(cfg.a.tts_max);
+			if (said.isEmpty())
+				st::info("alerts: nothing to read out for this %s (only exclamation marks)", a.kind.toUtf8().constData());
+			else if (!approve(a, t.msg, id, line))
 				speak(id, line);
 		} else if (e.tts)
 			st::info("alerts: nothing to read out for this %s (%s)", a.kind.toUtf8().constData(),
@@ -1069,6 +1074,10 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		stay = std::max(stay, std::min(30.0, video_ms_ / 1000.0)); // (a video plays to its end)
 		out_after(id, (int)(stay * 1000));
 	}
+
+	// Text-to-Speech → Leave Out Exclamation Marks: a message, and a name, as the voice gets them
+	QString spoken(const QString &text) const { return cfg.a.tts_no_exclaim ? st::spam::no_exclaim(text) : text; }
+	QString spoken_name(QString name) const { return cfg.a.tts_no_exclaim ? name.remove('!') : name; }
 
 	// The voice, made on a worker, then played after the sound; the alert stays while it speaks.
 	void speak(int id, const QString &text)
@@ -1223,6 +1232,11 @@ struct Ui : std::enable_shared_from_this<Ui> {
 				return;
 			}
 		}
+		text = spoken(text);
+		if (text.isEmpty()) {
+			skipped("it was only exclamation marks");
+			return;
+		}
 		QString line = text.left(cfg.a.tts_max), speaker = platform + ":" + login;
 		if (cfg.a.tts_automod && !id.isEmpty() && am::checks(platform, channel)) {
 			std::weak_ptr<Ui> w = weak_from_this();
@@ -1266,7 +1280,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 		voices.pop_front();
 		uint64_t t_now = gfx::now_ms();
 		bool same = !said_who.isEmpty() && v.who == said_who && t_now - said_at < 30000;
-		QString text = (cfg.a.tts_name && !same ? v.name + ": " : QString()) + v.text;
+		QString text = (cfg.a.tts_name && !same ? spoken_name(v.name) + ": " : QString()) + v.text;
 		said_who = v.who;
 		said_at = t_now;
 		voicing = true;

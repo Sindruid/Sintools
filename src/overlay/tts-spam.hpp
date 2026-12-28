@@ -28,6 +28,11 @@ QString shorten(const QString &text, int keep = 3);
 // isn't junk: "7", "100", "10/10", "2+2" (at most 8 characters, no number over 3 digits).
 bool no_words(const QString &text);
 
+// Without exclamation marks, which some voices trip over (ttsNoExclaim; alerts too, not only chat): one
+// that ends something becomes a full stop, so the pause stays ("Hey!!! You" -> "Hey. You",
+// "what!?" -> "what?"); any other just goes ("!discord" -> "discord", "!!!" -> "").
+QString no_exclaim(const QString &text);
+
 // What makes two messages "the same": not case, spaces, punctuation or how much is repeated
 // ("LOL!!", "lol", "lol lol lol" are one)
 QString same_key(const QString &text);

@@ -1,6 +1,7 @@
 #include "tts.hpp"
 
 #include "overlay/audio.hpp"
+#include "overlay/tts-spam.hpp"
 #include "async.hpp"
 #include "util.hpp"
 
@@ -1026,6 +1027,8 @@ st::HttpResp api(const st::HttpReq &r)
 	if (p == "/say" && r.method == "GET") {
 		// the TTS Voice as alerts use it (an AI voice or a Windows one), as a .wav for the page to play
 		QString text = QString::fromStdString(r.q("text")).left(300);
+		if (r.q("noexclaim") == "1") // (Leave Out Exclamation Marks, as alerts and chat have it)
+			text = st::spam::no_exclaim(text);
 		if (text.trimmed().isEmpty())
 			return error("nothing to say");
 		double speed = std::atof(r.q("speed").c_str());
