@@ -5,9 +5,12 @@
 #include "chat/icons.hpp"
 #include "async.hpp"
 #include "images.hpp"
+#include "overlay/events.hpp"
 #include "settings.hpp"
 #include "streaminfo/service.hpp"
 #include "util.hpp"
+
+#include <obs-frontend-api.h>
 
 #include <QDateTime>
 #include <QEvent>
@@ -181,6 +184,10 @@ struct Dock::Impl {
 	qint64 ad_start = 0, ad_ends = 0, retry_at = 0, kick_ends = 0; // the last ad started here
 	qint64 armed = 0, last_said = 0, last_load = 0, last_kick = 0;
 	bool loading = false, kloading = false, running = false;
+	bool tw_failed = false, kk_failed = false; // the last ask went wrong: again in a minute
+	bool streaming = false;  // OBS is, and when it last started or stopped
+	qint64 stream_at = 0;
+	std::shared_ptr<ov::EsLink> es; // Twitch saying an ad starts
 	bool kk_refused = false; // Kick turned the token down: not asked again until the next sign-in
 	QString said_kind;
 
@@ -214,6 +221,16 @@ struct Dock::Impl {
 		const cp::Me *m = kk ? kk->me() : nullptr;
 		return m && (m->scopes.isEmpty() || m->scopes.contains("ads:write"));
 	}
+
+	// when the ad playing now ends: ours, or a scheduled one Twitch started (last_ad_at + its length)
+	qint64 playing_until() const
+	{
+		const bool auto_ad = sched.last && sched.duration && std::llabs(sched.last - ad_start) > 20000;
+		return std::max(ad_ends, auto_ad ? sched.last + sched.duration * 1000LL : 0LL);
+	}
+	bool due_schedule(qint64 t) const;
+	bool due_kick(qint64 t) const;
+	void listen();
 
 	static QString who_now()
 	{
@@ -373,6 +390,11 @@ void Dock::Impl::start()
 	loading = kloading = running = false;
 	kk_refused = false;
 	last_load = last_kick = 0;
+	tw_failed = kk_failed = false;
+	if (es)
+		ov::es_want(es, {});
+	es.reset();
+	streaming = obs_frontend_streaming_active();
 	accounts = who_now();
 	if (down)
 		return;
@@ -420,6 +442,7 @@ void Dock::Impl::start()
 				hint = "Sign out of Twitch and back in to allow ads", fix_tw = true;
 			else if (hint == "Connecting…")
 				hint.clear();
+			listen();
 			load_schedule();
 			paint();
 		}));
@@ -449,15 +472,64 @@ void Dock::Impl::on_tick()
 	const qint64 t = now_ms();
 	if (armed && t >= armed)
 		armed = 0;
-	// the schedule every 30 s, every 5 s when an ad is close or playing
-	if (can("channel:read:ads")) {
-		bool close = (sched.next && sched.next - t < 150000) || t < ad_ends + 10000;
-		if (t - last_load >= (close ? 5000 : 30000))
-			load_schedule();
+	if (const bool on = obs_frontend_streaming_active(); on != streaming) {
+		streaming = on;
+		stream_at = t;
 	}
-	if (kk_ready() && t - last_kick >= 30000)
+	if (can("channel:read:ads") && due_schedule(t))
+		load_schedule();
+	if (kk_ready() && due_kick(t))
 		load_kick();
 	paint();
+}
+
+// The countdown runs here and Twitch says when an ad starts (listen()), so the schedule is asked
+// for when it can have changed, and every 5 min for what's changed elsewhere (a snooze in the
+// Creator Dashboard, say).
+bool Dock::Impl::due_schedule(qint64 t) const
+{
+	const qint64 since = t - last_load;
+	if (tw_failed)
+		return since >= 60000;
+	if (const qint64 end = playing_until() + 2000; end > 2000 && t >= end && last_load < end)
+		return true; // an ad just ended: the next one's time
+	if (stream_at && t - stream_at < 180000)
+		return since >= 30000; // just live, or just off (the platforms take a moment)
+	const qint64 left = sched.next - t;
+	if (sched.next && left <= 0 && left > -60000)
+		return since >= 5000; // it's time: did it start?
+	if (sched.next && left > 0 && left < 180000)
+		return since >= 30000;
+	return since >= 300000;
+}
+
+bool Dock::Impl::due_kick(qint64 t) const
+{
+	const qint64 since = t - last_kick;
+	if (kk_failed)
+		return since >= 60000;
+	if (kick_ends && t >= kick_ends + 2000 && last_kick < kick_ends + 2000)
+		return true;
+	return since >= (stream_at && t - stream_at < 180000 ? 30000 : 300000);
+}
+
+// Twitch's own word that an ad starts (Sintools' shared EventSub socket, which asks for this anyway
+// while the alerts or the Activity dock are on)
+void Dock::Impl::listen()
+{
+	if (testing || !can("channel:read:ads"))
+		return;
+	es = std::make_shared<ov::EsLink>();
+	es->on_event = guard([this](const QString &, const QJsonObject &ev) {
+		sched.last = now_ms();
+		sched.duration = ev.value("duration_seconds").toVariant().toInt();
+		paint();
+		QTimer::singleShot(3000, w, guard([this] {
+			last_load = 0;
+			load_schedule();
+		}));
+	});
+	ov::es_want(es, {{"channel.ad_break.begin", "1", QJsonObject{{"broadcaster_user_id", tme()->id}}}});
 }
 
 void Dock::Impl::load_schedule()
@@ -468,6 +540,7 @@ void Dock::Impl::load_schedule()
 	last_load = now_ms();
 	tw->call("GET", "channels/ads?broadcaster_id=" + tme()->id, guard([this](cp::Answer a) {
 		loading = false;
+		tw_failed = !a.ok();
 		QJsonObject o = a.json.value("data").toArray().at(0).toObject();
 		if (!o.isEmpty()) {
 			sched.have = true;
@@ -494,6 +567,7 @@ void Dock::Impl::load_kick()
 	last_kick = now_ms();
 	kk->call("GET", "ads/ad-break-status", guard([this](cp::Answer a) {
 		kloading = false;
+		kk_failed = !a.ok();
 		QJsonObject o = a.json.value("data").toObject();
 		if (!o.isEmpty()) {
 			kick = o;
@@ -532,9 +606,7 @@ void Dock::Impl::paint()
 	const qint64 t = now_ms();
 	len_btn->setText(QString("%1s").arg(len));
 
-	// an ad playing: ours, or a scheduled one Twitch started (last_ad_at + the scheduled length)
-	const bool auto_ad = sched.last && sched.duration && std::llabs(sched.last - ad_start) > 20000;
-	const qint64 playing_until = std::max(ad_ends, auto_ad ? sched.last + sched.duration * 1000LL : 0LL);
+	const qint64 playing_until = this->playing_until();
 
 	QString col;
 	double fill = 0;
@@ -849,6 +921,7 @@ void Dock::shutdown()
 	d->down = true;
 	d->gen++;
 	d->tick.stop();
+	d->es.reset();
 	d->tw.reset();
 	d->kk.reset();
 }

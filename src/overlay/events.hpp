@@ -50,9 +50,11 @@ struct EsLink {
 void es_want(const std::shared_ptr<EsLink> &link, const std::vector<EsSub> &subs); // all of its; {}: none
 
 // Kick follows of the signed-in Kick channel: Kick's chat socket never says who followed, so they
-// come from sindruid.com, which takes Kick's follow webhooks (asked every 10 s with the Kick login).
+// come from sindruid.com, which takes Kick's follow webhooks and pushes each one over a WebSocket
+// (opened with the Kick login). One for all of Sintools: the alerts, the Activity dock and Chat+.
 struct KickFollowLink {
-	std::function<void(const QString &user_id, const QString &name)> on_follow; // UI thread
+	std::function<void(const QString &user_id, const QString &login, const QString &name)> on_follow; // UI thread
+	std::function<void(const QString &text)> on_say; // why there are none ("": they work), each change
 };
 void want_kick_follows(const std::shared_ptr<KickFollowLink> &link);
 

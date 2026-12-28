@@ -32,6 +32,7 @@ class QVBoxLayout;
 
 namespace ov { // (overlay/events.hpp)
 struct EsLink;
+struct KickFollowLink;
 enum class EsState;
 } // namespace ov
 
@@ -227,8 +228,8 @@ struct Session : std::enable_shared_from_this<Session> {
 	QHash<QString, bool> joined;
 
 	// Kick follows (sindruid.com)
-	QString kf_cursor;
-	bool kf_has_cursor = false;
+	std::shared_ptr<ov::KickFollowLink> kf;
+	bool kf_own = false; // the Kick login's own channel
 	QString kf_said;
 
 	std::unique_ptr<TwitchChat> tw;
@@ -298,9 +299,8 @@ struct Session : std::enable_shared_from_this<Session> {
 	QString moderation(const QJsonObject &ev);
 	LineP held_line(const QJsonObject &ev);
 	void held_done(Line &l, QString status, const QString &by);
-	void poll_kick_follows();
-	void kf_tick();
-	void kf_tell(const QString &msg);
+	void start_kick_follows();
+	void kf_sync();
 	void kick_follow(const QJsonObject &f);
 	void youtube(const QString &call, const QJsonObject &args);
 	void youtube_history(std::function<void(QVector<Msg>)> done);

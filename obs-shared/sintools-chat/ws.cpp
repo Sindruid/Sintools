@@ -21,7 +21,7 @@
 namespace cp {
 
 struct WebSocket::Impl : std::enable_shared_from_this<WebSocket::Impl> {
-	std::string url;
+	std::string url, header;
 	Handlers h;
 
 	std::mutex m; // the handles, the send queue
@@ -142,7 +142,9 @@ void WebSocket::Impl::run()
 		req = request;
 	}
 	// (the handle stays valid until closed under m; a close from elsewhere makes these calls fail)
-	if (ok && !closed && !WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0)) {
+	const std::wstring more = st::widen(header);
+	if (ok && !closed &&
+	    !WinHttpSendRequest(req, more.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : more.c_str(), (DWORD)more.size(), nullptr, 0, 0, 0)) {
 		fail("connecting");
 		ok = false;
 	}
@@ -256,11 +258,12 @@ void WebSocket::Impl::sender()
 	}
 }
 
-std::shared_ptr<WebSocket> WebSocket::open(const std::string &url, Handlers h)
+std::shared_ptr<WebSocket> WebSocket::open(const std::string &url, Handlers h, const std::string &header)
 {
 	auto w = std::shared_ptr<WebSocket>(new WebSocket());
 	w->d = std::make_shared<Impl>();
 	w->d->url = url;
+	w->d->header = header;
 	w->d->h = std::move(h);
 	if (stopping())
 		return w;

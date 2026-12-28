@@ -334,7 +334,7 @@ void Session::start()
 					guard([this](const Msg &m) { on_message(m); }),
 					guard([this](bool c) { conn_status("kick", c); }));
 			if (kick_on && S.value("kickFollows").toBool(true) && kmod->has_login())
-				poll_kick_follows();
+				start_kick_follows();
 			if (!twitch_on)
 				poll_live();
 		});
@@ -1935,71 +1935,38 @@ void Session::held_done(Line &l, QString status, const QString &by)
 
 // ------------------------------------------------------------------ Kick follows
 
-// Kick's chat socket doesn't say who followed: sindruid.com takes Kick's follow webhooks, and this asks
-// for the new ones every 10 s with the Kick login, while the activity feed shows follows. Only for
-// the login's own channel.
-void Session::poll_kick_follows()
+// Kick's chat socket doesn't say who followed: sindruid.com takes Kick's follow webhooks and pushes
+// them here (overlay/events.hpp, one socket shared with the alerts and the Activity dock), while the
+// activity feed shows follows. Only for the login's own channel.
+void Session::start_kick_follows()
 {
 	kmod->who(guard([this](const Me *who) {
 		auto slug = [](QString s) { return s.toLower().replace('_', '-'); };
-		if (who && slug(who->login) == slug(kick_channel))
-			kf_tick();
+		kf_own = who && slug(who->login) == slug(kick_channel);
+		kf_sync();
 	}));
 }
 
-void Session::kf_tell(const QString &msg)
+void Session::kf_sync()
 {
-	if (msg == kf_said)
+	const bool want = kf_own && activity && act_kinds.contains("follow");
+	if (want == (kf != nullptr))
 		return;
-	kf_said = msg;
-	if (!msg.isEmpty())
-		add(sys(msg, "kick"));
-}
-
-void Session::kf_tick()
-{
-	auto again = [this](int ms) { after(ms, [this] { kf_tick(); }); };
-	if (!(activity && act_kinds.contains("follow"))) {
-		kf_has_cursor = false; // (turned on again later: from then on, not what came meanwhile)
-		again(10000);
+	kf = nullptr;
+	if (!want)
 		return;
-	}
-	kmod->token(guard([this, again](QString tok) {
-		QString hint = QString(SIGN_IN_AGAIN[KK]);
-		hint[0] = hint[0].toUpper();
-		if (tok.isEmpty()) {
-			kf_tell("Kick follow alerts are off: the Kick sign-in isn't working. " + hint + ".");
-			again(300000);
+	kf = std::make_shared<ov::KickFollowLink>();
+	kf->on_follow = [this](const QString &id, const QString &login, const QString &name) {
+		kick_follow({{"user_id", id}, {"login", login}, {"name", name}});
+	};
+	kf->on_say = [this](const QString &msg) {
+		if (msg == kf_said)
 			return;
-		}
-		std::string url = backend() + "/streamtools/api/kick/follows" +
-				  (kf_has_cursor ? "?after=" + enc(kf_cursor).toStdString() : "");
-		fetch("GET", url, {"Authorization: Bearer " + tok.toStdString()}, "",
-		      guard([this, again, hint](HttpResult r) {
-			      QJsonObject j = jobj(r.body);
-			      int wait = 10000;
-			      if (r.ok()) {
-				      if (kf_has_cursor)
-					      for (auto f : j.value("follows").toArray())
-						      kick_follow(f.toObject());
-				      if (j.contains("cursor") && !j.value("cursor").isNull()) {
-					      kf_cursor = js(j.value("cursor"));
-					      kf_has_cursor = true;
-				      }
-				      kf_tell(j.value("message").toString());
-			      } else if (!r.status || r.status < 500) {
-				      kf_tell(!r.status ? "Kick follow alerts are off: the Kick sign-in isn't working. " + hint + "."
-					      : j.value("error").toString() == "kick_refused"
-						      ? "Kick follow alerts are off: Kick refused the sign-in. " + hint + "."
-					      : !j.value("message").toString().isEmpty() ? j.value("message").toString()
-											 : "Kick follow alerts are off right now.");
-				      wait = 300000;
-			      } else {
-				      wait = 30000; // (sindruid.com or Kick is down for a moment)
-			      }
-			      again(wait);
-		      }));
-	}));
+		kf_said = msg;
+		if (!msg.isEmpty())
+			add(sys(msg, "kick"));
+	};
+	ov::want_kick_follows(kf);
 }
 
 void Session::kick_follow(const QJsonObject &f)

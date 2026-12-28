@@ -10,9 +10,11 @@
 
 #include <obs-module.h>
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QSet>
 #include <QTimer>
 #include <QUrl>
@@ -563,12 +565,28 @@ std::string backend()
 struct KickFollows {
 	std::vector<std::weak_ptr<KickFollowLink>> links;
 	std::unique_ptr<cp::Api> api;
-	QString cursor;
+	std::shared_ptr<cp::WebSocket> ws;
+	QTimer *ping = nullptr, *dead = nullptr; // asks whether the socket is still there; no answer: closed
+	QString login, cursor;
 	bool has_cursor = false, running = false;
+	bool up = false;      // the socket said hello: follows are pushed
+	qint64 up_at = 0;
+	int wait = 0;         // before trying again, once the socket goes
 	QSet<QString> seen;
 	QString said;
 	int gen = 0;
 } g_kf;
+
+const int KF_WAIT = 3000, KF_WAIT_MAX = 40000; // (and up to half as much again: at most a minute)
+
+std::vector<std::shared_ptr<KickFollowLink>> kf_links()
+{
+	std::vector<std::shared_ptr<KickFollowLink>> live;
+	for (auto &w : g_kf.links)
+		if (auto l = w.lock())
+			live.push_back(std::move(l));
+	return live;
+}
 
 void kf_say(const QString &m)
 {
@@ -577,6 +595,35 @@ void kf_say(const QString &m)
 	g_kf.said = m;
 	if (!m.isEmpty())
 		st::info("overlays: %s", m.toUtf8().constData());
+	for (auto &l : kf_links())
+		if (l->on_say)
+			l->on_say(m);
+}
+
+// An answer's or a push's follows, and the cursor to go on from
+void kf_take(const QJsonObject &j)
+{
+	if (g_kf.has_cursor) {
+		auto live = kf_links();
+		for (auto f : j.value("follows").toArray()) {
+			QJsonObject o = f.toObject();
+			QString id = o.value("user_id").toVariant().toString();
+			if (id.isEmpty() || g_kf.seen.contains(id))
+				continue;
+			g_kf.seen.insert(id);
+			QString login = o.value("login").toString(), name = o.value("name").toString();
+			for (auto &l : live)
+				if (l->on_follow)
+					l->on_follow(id, login, name.isEmpty() ? login : name);
+		}
+	}
+	if (j.contains("cursor") && !j.value("cursor").isNull()) {
+		// (two at once can come in either order: never back)
+		QString c = j.value("cursor").toVariant().toString();
+		if (!g_kf.has_cursor || c.toLongLong() > g_kf.cursor.toLongLong())
+			g_kf.cursor = c;
+		g_kf.has_cursor = true;
+	}
 }
 
 void kf_tick(int gen);
@@ -589,59 +636,121 @@ void kf_again(int gen, int ms)
 	});
 }
 
+// The socket went, or never opened: asks once (what came meanwhile), then opens another
+void kf_gone(int gen)
+{
+	if (g_kf.ping)
+		g_kf.ping->stop();
+	if (g_kf.dead)
+		g_kf.dead->stop();
+	g_kf.ws = nullptr;
+	if (g_kf.up && QDateTime::currentMSecsSinceEpoch() - g_kf.up_at > 60000)
+		g_kf.wait = KF_WAIT;
+	g_kf.up = false;
+	// (not all at the same moment, when sindruid.com restarts)
+	kf_again(gen, g_kf.wait + (int)QRandomGenerator::global()->bounded(g_kf.wait / 2 + 1));
+	g_kf.wait = std::min(g_kf.wait * 2, KF_WAIT_MAX);
+}
+
+void kf_open(int gen, const QString &tok)
+{
+	if (!g_kf.ping) {
+		g_kf.ping = new QTimer(host());
+		g_kf.ping->setInterval(60000);
+		g_kf.dead = new QTimer(host());
+		g_kf.dead->setSingleShot(true);
+		g_kf.dead->setInterval(20000);
+		QObject::connect(g_kf.ping, &QTimer::timeout, [] {
+			if (!g_kf.ws)
+				return;
+			g_kf.ws->send("ping"); // (answered without waking anything there)
+			if (!g_kf.dead->isActive())
+				g_kf.dead->start();
+		});
+		QObject::connect(g_kf.dead, &QTimer::timeout, [] {
+			if (g_kf.ws)
+				g_kf.ws->close(); // (on_close comes)
+		});
+	}
+	cp::WebSocket::Handlers h;
+	h.on_text = [gen](const std::string &data) {
+		if (gen != g_kf.gen)
+			return;
+		g_kf.dead->stop();
+		QJsonObject j = jobj(data);
+		QString type = j.value("type").toString();
+		if (type.isEmpty())
+			return; // ("pong")
+		if (type == "hello") {
+			g_kf.up = true;
+			g_kf.up_at = QDateTime::currentMSecsSinceEpoch();
+			st::info("Kick follows: connected to sindruid.com");
+		}
+		kf_take(j);
+		if (type == "hello" || type == "state")
+			kf_say(j.value("message").toString());
+	};
+	h.on_close = [gen] {
+		if (gen == g_kf.gen)
+			kf_gone(gen);
+	};
+	std::string url = backend() + "/streamtools/api/kick/follows/live?after=" + QUrl::toPercentEncoding(g_kf.cursor).toStdString();
+	if (url.rfind("http", 0) == 0)
+		url.replace(0, 4, "ws"); // (https -> wss)
+	g_kf.ping->start();
+	g_kf.dead->start(); // (hello comes within 20 s)
+	g_kf.ws = cp::WebSocket::open(url, std::move(h), "Authorization: Bearer " + tok.toStdString());
+}
+
+// Asks for what came since the cursor, which also says what's wrong when follows can't come, then
+// opens the socket. While that won't open, this is the backup: at least once a minute.
 void kf_tick(int gen)
 {
 	g_kf.api->token([gen](QString tok) {
 		if (gen != g_kf.gen)
 			return;
+		QString hint = cp::SIGN_IN_AGAIN[cp::KK];
+		hint[0] = hint[0].toUpper();
 		if (tok.isEmpty()) {
-			kf_say("no Kick follow alerts: the Kick sign-in isn't working");
+			kf_say("Kick follow alerts are off: the Kick sign-in isn't working. " + hint + ".");
 			kf_again(gen, 300000);
 			return;
 		}
 		std::string url = backend() + "/streamtools/api/kick/follows" +
 				  (g_kf.has_cursor ? "?after=" + QUrl::toPercentEncoding(g_kf.cursor).toStdString() : "");
-		cp::fetch("GET", url, {"Authorization: Bearer " + tok.toStdString()}, "", [gen](cp::HttpResult r) {
+		cp::fetch("GET", url, {"Authorization: Bearer " + tok.toStdString()}, "", [gen, tok, hint](cp::HttpResult r) {
 			if (gen != g_kf.gen)
 				return;
 			QJsonObject j = jobj(r.body);
-			int wait = 10000;
 			if (r.ok()) {
-				if (g_kf.has_cursor) {
-					std::vector<std::shared_ptr<KickFollowLink>> live;
-					for (auto &w : g_kf.links)
-						if (auto l = w.lock())
-							live.push_back(std::move(l));
-					for (auto f : j.value("follows").toArray()) {
-						QJsonObject o = f.toObject();
-						QString id = o.value("user_id").toVariant().toString();
-						if (id.isEmpty() || g_kf.seen.contains(id))
-							continue;
-						g_kf.seen.insert(id);
-						QString name = o.value("name").toString();
-						if (name.isEmpty())
-							name = o.value("login").toString();
-						for (auto &l : live)
-							if (l->on_follow)
-								l->on_follow(id, name);
-					}
-				}
-				if (j.contains("cursor") && !j.value("cursor").isNull()) {
-					g_kf.cursor = j.value("cursor").toVariant().toString();
-					g_kf.has_cursor = true;
-				}
+				kf_take(j);
 				kf_say(j.value("message").toString());
-			} else if (!r.status || r.status < 500) {
-				kf_say(j.value("message").toString().isEmpty() ? "no Kick follow alerts right now ("
-											 + QString::number(r.status) + ")"
-										 : j.value("message").toString());
-				wait = 300000;
+				kf_open(gen, tok);
+			} else if (!r.status || r.status >= 500) {
+				kf_again(gen, 30000); // (offline, or sindruid.com or Kick is down for a moment)
 			} else {
-				wait = 30000; // (sindruid.com or Kick is down for a moment)
+				kf_say(j.value("error").toString() == "kick_refused"
+					       ? "Kick follow alerts are off: Kick refused the sign-in. " + hint + "."
+				       : !j.value("message").toString().isEmpty() ? j.value("message").toString()
+										  : "Kick follow alerts are off right now.");
+				kf_again(gen, 300000);
 			}
-			kf_again(gen, wait);
 		});
 	});
+}
+
+void kf_stop()
+{
+	g_kf.gen++;
+	g_kf.running = g_kf.up = false;
+	if (g_kf.ping)
+		g_kf.ping->stop();
+	if (g_kf.dead)
+		g_kf.dead->stop();
+	if (g_kf.ws)
+		g_kf.ws->close();
+	g_kf.ws = nullptr;
+	g_kf.api = nullptr;
 }
 
 void kf_check()
@@ -654,13 +763,13 @@ void kf_check()
 	if (wanted && !g_kf.running) {
 		g_kf.gen++;
 		g_kf.running = true;
+		g_kf.login = s.login(si::KICK);
+		g_kf.wait = KF_WAIT;
 		g_kf.has_cursor = false; // (from now on, not what came while off)
 		g_kf.api = std::make_unique<cp::Api>(cp::KK, true);
 		kf_tick(g_kf.gen);
 	} else if (!wanted && g_kf.running) {
-		g_kf.gen++;
-		g_kf.running = false;
-		g_kf.api = nullptr;
+		kf_stop();
 	}
 }
 
@@ -746,6 +855,8 @@ void want_kick_follows(const std::shared_ptr<KickFollowLink> &link)
 		if (wl.expired() || g_closed)
 			return;
 		g_kf.links.push_back(wl);
+		if (auto l = wl.lock(); l && l->on_say && g_kf.running && !g_kf.said.isEmpty())
+			l->on_say(g_kf.said);
 		kf_check();
 		sweep_soon();
 	});
@@ -777,10 +888,9 @@ void events_account_changed()
 			es_stop();
 		ev_check();
 		es_check();
-		if (g_kf.running) {
-			g_kf.gen++;
-			g_kf.running = false;
-		}
+		// (the same channel with its socket open: nothing changed for it)
+		if (g_kf.running && !(g_kf.up && si::Service::get().signed_in(si::KICK) && si::Service::get().login(si::KICK) == g_kf.login))
+			kf_stop();
 		kf_check();
 	});
 }
@@ -799,10 +909,11 @@ void events_exit()
 	g_es.dead = nullptr;
 	delete g_es.tidy;
 	g_es.tidy = nullptr;
-	g_kf.gen++;
-	g_kf.running = false;
-	g_kf.api = nullptr;
+	kf_stop();
 	g_kf.links.clear();
+	delete g_kf.ping;
+	delete g_kf.dead;
+	g_kf.ping = g_kf.dead = nullptr;
 	delete g_sweep; // (before the feed's host() goes, and these timers with it)
 	g_sweep = nullptr;
 }

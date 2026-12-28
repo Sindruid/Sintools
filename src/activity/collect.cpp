@@ -464,18 +464,18 @@ void Collector::apply(const Cfg &c)
 			tips::want_tips(d->tl);
 		}
 	}
-	bool kf = c.kick && c.of("follow").show; // (asked of sindruid.com every 10 s: only while shown)
+	bool kf = c.kick && c.of("follow").show; // (pushed by sindruid.com: only while shown)
 	if (kf != (d->kfl != nullptr)) {
 		d->kfl = nullptr;
 		if (kf) {
 			d->kfl = std::make_shared<ov::KickFollowLink>();
-			d->kfl->on_follow = [w](const QString &, const QString &name) {
+			d->kfl->on_follow = [w](const QString &, const QString &login, const QString &name) {
 				if (auto i = w.lock()) {
 					Ev e;
 					e.kind = "follow";
 					e.platform = "kick";
 					e.name = name;
-					e.login = name.toLower();
+					e.login = login.isEmpty() ? name.toLower() : login;
 					i->emit_ev(std::move(e));
 				}
 			};

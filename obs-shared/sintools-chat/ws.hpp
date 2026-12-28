@@ -23,7 +23,8 @@ public:
 		std::function<void(const std::string &)> on_text; // one whole message (fragments joined)
 		std::function<void()> on_close;
 	};
-	static std::shared_ptr<WebSocket> open(const std::string &url, Handlers h);
+	static std::shared_ptr<WebSocket> open(const std::string &url, Handlers h,
+						const std::string &header = ""); // header: one more for the request ("Name: value")
 
 	void send(const std::string &text);
 	void close();

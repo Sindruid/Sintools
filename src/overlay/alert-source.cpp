@@ -896,7 +896,7 @@ struct Ui : std::enable_shared_from_this<Ui> {
 			kfl = nullptr;
 			if (kf_want) {
 				kfl = std::make_shared<KickFollowLink>();
-				kfl->on_follow = [w](const QString &, const QString &name) {
+				kfl->on_follow = [w](const QString &, const QString &, const QString &name) {
 					if (auto u = w.lock()) {
 						Alert a;
 						a.kind = "follow";
